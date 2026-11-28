@@ -80,7 +80,9 @@ const Vector<String> ignored_types = {};
 
 #ifdef TOOLS_ENABLED
 static bool _create_project_solution_if_needed() {
-	CRASH_COND(CSharpLanguage::get_singleton()->get_godotsharp_editor() == nullptr);
+	if (!CSharpLanguage::get_singleton()->get_godotsharp_editor()) {
+		return false; // GodotSharpEditor doesn't exist when running without the editor.
+	}
 	return CSharpLanguage::get_singleton()->get_godotsharp_editor()->call("CreateProjectSolutionIfNeeded");
 }
 #endif
@@ -128,7 +130,7 @@ void CSharpLanguage::init() {
 #endif
 
 #ifdef TOOLS_ENABLED
-	EditorNode::add_init_callback(&_editor_init_callback);
+	EditorPluginManager::add_init_callback(&_editor_init_callback);
 #endif
 
 	gdmono = memnew(GDMono);
@@ -454,6 +456,9 @@ bool CSharpLanguage::handles_global_class_type(const String &p_type) const {
 
 String CSharpLanguage::get_global_class_name(const String &p_path, String *r_base_type, String *r_icon_path, bool *r_is_abstract, bool *r_is_tool) const {
 	String class_name;
+	if (!GDMonoCache::godot_api_cache_updated) {
+		return class_name;
+	}
 	GDMonoCache::managed_callbacks.ScriptManagerBridge_GetGlobalClassName(&p_path, r_base_type, r_icon_path, r_is_abstract, r_is_tool, &class_name);
 	return class_name;
 }
@@ -1095,7 +1100,7 @@ void CSharpLanguage::_editor_init_callback() {
 	CRASH_COND(godotsharp_editor == nullptr);
 
 	// Add plugin to EditorNode and enable it
-	EditorNode::add_editor_plugin(godotsharp_editor);
+	EditorPluginManager::get_singleton()->add_editor_plugin(godotsharp_editor);
 	godotsharp_editor->enable_plugin();
 
 	get_singleton()->godotsharp_editor = godotsharp_editor;
@@ -2348,6 +2353,10 @@ bool CSharpScript::can_instantiate() const {
 	bool extra_cond = true;
 #endif
 
+	if (!GDMonoCache::godot_api_cache_updated) {
+		return false; // .NET failed to initialize, the load error already explains why.
+	}
+
 	/// @todo FIXME Need to think this through better.
 	/// For tool scripts, this will never fire if the class is not found. That's because we
 	/// don't know if it's a tool script if we can't find the class to access the attributes.
@@ -2598,11 +2607,14 @@ Error CSharpScript::reload(bool p_keep_state) {
 		return OK;
 	}
 
+	String script_path = get_path();
+
+	ERR_FAIL_COND_V_MSG(!GDMonoCache::godot_api_cache_updated, ERR_UNAVAILABLE,
+			"Cannot load C# script '" + script_path + "' because .NET failed to initialize.");
+
 	// In the case of C#, reload doesn't really do any script reloading.
 	// That's done separately via domain reloading.
 	reload_invalidated = false;
-
-	String script_path = get_path();
 
 	valid = GDMonoCache::managed_callbacks.ScriptManagerBridge_AddScriptBridge(this, &script_path);
 

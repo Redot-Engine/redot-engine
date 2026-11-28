@@ -122,7 +122,9 @@
 #include "editor/doc/doc_data_class_path.gen.h"
 #include "editor/doc/doc_tools.h"
 #include "editor/doc/editor_help.h"
+#include "editor/editor_core.h"
 #include "editor/editor_node.h"
+#include "editor/editor_scene_manager.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/gui/progress_dialog.h"
@@ -144,6 +146,7 @@
 
 #if defined(MODULE_MONO_ENABLED) && defined(TOOLS_ENABLED)
 #include "modules/mono/editor/bindings_generator.h"
+#include "modules/mono/mono_gd/gd_mono.h"
 #endif
 
 #ifdef MODULE_GDSCRIPT_ENABLED
@@ -300,6 +303,7 @@ bool profile_gpu = false;
 #ifdef MODULE_MCP_ENABLED
 static bool mcp_server_enabled = false;
 static int mcp_bridge_port = 0;
+static bool mcp_background = false;
 static String mcp_run_tests;
 #endif
 
@@ -604,6 +608,7 @@ void Main::print_help(const char *p_binary) {
 
 	print_help_option("--mcp-server", "Start the MCP (Model Context Protocol) server for AI agent integration. Implies --headless.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--mcp-bridge-port <port>", "Port for the MCP Bridge connection (internal use).\n", CLI_OPTION_AVAILABILITY_EDITOR);
+	print_help_option("--mcp-background", "Run the game unfocused, off-screen and muted for an MCP agent (internal use).\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--run-tests <path>", "Run a unit test script headlessly and exit.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 #endif
 	print_help_option("--log-file <file>", "Write output/error log to the specified path instead of the default location defined by the project.\n");
@@ -1398,6 +1403,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				OS::get_singleton()->print("Missing <port> argument for --mcp-bridge-port <port>.\n");
 				goto error;
 			}
+		} else if (arg == "--mcp-background") { // Keep the MCP-driven game out of the user's way.
+			mcp_background = true;
+			audio_driver = NULL_AUDIO_DRIVER;
 		} else if (arg == "--run-tests") { // Run a unit test script headlessly and exit.
 			if (N) {
 				mcp_run_tests = N->get();
@@ -3260,6 +3268,21 @@ Error Main::setup2(bool p_show_boot_logo) {
 			}
 		}
 
+#ifdef MODULE_MCP_ENABLED
+		if (mcp_background && !init_embed_parent_window_id) {
+			// The MCP bridge captures the viewport texture and injects input events,
+			// so the agent doesn't need a visible or focused window. A no-focus window
+			// is shown without activation, so it doesn't steal focus or flash in the taskbar.
+			window_mode = DisplayServer::WINDOW_MODE_WINDOWED;
+			window_flags |= DisplayServer::WINDOW_FLAG_NO_FOCUS_BIT;
+			window_flags &= ~DisplayServer::WINDOW_FLAG_ALWAYS_ON_TOP_BIT;
+			init_windowed = true;
+			init_maximized = false;
+			init_fullscreen = false;
+			init_always_on_top = false;
+		}
+#endif
+
 #ifdef TOOLS_ENABLED
 		if ((project_manager || editor) && init_expand_to_title) {
 			window_flags |= DisplayServer::WINDOW_FLAG_EXTEND_TO_TITLE_BIT;
@@ -3371,6 +3394,22 @@ Error Main::setup2(bool p_show_boot_logo) {
 			}
 		}
 #endif
+#ifdef MODULE_MCP_ENABLED
+		if (mcp_background && !init_embed_parent_window_id) {
+			// Move the window past the left edge of the desktop before it's shown.
+			// This can't be the initial position, as that is clamped to a screen.
+			// Wayland doesn't let clients position or unfocus toplevel windows,
+			// so there the window stays visible and only the audio is muted.
+			Rect2i desktop_rect;
+			for (int i = 0; i < display_server->get_screen_count(); i++) {
+				Rect2i screen_rect(display_server->screen_get_position(i), display_server->screen_get_size(i));
+				desktop_rect = i == 0 ? screen_rect : desktop_rect.merge(screen_rect);
+			}
+			Size2i window_size_with_decorations = display_server->window_get_size_with_decorations(DisplayServer::MAIN_WINDOW_ID);
+			display_server->window_set_position(Point2i(desktop_rect.position.x - window_size_with_decorations.width - 100, desktop_rect.position.y), DisplayServer::MAIN_WINDOW_ID);
+		}
+#endif
+
 		if (display_server->has_feature(DisplayServer::FEATURE_SUBWINDOWS)) {
 			display_server->show_window(DisplayServer::MAIN_WINDOW_ID);
 		}
@@ -3941,6 +3980,16 @@ int Main::start() {
 
 	ERR_FAIL_COND_V(!_start_success, EXIT_FAILURE);
 
+#if defined(MODULE_MONO_ENABLED) && defined(TOOLS_ENABLED)
+	// The .NET build can't work without .NET (see GDMono::initialize()). Quit before anything else runs.
+	if (!GDMono::get_singleton() || !GDMono::get_singleton()->is_initialized()) {
+		if (editor) {
+			OS::get_singleton()->remove_lock_file();
+		}
+		ERR_FAIL_V_MSG(EXIT_FAILURE, "You need the .NET runtime for Redot to run.");
+	}
+#endif
+
 	bool has_icon = false;
 	String positional_arg;
 	String game_path;
@@ -4495,6 +4544,10 @@ int Main::start() {
 				translation_server->get_editor_domain()->set_pseudolocalization_enabled(true);
 			}
 
+			EditorCore *editor_core = memnew(EditorCore);
+			sml->get_root()->add_child(editor_core);
+			editor_core->initialize();
+
 			editor_node = memnew(EditorNode);
 			sml->get_root()->add_child(editor_node);
 
@@ -4621,8 +4674,9 @@ int Main::start() {
 
 #ifdef TOOLS_ENABLED
 			if (editor) {
-				if (!recovery_mode && (game_path != ResourceUID::ensure_path(String(GLOBAL_GET("application/run/main_scene"))) || !editor_node->has_scenes_in_session())) {
-					Error serr = editor_node->load_scene(local_game_path);
+				bool has_scenes = editor_node != nullptr ? editor_node->has_scenes_in_session() : EditorSceneManager::get_singleton()->has_scenes_in_session();
+				if (!recovery_mode && (game_path != ResourceUID::ensure_path(String(GLOBAL_GET("application/run/main_scene"))) || !has_scenes)) {
+					Error serr = EditorSceneManager::get_singleton()->load_scene(local_game_path);
 					if (serr != OK) {
 						ERR_PRINT("Failed to load scene");
 					}
@@ -5059,7 +5113,7 @@ bool Main::iteration() {
 			ERR_FAIL_V_MSG(true,
 					"Command line option --build-solutions was passed, but no project is being edited. Aborting.");
 		}
-		if (!EditorNode::get_singleton()->call_build()) {
+		if (!EditorCore::get_singleton()->get_shell()->call_build()) {
 			OS::get_singleton()->set_exit_code(EXIT_FAILURE);
 			ERR_FAIL_V_MSG(true,
 					"Command line option --build-solutions was passed, but the build callback failed. Aborting.");
@@ -5068,8 +5122,8 @@ bool Main::iteration() {
 #endif
 
 #ifdef TOOLS_ENABLED
-	if (exit && quit_after_timeout && EditorNode::get_singleton()) {
-		EditorNode::get_singleton()->unload_editor_addons();
+	if (exit && quit_after_timeout && EditorPluginManager::get_singleton()) {
+		EditorPluginManager::get_singleton()->unload_editor_addons();
 	}
 #endif
 
