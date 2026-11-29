@@ -173,7 +173,9 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		Ref<ShaderMaterial> material;
 		material.instantiate();
 		material->set_shader(shader);
-		material->set_path(p_material_path);
+		if (p_material_path.begins_with("res://")) {
+			material->set_path(p_material_path);
+		}
 
 		const Array float_keys = floats.keys();
 		for (int i = 0; i < float_keys.size(); i++) {
@@ -200,7 +202,9 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 
 	Ref<StandardMaterial3D> material;
 	material.instantiate();
-	material->set_path(p_material_path);
+	if (p_material_path.begins_with("res://")) {
+		material->set_path(p_material_path);
+	}
 	if (unlit) {
 		material->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
 	}

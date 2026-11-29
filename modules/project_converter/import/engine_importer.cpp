@@ -195,7 +195,8 @@ bool is_text_yaml(const String &p_path) {
 	if (f.is_null()) {
 		return false;
 	}
-	String head = f->get_buffer(8).get_string_from_utf8();
+	const Vector<uint8_t> head_bytes = f->get_buffer(8);
+	const String head = String::utf8((const char *)head_bytes.ptr(), head_bytes.size());
 	return head.begins_with("%YAML") || head.begins_with("---");
 }
 

@@ -53,4 +53,11 @@ public:
 	};
 
 	static Result convert(const String &p_csharp, const String &p_expected_class = String());
+
+	/// Rewrites a conversion result so that it compiles in isolation:
+	/// unknown base classes fall back to `Node3D` and, when `p_require_node`
+	/// is set, the `class_name` declaration is dropped (direct-open scripts
+	/// live outside `res://` and must not register global classes). Returns the
+	/// final base type.
+	static String sanitize(Result &r_result, bool p_require_node);
 };

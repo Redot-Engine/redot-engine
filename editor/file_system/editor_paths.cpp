@@ -262,7 +262,10 @@ EditorPaths::EditorPaths() {
 		// Nothing to create, use shared editor data dir for shader cache.
 		Engine::get_singleton()->set_shader_cache_path(data_dir);
 	} else {
-		Ref<DirAccess> dir_res = DirAccess::create(DirAccess::ACCESS_RESOURCES);
+		// Foreign projects keep their data outside `res://`, so pick the access
+		// type from the path instead of assuming the project data lives in the
+		// resource directory.
+		Ref<DirAccess> dir_res = DirAccess::create_for_path(project_data_dir);
 		if (dir_res->change_dir(project_data_dir) != OK) {
 			dir_res->make_dir_recursive(project_data_dir);
 			if (dir_res->change_dir(project_data_dir) != OK) {

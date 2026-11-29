@@ -441,8 +441,8 @@ void EditorNode::_apply_theme_styles(const Ref<Theme> &p_theme) {
 }
 
 bool EditorNode::_is_project_data_missing() {
-	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_RESOURCES);
 	const String project_data_dir = EditorPaths::get_singleton()->get_project_data_dir();
+	Ref<DirAccess> da = DirAccess::create_for_path(project_data_dir);
 	if (!da->dir_exists(project_data_dir)) {
 		return true;
 	}

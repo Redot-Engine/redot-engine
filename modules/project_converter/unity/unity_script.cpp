@@ -32,6 +32,7 @@
 
 #include "unity_script.h"
 
+#include "core/object/class_db.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 
@@ -1233,4 +1234,47 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 	result.code = code;
 	result.success = true;
 	return result;
+}
+
+String UnityScriptConverter::sanitize(Result &r_result, bool p_require_node) {
+	String base = r_result.base_type;
+	if (base.is_empty()) {
+		base = "Node3D";
+	}
+
+	const bool known = ClassDB::class_exists(base);
+	const bool node_base = known && (base == "Node" || ClassDB::is_parent_class(base, "Node"));
+	const bool resource_base = known && (base == "Resource" || ClassDB::is_parent_class(base, "Resource"));
+	if (p_require_node) {
+		// A script attached to a GameObject must derive from Node.
+		if (!node_base) {
+			base = "Node3D";
+		}
+	} else if (!known && !resource_base) {
+		base = "Node3D";
+	}
+
+	// Rebuild the header: point `extends` at the sanitized base and drop
+	// `class_name` when the script lives outside the project's resource tree.
+	Vector<String> lines = r_result.code.split("\n");
+	String code;
+	for (const String &line : lines) {
+		const String trimmed = line.strip_edges();
+		if (trimmed.begins_with("class_name ")) {
+			if (p_require_node) {
+				continue;
+			}
+			code += line + "\n";
+			continue;
+		}
+		if (trimmed.begins_with("extends ")) {
+			code += "extends " + base + "\n";
+			continue;
+		}
+		code += line + "\n";
+	}
+
+	r_result.base_type = base;
+	r_result.code = code;
+	return base;
 }

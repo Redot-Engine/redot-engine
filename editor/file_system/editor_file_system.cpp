@@ -3476,6 +3476,22 @@ bool EditorFileSystem::_should_skip_directory(const String &p_path) {
 		return true;
 	}
 
+	if (ProjectSettings::get_singleton()->is_foreign_project()) {
+		// A foreign project is scanned from its original folder, which also
+		// contains the other engine's caches and generated files. They are
+		// large and never contain Redot resources, so skip them.
+		static const char *foreign_ignored_dirs[] = {
+			"Library", "Temp", "Logs", "obj", "Build", "Builds", "UserSettings",
+			"ProjectSettings", "PackageCache", "Recordings", ".vs", ".idea", ".vscode", "node_modules"
+		};
+		const String name = p_path.get_file();
+		for (const char *ignored : foreign_ignored_dirs) {
+			if (name == ignored) {
+				return true;
+			}
+		}
+	}
+
 	if (FileAccess::exists(p_path.path_join("project.godot"))) {
 		// Skip if another project inside this.
 		if (EditorFileSystem::get_singleton() == nullptr || EditorFileSystem::get_singleton()->first_scan) {

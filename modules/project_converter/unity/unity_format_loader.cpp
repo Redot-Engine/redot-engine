@@ -45,6 +45,15 @@ String UnityFormatLoader::_get_project_root(const String &p_path) {
 	if (directory.is_empty()) {
 		return String();
 	}
+	// Fast path: while a Unity project is open directly, its root is already
+	// known, so there is no need to probe the filesystem for every asset.
+	ProjectSettings *settings = ProjectSettings::get_singleton();
+	if (settings->is_foreign_project()) {
+		const String root = settings->get_foreign_project_root();
+		if (directory == root || directory.begins_with(root + "/")) {
+			return root;
+		}
+	}
 	// Walk up to the folder that contains `Assets/` and `ProjectSettings/`.
 	for (int depth = 0; depth < 64; depth++) {
 		if (ProjectSettings::detect_foreign_project(directory)) {
@@ -120,7 +129,7 @@ Ref<Resource> UnityFormatLoader::load(const String &p_path, const String &p_orig
 	}
 
 	if (extension == "mat") {
-		const Ref<Material> material = UnityMaterialBuilder::build_from_file(project, absolute, "res://", nullptr);
+		const Ref<Material> material = UnityMaterialBuilder::build_from_file(project, p_path, "res://", nullptr);
 		if (material.is_valid()) {
 			if (r_error) {
 				*r_error = OK;
@@ -170,20 +179,35 @@ Ref<Resource> UnityFormatLoader::load(const String &p_path, const String &p_orig
 }
 
 void UnityFormatLoader::get_recognized_extensions(List<String> *p_extensions) const {
+	// `.unity` and `.prefab` never appear in native Redot projects, so they can
+	// always be claimed. `.mat` and `.shader` are generic names though: only
+	// claim them while a Unity project is open in place, otherwise a normal
+	// Redot project could have its own files shadowed by this loader.
 	p_extensions->push_back("unity");
 	p_extensions->push_back("prefab");
-	p_extensions->push_back("mat");
-	p_extensions->push_back("shader");
+	if (ProjectSettings::get_singleton()->is_foreign_project()) {
+		p_extensions->push_back("mat");
+		p_extensions->push_back("shader");
+	}
 }
 
 bool UnityFormatLoader::handles_type(const String &p_type) const {
-	return p_type == "PackedScene" || p_type == "Material" || p_type == "Shader";
+	if (p_type == "PackedScene") {
+		return true;
+	}
+	if (!ProjectSettings::get_singleton()->is_foreign_project()) {
+		return false;
+	}
+	return p_type == "Material" || p_type == "Shader";
 }
 
 String UnityFormatLoader::get_resource_type(const String &p_path) const {
 	const String extension = p_path.get_extension().to_lower();
 	if (extension == "unity" || extension == "prefab") {
 		return "PackedScene";
+	}
+	if (!ProjectSettings::get_singleton()->is_foreign_project()) {
+		return String();
 	}
 	if (extension == "mat") {
 		return "Material";

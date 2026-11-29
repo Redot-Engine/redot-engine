@@ -44,6 +44,7 @@
 #include "scene/3d/physics/rigid_body_3d.h"
 #include "scene/3d/sprite_3d.h"
 #include "scene/audio/audio_stream_player.h"
+#include "scene/gui/control.h"
 #include "scene/resources/3d/box_shape_3d.h"
 #include "scene/resources/3d/capsule_shape_3d.h"
 #include "scene/resources/3d/primitive_meshes.h"
@@ -55,6 +56,8 @@
 #include "../import/engine_importer.h"
 #include "unity_material.h"
 #include "unity_script.h"
+
+#include "modules/modules_enabled.gen.h" // For MODULE_GDSCRIPT_ENABLED.
 
 #ifdef MODULE_GDSCRIPT_ENABLED
 #include "modules/gdscript/gdscript.h"
@@ -126,6 +129,7 @@ struct BuildContext {
 	UnitySceneResult *result = nullptr;
 	Node *root = nullptr;
 	int prefab_depth = 0;
+	bool has_current_camera = false;
 
 	HashMap<String, Ref<Material>> material_cache;
 	HashMap<String, Ref<Mesh>> mesh_cache;
@@ -260,34 +264,13 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 		return Ref<GDScript>();
 	}
 
-	const UnityScriptConverter::Result converted = UnityScriptConverter::convert(source, path.get_file().get_basename());
-	String code = converted.code;
-	String base_type = converted.base_type;
-
+	const UnityScriptConverter::Result raw_converted = UnityScriptConverter::convert(source, path.get_file().get_basename());
+	UnityScriptConverter::Result converted = raw_converted;
 	// Rewrite constructs that only make sense inside the original project:
 	// unknown base classes become Node3D and `class_name` is dropped to avoid
 	// global name collisions between imported projects.
-	Vector<String> lines = code.split("\n");
-	String rewritten;
-	for (const String &line : lines) {
-		const String trimmed = line.strip_edges();
-		if (trimmed.begins_with("class_name ")) {
-			continue;
-		}
-		if (trimmed.begins_with("extends ")) {
-			const String declared = trimmed.substr(8).strip_edges();
-			if (!declared.is_empty() && (!ClassDB::class_exists(declared) || !_inherits_or_is(declared, "Node")) && !declared.begins_with("res://")) {
-				base_type = "Node3D";
-				rewritten += "extends Node3D\n";
-				continue;
-			}
-		}
-		rewritten += line + "\n";
-	}
-	code = rewritten;
-	if (!ClassDB::class_exists(base_type) || !_inherits_or_is(base_type, "Node")) {
-		base_type = "Node3D";
-	}
+	const String base_type = UnityScriptConverter::sanitize(converted, true);
+	const String code = converted.code;
 	r_base_type = base_type;
 
 	Ref<GDScript> script;
@@ -332,7 +315,14 @@ Ref<Material> _get_material(BuildContext &ctx, const String &p_guid) {
 	if (!path.is_empty() && path.get_extension().to_lower() == "mat") {
 		material = UnityMaterialBuilder::build_from_file(ctx.project, path, ctx.options.target_prefix, &ctx.result->warnings);
 		if (material.is_valid()) {
-			material->set_path(ctx.project->localize(path));
+			// During direct-open the Unity asset is the source of truth and can
+			// be referenced by its original path. When baking there is no
+			// `.mat` file in the destination, so leave the material pathless and
+			// let the saved scene embed it as a subresource.
+			const bool direct_open = ProjectSettings::get_singleton()->get_foreign_project_root() == ctx.project->get_root();
+			if (direct_open) {
+				material->set_path(ctx.project->localize(path));
+			}
 		}
 	}
 	ctx.material_cache[p_guid] = material;
@@ -801,8 +791,11 @@ private:
 		if (orthographic) {
 			camera->set_size(UnityYaml::get_number(body, "m_OrthographicSize", 5.0) * 2.0);
 		}
-		if (UnityYaml::get_bool(body, "m_Enabled", true)) {
+		if (UnityYaml::get_bool(body, "m_Enabled", true) && !ctx.has_current_camera) {
+			// Unity has one active camera at a time; make the first enabled
+			// camera current instead of letting the last one win.
 			camera->set_current(true);
+			ctx.has_current_camera = true;
 		}
 		ctx.result->node_count++;
 	}

@@ -470,17 +470,26 @@ void ProjectManager::_run_project_confirm() {
 
 	for (int i = 0; i < selected_list.size(); ++i) {
 		const String &selected_main = selected_list[i].main_scene;
-		if (selected_main.is_empty()) {
-			_show_error(TTRC("Can't run project: Project has no main scene defined.\nPlease edit the project and set the main scene in the Project Settings under the \"Application\" category."));
-			continue;
-		}
-
 		const String &path = selected_list[i].path;
+		const bool foreign_project = ProjectSettings::detect_foreign_project(path);
 
-		// `.substr(6)` on `ProjectSettings::get_singleton()->get_imported_files_path()` strips away the leading "res://".
-		if (!DirAccess::exists(ProjectSettings::get_singleton()->get_imported_files_path())) {
-			_show_error(TTRC("Can't run project: Assets need to be imported first.\nPlease edit the project to trigger the initial import."));
-			continue;
+		// Foreign projects have no `project.godot`; the editor derives the main
+		// scene and import state from the source engine's metadata when the
+		// project is actually opened, so these checks do not apply here.
+		if (!foreign_project) {
+			if (selected_main.is_empty()) {
+				_show_error(TTRC("Can't run project: Project has no main scene defined.\nPlease edit the project and set the main scene in the Project Settings under the \"Application\" category."));
+				continue;
+			}
+
+			// `.substr(6)` strips the leading "res://" so the imported assets
+			// path can be joined to the selected project's absolute path.
+			const String imported = ProjectSettings::get_singleton()->get_imported_files_path();
+			const String imported_relative = imported.begins_with("res://") ? imported.substr(6) : imported;
+			if (!DirAccess::exists(path.path_join(imported_relative))) {
+				_show_error(TTRC("Can't run project: Assets need to be imported first.\nPlease edit the project to trigger the initial import."));
+				continue;
+			}
 		}
 
 		print_line("Running project: " + path);
