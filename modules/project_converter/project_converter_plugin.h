@@ -36,6 +36,7 @@
 
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/plugins/editor_plugin.h"
+#include "scene/gui/dialogs.h"
 
 // Single umbrella EditorPlugin that hosts all cross-engine project converters:
 //   Unity · Scratch · GDevelop · Source/S&BOX · Unreal
@@ -48,8 +49,12 @@ class ProjectConverterPlugin : public EditorPlugin {
 
 	// Whole-project import (Unity and any future registry backend).
 	EditorFileDialog *project_dialog = nullptr;
+	AcceptDialog *project_choice_dialog = nullptr;
+	String pending_project_path;
 	void _show_project_dialog();
 	void _on_project_selected(const String &p_path);
+	void _start_project_import(const String &p_path);
+	void _on_project_choice(const StringName &p_action);
 
 	// Per-engine file dialogs (created lazily in NOTIFICATION_ENTER_TREE).
 	EditorFileDialog *scratch_dialog = nullptr;

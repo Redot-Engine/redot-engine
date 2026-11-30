@@ -264,8 +264,7 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 		return Ref<GDScript>();
 	}
 
-	const UnityScriptConverter::Result raw_converted = UnityScriptConverter::convert(source, path.get_file().get_basename());
-	UnityScriptConverter::Result converted = raw_converted;
+	UnityScriptConverter::Result converted = UnityScriptConverter::convert(source, path.get_file().get_basename());
 	// Rewrite constructs that only make sense inside the original project:
 	// unknown base classes become Node3D and `class_name` is dropped to avoid
 	// global name collisions between imported projects.

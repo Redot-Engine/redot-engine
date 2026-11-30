@@ -41,6 +41,7 @@
 #include "unreal_converter.h"
 
 #include "core/config/project_settings.h"
+#include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "editor/editor_node.h"
 
@@ -74,6 +75,14 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			project_dialog->connect("dir_selected",
 					callable_mp(this, &ProjectConverterPlugin::_on_project_selected));
 			EditorNode::get_singleton()->add_child(project_dialog);
+
+			project_choice_dialog = memnew(AcceptDialog);
+			project_choice_dialog->set_title(TTR("Open or Convert Project"));
+			project_choice_dialog->add_button(TTR("Open In Place"), true, "open_in_place");
+			project_choice_dialog->add_button(TTR("Convert A Copy"), true, "convert_copy");
+			project_choice_dialog->connect("custom_action",
+					callable_mp(this, &ProjectConverterPlugin::_on_project_choice));
+			EditorNode::get_singleton()->add_child(project_choice_dialog);
 
 			// --- Scratch ---
 			add_tool_menu_item(TTR("Import Scratch Project (.sb3)..."),
@@ -192,12 +201,61 @@ void ProjectConverterPlugin::_on_project_selected(const String &p_path) {
 		return;
 	}
 
+	pending_project_path = p_path;
+	if (importer->supports_direct_open()) {
+		const Dictionary info = importer->get_project_info(p_path);
+		project_choice_dialog->set_text(vformat(
+				TTR("Redot can open this %s project directly, without converting it.\n\nThe original files are read in place and are never modified, so you can keep working in %s. Alternatively, convert a standalone copy into a new Redot project.\n\nProject: %s\nPath: %s"),
+				importer->get_engine_name(),
+				importer->get_engine_name(),
+				info.get("name", p_path.get_file()),
+				p_path));
+		project_choice_dialog->popup_centered();
+		return;
+	}
+
+	_start_project_import(p_path);
+}
+
+void ProjectConverterPlugin::_on_project_choice(const StringName &p_action) {
+	if (pending_project_path.is_empty()) {
+		return;
+	}
+
+	if (p_action == SNAME("open_in_place")) {
+		// Launch a second editor instance pointed at the original folder. The
+		// core project settings detect the source engine and open it in place.
+		List<String> args;
+		args.push_back("--path");
+		args.push_back(pending_project_path);
+		const Error err = OS::get_singleton()->create_instance(args);
+		if (err != OK) {
+			EditorNode::get_singleton()->show_warning(TTR("Could not launch a new Redot instance for this project."));
+		}
+	} else if (p_action == SNAME("convert_copy")) {
+		_start_project_import(pending_project_path);
+	}
+}
+
+void ProjectConverterPlugin::_start_project_import(const String &p_path) {
+	Ref<EngineImporter> importer = ProjectImportRegistry::get_singleton()->find_importer_for(p_path);
+	if (importer.is_null()) {
+		return;
+	}
+
 	const Dictionary info = importer->get_project_info(p_path);
 	const String project_name = info.get("name", p_path.get_file());
-	const String target_res = vformat("res://imported/%s/%s", importer->get_engine_id(), project_name);
-	const String target = ProjectSettings::get_singleton()->globalize_path(target_res);
 
-	EditorNode::get_singleton()->show_warning(vformat(TTR("Importing %s project \"%s\".\nThe editor may be unresponsive while assets are converted."), importer->get_engine_name(), project_name));
+	// Bake next to the source project so the output is a real, self-contained
+	// Redot project that the project manager can open (and not a nested
+	// project inside the currently open one).
+	String target = p_path.get_base_dir().path_join(project_name + "_redot");
+	int suffix = 2;
+	while (DirAccess::exists(target)) {
+		target = p_path.get_base_dir().path_join(vformat("%s_redot%d", project_name, suffix++));
+	}
+
+	EditorNode::get_singleton()->show_warning(vformat(TTR("Converting %s project \"%s\".\nThe editor may be unresponsive while assets are converted."), importer->get_engine_name(), project_name));
 
 	const Dictionary result = importer->import_project(p_path, target);
 	const int errors = result.get("errors", 0);
@@ -206,12 +264,12 @@ void ProjectConverterPlugin::_on_project_selected(const String &p_path) {
 
 	if (errors > 0) {
 		EditorNode::get_singleton()->show_warning(vformat(
-				TTR("%s import finished with %d error(s).\nConverted: %d, warnings: %d.\nSee %s/import_report.md for details."),
+				TTR("%s conversion finished with %d error(s).\nConverted: %d, warnings: %d.\nSee %s/import_report.md for details."),
 				importer->get_engine_name(), errors, converted, warnings, target));
 	} else {
 		EditorNode::get_singleton()->show_warning(vformat(
-				TTR("%s import finished.\nConverted: %d, warnings: %d.\nOutput: %s"),
-				importer->get_engine_name(), converted, warnings, target_res));
+				TTR("%s conversion finished.\nConverted: %d, warnings: %d.\nOutput project: %s\n\nOpen it from the project manager or with:\nredot --path \"%s\""),
+				importer->get_engine_name(), converted, warnings, target, target));
 	}
 }
 

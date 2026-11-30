@@ -213,6 +213,9 @@ String _map_type(const String &p_type) {
 	if (type == "Rigidbody") {
 		return "RigidBody3D";
 	}
+	if (type == "CharacterController") {
+		return "CharacterBody3D";
+	}
 	if (type == "AudioSource") {
 		return "AudioStreamPlayer3D";
 	}
@@ -225,8 +228,11 @@ String _map_type(const String &p_type) {
 	if (type == "Light") {
 		return "Light3D";
 	}
-	if (type == "Collider") {
+	if (type == "Collider" || type == "BoxCollider" || type == "SphereCollider" || type == "CapsuleCollider" || type == "MeshCollider" || type == "Collision") {
 		return "CollisionShape3D";
+	}
+	if (type == "ScriptableObject") {
+		return "Resource";
 	}
 	return type;
 }
