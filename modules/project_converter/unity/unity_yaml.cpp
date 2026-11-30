@@ -152,6 +152,9 @@ public:
 	explicit Parser(const Vector<String> &p_lines) :
 			lines(p_lines) {}
 
+	void set_index(int p_index) { index = p_index; }
+	int get_index() const { return index; }
+
 	Variant parse_block(int p_indent) {
 		const int start = _next_non_blank(lines, index);
 		if (start >= lines.size()) {
@@ -429,9 +432,9 @@ Error UnityYaml::parse_text(const String &p_text, Vector<UnityYamlDocument> &r_d
 		}
 
 		Parser parser(lines);
-		parser.index = i;
+		parser.set_index(i);
 		current.body = parser.parse_mapping(body_indent);
-		i = parser.index - 1;
+		i = parser.get_index() - 1;
 	}
 
 	flush();
@@ -499,13 +502,13 @@ Variant UnityYaml::parse_scalar(const String &p_text) {
 		return false;
 	}
 	if (text == "Infinity" || text == "+Infinity") {
-		return Math_INF;
+		return Math::INF;
 	}
 	if (text == "-Infinity") {
-		return -Math_INF;
+		return -Math::INF;
 	}
 	if (text == "NaN") {
-		return Math_NAN;
+		return Math::NaN;
 	}
 	if (text.is_valid_int()) {
 		return text.to_int();

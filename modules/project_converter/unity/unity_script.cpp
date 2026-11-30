@@ -312,7 +312,7 @@ String _convert_interpolated(const String &p_expr) {
 				parts.push_back("\"" + literal + "\"");
 			}
 			if (parts.size() == 1) {
-				result += parts[0];
+				result += String(parts[0]);
 			} else {
 				result += "(";
 				for (int p = 0; p < parts.size(); p++) {
@@ -847,7 +847,7 @@ String _convert_body(const String &p_body, int p_base_indent) {
 	return result;
 }
 
-struct MethodInfo {
+struct UnityParsedMethod {
 	String name;
 	String return_type;
 	String params;
@@ -855,8 +855,8 @@ struct MethodInfo {
 	bool is_constructor = false;
 };
 
-Vector<MethodInfo> _extract_methods(const String &p_class_body, const String &p_class_name, Vector<String> &r_fields) {
-	Vector<MethodInfo> methods;
+Vector<UnityParsedMethod> _extract_methods(const String &p_class_body, const String &p_class_name, Vector<String> &r_fields) {
+	Vector<UnityParsedMethod> methods;
 	const Vector<String> lines = p_class_body.replace("\r\n", "\n").split("\n");
 	int depth = 0;
 	int i = 0;
@@ -902,7 +902,7 @@ Vector<MethodInfo> _extract_methods(const String &p_class_body, const String &p_
 				if (has_body) {
 					const Vector<String> before_bits = before.split(" ", false);
 					if (!before_bits.is_empty()) {
-						MethodInfo method;
+						UnityParsedMethod method;
 						method.name = before_bits[before_bits.size() - 1].strip_edges();
 						if (before_bits.size() >= 2) {
 							String ret;
@@ -1114,14 +1114,14 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 	}
 
 	Vector<String> fields;
-	const Vector<MethodInfo> methods = _extract_methods(class_body, class_name, fields);
+	const Vector<UnityParsedMethod> methods = _extract_methods(class_body, class_name, fields);
 
 	// Group lifecycle methods so Awake + Start end up in one _ready.
 	HashMap<String, Vector<String>> lifecycle_bodies;
 	HashMap<String, String> lifecycle_params;
-	Vector<MethodInfo> regular_methods;
+	Vector<UnityParsedMethod> regular_methods;
 
-	for (const MethodInfo &method : methods) {
+	for (const UnityParsedMethod &method : methods) {
 		if (method.is_constructor) {
 			continue;
 		}
@@ -1163,7 +1163,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		code += "\n";
 	}
 
-	for (const MethodInfo &method : regular_methods) {
+	for (const UnityParsedMethod &method : regular_methods) {
 		String method_name = method.name;
 		if (method_name == "ToString") {
 			method_name = "_to_string";

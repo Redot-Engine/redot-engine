@@ -238,7 +238,7 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 		}
 		HashMap<String, int> &used = p_output_dir == scenes_dir ? used_scene_names : used_prefab_names;
 		const String output = _unique_output(used, p_output_dir, p_path.get_file().get_basename(), p_extension);
-		const Error save_error = ResourceSaver::save(output, result.scene);
+		const Error save_error = ResourceSaver::save(result.scene, output);
 		if (save_error != OK) {
 			report->warning(vformat("Could not save '%s' (error %d).", output, save_error), p_path);
 			return String();

@@ -32,8 +32,10 @@
 
 #include "import_report.h"
 
+#include "core/error/error_macros.h"
 #include "core/io/file_access.h"
 #include "core/io/json.h"
+#include "core/string/print_string.h"
 
 void ProjectImportReport::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_engine"), &ProjectImportReport::get_engine);

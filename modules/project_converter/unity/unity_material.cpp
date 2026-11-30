@@ -32,9 +32,11 @@
 
 #include "unity_material.h"
 
+#include "core/config/project_settings.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
+#include "scene/resources/image_texture.h"
 #include "scene/resources/shader.h"
 
 #include "unity_shader_converter.h"
@@ -88,9 +90,8 @@ String _builtin_shader_kind(const String &p_guid, const String &p_name) {
 }
 
 Ref<Texture2D> _texture_from_absolute(const String &p_absolute, const String &p_res_path) {
-	Error err = OK;
-	const Ref<Image> image = Image::load_from_file(p_absolute, &err);
-	if (err != OK || image.is_null()) {
+	const Ref<Image> image = Image::load_from_file(p_absolute);
+	if (image.is_null()) {
 		return Ref<Texture2D>();
 	}
 	Ref<ImageTexture> texture = ImageTexture::create_from_image(image);
@@ -127,8 +128,10 @@ Ref<Texture2D> UnityMaterialBuilder::load_texture(Ref<UnityProject> p_project, c
 
 	// In direct-open mode the Unity folder is the resource root, so the asset
 	// loads through the regular importers. When baking, the source folder is
-	// outside `res://`, so fall back to loading the image by absolute path.
-	if (relative.begins_with("res://")) {
+	// outside `res://`; loading `res://Assets/...` would resolve against the
+	// *current* project, so load the source image by absolute path instead.
+	const bool direct_open = ProjectSettings::get_singleton()->get_foreign_project_root() == p_project->get_root();
+	if (direct_open && relative.begins_with("res://")) {
 		const Ref<Resource> resource = ResourceLoader::load(relative);
 		if (resource.is_valid() && Object::cast_to<Texture2D>(resource.ptr())) {
 			return resource;
@@ -228,7 +231,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		const String guid = UnityYaml::ref_guid(env.get("m_Texture", Variant()));
 		const Ref<Texture2D> texture = load_texture(p_project, guid, p_target_prefix);
 		if (texture.is_valid()) {
-			material->set_albedo_texture(texture);
+			material->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, texture);
 			const Dictionary scale = env.get("m_Scale", Dictionary());
 			const Dictionary offset = env.get("m_Offset", Dictionary());
 			if (!scale.is_empty()) {
@@ -264,7 +267,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix);
 		if (texture.is_valid()) {
 			material->set_feature(BaseMaterial3D::FEATURE_NORMAL_MAPPING, true);
-			material->set_normal_texture(texture);
+			material->set_texture(BaseMaterial3D::TEXTURE_NORMAL, texture);
 			if (floats.has("_BumpScale")) {
 				material->set_normal_scale(floats["_BumpScale"]);
 			}
@@ -285,7 +288,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 			const Dictionary env = tex_envs["_EmissionMap"];
 			const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix);
 			if (texture.is_valid()) {
-				material->set_emission_texture(texture);
+				material->set_texture(BaseMaterial3D::TEXTURE_EMISSION, texture);
 			}
 		}
 	}
