@@ -34,6 +34,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
+#include "core/math/math_defs.h"
 #include "core/object/class_db.h"
 #include "core/templates/hash_set.h"
 #include "scene/3d/audio_stream_player_3d.h"
@@ -184,7 +185,7 @@ Quaternion _unity_rotation(const Dictionary &p_body, const String &p_key) {
 }
 
 Quaternion _local_flip() {
-	return Quaternion(Vector3(0, 1, 0), Math_PI);
+	return Quaternion(Vector3(0, 1, 0), Math::PI);
 }
 
 Variant _convert_serialized_value(const Variant &p_value, const DocumentSet &p_docs, const String &p_field, Node *p_node, Vector<PendingReference> &r_pending) {
@@ -745,7 +746,7 @@ private:
 					UnityYaml::get_vector3(p_body, "m_SizeDelta", Vector3()).y);
 			control->set_position(Vector2(-anchored.x, -anchored.y));
 			control->set_size(size.abs());
-			const Vector3 scale = UnityYaml::get_vector3(p_body, "m_LocalScale", Vector3.ONE);
+			const Vector3 scale = UnityYaml::get_vector3(p_body, "m_LocalScale", Vector3(1, 1, 1));
 			control->set_scale(Vector2(scale.x, scale.y));
 			return;
 		}
@@ -756,7 +757,7 @@ private:
 		}
 		node->set_position(_unity_position(p_body, "m_LocalPosition"));
 		node->set_quaternion(_unity_rotation(p_body, "m_LocalRotation"));
-		node->set_scale(UnityYaml::get_vector3(p_body, "m_LocalScale", Vector3.ONE));
+		node->set_scale(UnityYaml::get_vector3(p_body, "m_LocalScale", Vector3(1, 1, 1)));
 	}
 
 	void apply_monobehaviour(BuildContext &p_ctx, Node *p_node, const UnityYamlDocument *p_component, Vector<PendingReference> &r_pending) {
@@ -786,8 +787,8 @@ private:
 		camera->set_near(UnityYaml::get_number(body, "m_NearClipPlane", 0.3));
 		camera->set_far(UnityYaml::get_number(body, "m_FarClipPlane", 1000.0));
 		const bool orthographic = UnityYaml::get_bool(body, "m_Orthographic", false);
-		camera->set_orthogonal(orthographic);
 		if (orthographic) {
+			camera->set_projection(Camera3D::PROJECTION_ORTHOGONAL);
 			camera->set_size(UnityYaml::get_number(body, "m_OrthographicSize", 5.0) * 2.0);
 		}
 		if (UnityYaml::get_bool(body, "m_Enabled", true) && !ctx.has_current_camera) {
@@ -862,9 +863,9 @@ private:
 			shape_node->set_shape(shape);
 			const int direction = (int)UnityYaml::get_int(body, "m_Direction", 1);
 			if (direction == 0) {
-				shape_node->set_rotation(Vector3(0, 0, Math_PI * 0.5));
+				shape_node->set_rotation(Vector3(0, 0, Math::PI * 0.5));
 			} else if (direction == 2) {
-				shape_node->set_rotation(Vector3(Math_PI * 0.5, 0, 0));
+				shape_node->set_rotation(Vector3(Math::PI * 0.5, 0, 0));
 			}
 		}
 		ctx.result->node_count++;
@@ -1051,7 +1052,7 @@ private:
 			}
 			const Dictionary entry = modifications[i];
 			const int64_t target_id = UnityYaml::ref_file_id(entry.get("target", Variant()));
-			Node **found = p_nodes.getptr(target_id);
+			Node *const *found = p_nodes.getptr(target_id);
 			if (!found || !*found) {
 				continue;
 			}
@@ -1072,7 +1073,7 @@ private:
 				if (node_3d) {
 					Vector3 position = node_3d->get_position();
 					const String axis = property.substr(property.length() - 1);
-					const double component = value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT ? (double)value : (String)value.to_float();
+					const double component = value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT ? (double)value : String(value).to_float();
 					if (axis == "x") {
 						position.x = -component;
 					} else if (axis == "y") {
@@ -1087,7 +1088,7 @@ private:
 				if (node_3d) {
 					Vector3 scale = node_3d->get_scale();
 					const String axis = property.substr(property.length() - 1);
-					const double component = value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT ? (double)value : (String)value.to_float();
+					const double component = value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT ? (double)value : String(value).to_float();
 					if (axis == "x") {
 						scale.x = component;
 					} else if (axis == "y") {
@@ -1102,7 +1103,7 @@ private:
 				if (node_3d) {
 					Quaternion rotation = node_3d->get_quaternion();
 					const String axis = property.substr(property.length() - 1);
-					double component = value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT ? (double)value : (String)value.to_float();
+					double component = value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT ? (double)value : String(value).to_float();
 					if (axis == "y" || axis == "z") {
 						component = -component;
 					}
