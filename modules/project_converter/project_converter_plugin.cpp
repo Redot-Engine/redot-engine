@@ -74,7 +74,7 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			project_dialog->set_title(TTR("Select a Project Folder"));
 			project_dialog->connect("dir_selected",
 					callable_mp(this, &ProjectConverterPlugin::_on_project_selected));
-			EditorNode::get_singleton()->add_child(project_dialog);
+			EditorNode::get_singleton()->call_deferred("add_child", project_dialog);
 
 			project_choice_dialog = memnew(AcceptDialog);
 			project_choice_dialog->set_title(TTR("Open or Convert Project"));
@@ -82,7 +82,7 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			project_choice_dialog->add_button(TTR("Convert A Copy"), true, "convert_copy");
 			project_choice_dialog->connect("custom_action",
 					callable_mp(this, &ProjectConverterPlugin::_on_project_choice));
-			EditorNode::get_singleton()->add_child(project_choice_dialog);
+			EditorNode::get_singleton()->call_deferred("add_child", project_choice_dialog);
 
 			// --- Scratch ---
 			add_tool_menu_item(TTR("Import Scratch Project (.sb3)..."),
@@ -94,7 +94,7 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			scratch_dialog->add_filter("*.sb3", TTR("Scratch 3 Project"));
 			scratch_dialog->connect("file_selected",
 					callable_mp(this, &ProjectConverterPlugin::_on_scratch_file_selected));
-			EditorNode::get_singleton()->add_child(scratch_dialog);
+			EditorNode::get_singleton()->call_deferred("add_child", scratch_dialog);
 
 			// --- GDevelop ---
 			add_tool_menu_item(TTR("Import GDevelop Project (.gdg/.json)..."),
@@ -107,7 +107,7 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			gdevelop_dialog->add_filter("*.json", TTR("GDevelop JSON Project"));
 			gdevelop_dialog->connect("file_selected",
 					callable_mp(this, &ProjectConverterPlugin::_on_gdevelop_file_selected));
-			EditorNode::get_singleton()->add_child(gdevelop_dialog);
+			EditorNode::get_singleton()->call_deferred("add_child", gdevelop_dialog);
 
 			// --- Source / S&BOX – VMF ---
 			add_tool_menu_item(TTR("Import Source Engine Map (.vmf)..."),
@@ -119,7 +119,7 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			source_vmf_dialog->add_filter("*.vmf", TTR("Valve Map Format"));
 			source_vmf_dialog->connect("file_selected",
 					callable_mp(this, &ProjectConverterPlugin::_on_source_vmf_file_selected));
-			EditorNode::get_singleton()->add_child(source_vmf_dialog);
+			EditorNode::get_singleton()->call_deferred("add_child", source_vmf_dialog);
 
 			// --- Source / S&BOX – VMT ---
 			add_tool_menu_item(TTR("Import Source Engine Material (.vmt/.vmat)..."),
@@ -132,7 +132,7 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			source_vmt_dialog->add_filter("*.vmat", TTR("S&BOX Material"));
 			source_vmt_dialog->connect("file_selected",
 					callable_mp(this, &ProjectConverterPlugin::_on_source_vmt_file_selected));
-			EditorNode::get_singleton()->add_child(source_vmt_dialog);
+			EditorNode::get_singleton()->call_deferred("add_child", source_vmt_dialog);
 
 			// --- Source / S&BOX – SMD ---
 			add_tool_menu_item(TTR("Import Source Engine Mesh (.smd)..."),
@@ -144,7 +144,7 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			source_smd_dialog->add_filter("*.smd", TTR("Valve Studiomodel Data"));
 			source_smd_dialog->connect("file_selected",
 					callable_mp(this, &ProjectConverterPlugin::_on_source_smd_file_selected));
-			EditorNode::get_singleton()->add_child(source_smd_dialog);
+			EditorNode::get_singleton()->call_deferred("add_child", source_smd_dialog);
 
 			// --- Unreal – T3D ---
 			add_tool_menu_item(TTR("Import Unreal Level (.t3d)..."),
@@ -156,7 +156,7 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			unreal_t3d_dialog->add_filter("*.t3d", TTR("Unreal Text 3D"));
 			unreal_t3d_dialog->connect("file_selected",
 					callable_mp(this, &ProjectConverterPlugin::_on_unreal_t3d_file_selected));
-			EditorNode::get_singleton()->add_child(unreal_t3d_dialog);
+			EditorNode::get_singleton()->call_deferred("add_child", unreal_t3d_dialog);
 
 			// --- Unreal – .uproject ---
 			add_tool_menu_item(TTR("Import Unreal Project (.uproject)..."),
@@ -168,7 +168,7 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			unreal_uproject_dialog->add_filter("*.uproject", TTR("Unreal Project"));
 			unreal_uproject_dialog->connect("file_selected",
 					callable_mp(this, &ProjectConverterPlugin::_on_unreal_uproject_file_selected));
-			EditorNode::get_singleton()->add_child(unreal_uproject_dialog);
+			EditorNode::get_singleton()->call_deferred("add_child", unreal_uproject_dialog);
 
 			print_line("Project Converter: Scratch, GDevelop, Source/S&BOX, Unreal importers ready.");
 		} break;
@@ -226,6 +226,7 @@ void ProjectConverterPlugin::_on_project_choice(const StringName &p_action) {
 		// Launch a second editor instance pointed at the original folder. The
 		// core project settings detect the source engine and open it in place.
 		List<String> args;
+		args.push_back("--editor");
 		args.push_back("--path");
 		args.push_back(pending_project_path);
 		const Error err = OS::get_singleton()->create_instance(args);

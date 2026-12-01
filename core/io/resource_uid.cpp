@@ -244,7 +244,9 @@ String ResourceUID::ensure_path(const String &p_uid_or_path) {
 Error ResourceUID::save_to_cache() {
 	String cache_file = get_cache_file();
 	if (!FileAccess::exists(cache_file)) {
-		Ref<DirAccess> d = DirAccess::create(DirAccess::ACCESS_RESOURCES);
+		// Foreign projects keep their cache under `user://`, so derive the
+		// directory access type from the path instead of assuming `res://`.
+		Ref<DirAccess> d = DirAccess::create_for_path(cache_file);
 		d->make_dir_recursive(String(cache_file).get_base_dir()); //ensure base dir exists
 	}
 
