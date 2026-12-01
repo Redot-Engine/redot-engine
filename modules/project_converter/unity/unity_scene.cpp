@@ -41,6 +41,7 @@
 #include "scene/3d/camera_3d.h"
 #include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
+#include "scene/3d/physics/character_body_3d.h"
 #include "scene/3d/physics/collision_shape_3d.h"
 #include "scene/3d/physics/rigid_body_3d.h"
 #include "scene/3d/sprite_3d.h"
@@ -49,6 +50,8 @@
 #include "scene/gui/control.h"
 #include "scene/resources/3d/box_shape_3d.h"
 #include "scene/resources/3d/capsule_shape_3d.h"
+#include "scene/resources/3d/concave_polygon_shape_3d.h"
+#include "scene/resources/3d/convex_polygon_shape_3d.h"
 #include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/3d/sphere_shape_3d.h"
 #include "scene/resources/audio_stream_wav.h"
@@ -68,6 +71,14 @@ void _find_first_mesh(Node *p_node, MeshInstance3D *&r_found);
 
 namespace {
 
+void _reset_owner_recursive(Node *p_node, Node *p_owner) {
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		Node *child = p_node->get_child(i);
+		child->set_owner(p_owner);
+		_reset_owner_recursive(child, p_owner);
+	}
+}
+
 constexpr int UNITY_CLASS_GAMEOBJECT = 1;
 constexpr int UNITY_CLASS_TRANSFORM = 4;
 constexpr int UNITY_CLASS_CAMERA = 20;
@@ -84,6 +95,7 @@ constexpr int UNITY_CLASS_LIGHT = 108;
 constexpr int UNITY_CLASS_MONOBEHAVIOUR = 114;
 constexpr int UNITY_CLASS_SPHERECOLLIDER = 135;
 constexpr int UNITY_CLASS_CAPSULECOLLIDER = 136;
+constexpr int UNITY_CLASS_CHARACTERCONTROLLER = 143;
 constexpr int UNITY_CLASS_SPRITERENDERER = 212;
 constexpr int UNITY_CLASS_RECTTRANSFORM = 224;
 constexpr int UNITY_CLASS_PREFABINSTANCE = 1001;
@@ -311,18 +323,28 @@ Ref<Material> _get_material(BuildContext &ctx, const String &p_guid) {
 		return *cached;
 	}
 	const String path = ctx.project->get_path_for_guid(p_guid);
+	if (path.is_empty() || path.get_extension().to_lower() != "mat") {
+		return Ref<Material>();
+	}
+
+	// During direct-open the Unity asset is the source of truth and can be
+	// referenced by its original path. When baking there is no `.mat` file in
+	// the destination, so leave the material pathless and let the saved scene
+	// embed it as a subresource.
+	const bool direct_open = ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->get_foreign_project_root() == ctx.project->get_root();
+	const String localized = ctx.project->localize(path);
+
 	Ref<Material> material;
-	if (!path.is_empty() && path.get_extension().to_lower() == "mat") {
+	if (direct_open) {
+		// Go through the resource cache so repeated loads (scenes and prefabs in
+		// the same session) share one instance instead of re-registering a new
+		// resource at a path that is already occupied.
+		material = ResourceLoader::load(localized);
+	}
+	if (material.is_null()) {
 		material = UnityMaterialBuilder::build_from_file(ctx.project, path, ctx.options.target_prefix, &ctx.result->warnings);
-		if (material.is_valid()) {
-			// During direct-open the Unity asset is the source of truth and can
-			// be referenced by its original path. When baking there is no
-			// `.mat` file in the destination, so leave the material pathless and
-			// let the saved scene embed it as a subresource.
-			const bool direct_open = ProjectSettings::get_singleton()->get_foreign_project_root() == ctx.project->get_root();
-			if (direct_open) {
-				material->set_path(ctx.project->localize(path));
-			}
+		if (material.is_valid() && direct_open) {
+			material->set_path(localized);
 		}
 	}
 	ctx.material_cache[p_guid] = material;
@@ -522,8 +544,19 @@ public:
 			const Dictionary modification = doc.body.get("m_Modification", Dictionary());
 			const int64_t parent_transform = UnityYaml::ref_file_id(modification.get("m_TransformParent", Variant()));
 			Node *parent = p_parent;
-			if (parent_transform != 0) {
-				Node **found = nodes.getptr(parent_transform);
+
+			// Unity puts the PrefabInstance component on the instance's own
+			// GameObject. That GameObject already has the placement transform and
+			// the user-visible name, so expand the prefab underneath it instead
+			// of creating a detached sibling at the scene root.
+			const int64_t instance_object = UnityYaml::ref_file_id(doc.body.get("m_GameObject", Variant()));
+			const Node *const *instance_node = instance_object != 0 ? nodes.getptr(instance_object) : nullptr;
+			Node *instance = nullptr;
+			if (instance_node && *instance_node) {
+				instance = const_cast<Node *>(*instance_node);
+				parent = instance;
+			} else if (parent_transform != 0) {
+				Node *const *found = nodes.getptr(parent_transform);
 				if (found) {
 					parent = *found;
 				} else {
@@ -531,7 +564,7 @@ public:
 				}
 			}
 			const String source_guid = UnityYaml::ref_guid(doc.body.get("m_SourcePrefab", Variant()));
-			build_prefab(source_guid, parent, modification);
+			build_prefab(source_guid, parent, modification, instance);
 		}
 	}
 
@@ -588,12 +621,15 @@ public:
 		String node_type = transform && transform->class_id == UNITY_CLASS_RECTTRANSFORM ? "Control" : "Node3D";
 		bool is_ui = node_type == "Control";
 		bool has_rigidbody = false;
+		bool has_character_controller = false;
 		Ref<GDScript> attached_script;
 		String script_base;
 
 		for (const UnityYamlDocument *component : components) {
 			if (component->class_id == UNITY_CLASS_RIGIDBODY) {
 				has_rigidbody = true;
+			} else if (component->class_id == UNITY_CLASS_CHARACTERCONTROLLER) {
+				has_character_controller = true;
 			} else if (component->class_id == UNITY_CLASS_MONOBEHAVIOUR) {
 				const String guid = UnityYaml::ref_guid(component->body.get("m_Script", Variant()));
 				if (guid.is_empty()) {
@@ -614,6 +650,8 @@ public:
 
 		if (has_rigidbody) {
 			node_type = "RigidBody3D";
+		} else if (has_character_controller) {
+			node_type = "CharacterBody3D";
 		}
 		if (!ClassDB::class_exists(node_type)) {
 			node_type = is_ui ? "Control" : "Node3D";
@@ -658,6 +696,7 @@ public:
 		// Components.
 		const UnityYamlDocument *mesh_filter = nullptr;
 		const UnityYamlDocument *mesh_renderer = nullptr;
+		const UnityYamlDocument *mesh_collider = nullptr;
 		for (const UnityYamlDocument *component : components) {
 			switch (component->class_id) {
 				case UNITY_CLASS_MESHFILTER:
@@ -681,7 +720,10 @@ public:
 					add_collider(ctx, node, component);
 					break;
 				case UNITY_CLASS_MESHCOLLIDER:
-					ctx.warn(vformat("MeshCollider on '%s' is not supported yet; add a collision shape manually.", object_name));
+					mesh_collider = component;
+					break;
+				case UNITY_CLASS_CHARACTERCONTROLLER:
+					add_character_controller(ctx, node, component);
 					break;
 				case UNITY_CLASS_RIGIDBODY:
 					configure_rigidbody(node, component);
@@ -707,6 +749,9 @@ public:
 
 		if (mesh_filter || mesh_renderer) {
 			add_mesh(ctx, node, mesh_filter, mesh_renderer, object_name);
+		}
+		if (mesh_collider) {
+			add_mesh_collider(ctx, node, mesh_filter, mesh_collider);
 		}
 
 		// Children.
@@ -929,6 +974,57 @@ private:
 		ctx.result->node_count++;
 	}
 
+	void add_mesh_collider(BuildContext &p_ctx, Node *p_parent, const UnityYamlDocument *p_filter, const UnityYamlDocument *p_collider) {
+		Ref<Mesh> mesh;
+		if (p_filter) {
+			mesh = _get_mesh(p_ctx, p_filter->body.get("m_Mesh", Variant()));
+		}
+		if (mesh.is_null()) {
+			ctx.warn("A MeshCollider has no loadable mesh; add a collision shape manually.");
+			return;
+		}
+
+		const bool convex = UnityYaml::get_bool(p_collider->body, "m_Convex", false);
+		Ref<Shape3D> shape = convex ? Ref<Shape3D>(mesh->create_convex_shape()) : Ref<Shape3D>(mesh->create_trimesh_shape());
+		if (shape.is_null()) {
+			ctx.warn("A MeshCollider mesh could not be converted into a collision shape.");
+			return;
+		}
+
+		CollisionShape3D *shape_node = memnew(CollisionShape3D);
+		shape_node->set_name(_unique_name(p_parent, "MeshCollider"));
+		p_parent->add_child(shape_node);
+		shape_node->set_owner(ctx.root);
+		shape_node->set_shape(shape);
+		ctx.result->node_count++;
+	}
+
+	void add_character_controller(BuildContext &p_ctx, Node *p_parent, const UnityYamlDocument *p_component) {
+		CharacterBody3D *body = Object::cast_to<CharacterBody3D>(p_parent);
+		if (!body) {
+			// A Rigidbody wins over the CharacterController, mirroring Unity where
+			// both cannot drive the same object.
+			return;
+		}
+		const Dictionary data = p_component->body;
+		body->set_floor_max_angle(Math::deg_to_rad(UnityYaml::get_number(data, "m_SlopeLimit", 45.0)));
+
+		const double radius = MAX(0.0, UnityYaml::get_number(data, "m_Radius", 0.5));
+		const double height = MAX(UnityYaml::get_number(data, "m_Height", 2.0), radius * 2.0);
+		Ref<CapsuleShape3D> shape;
+		shape.instantiate();
+		shape->set_radius(radius);
+		shape->set_height(height);
+
+		CollisionShape3D *shape_node = memnew(CollisionShape3D);
+		shape_node->set_name(_unique_name(p_parent, "CharacterShape"));
+		p_parent->add_child(shape_node);
+		shape_node->set_owner(ctx.root);
+		shape_node->set_shape(shape);
+		shape_node->set_position(_unity_position(data, "m_Center"));
+		ctx.result->node_count++;
+	}
+
 	void add_audio_source(BuildContext &p_ctx, Node *p_parent, const UnityYamlDocument *p_component) {
 		const Dictionary body = p_component->body;
 		const String guid = UnityYaml::ref_guid(body.get("m_audioClip", Variant()));
@@ -1004,7 +1100,7 @@ private:
 		ctx.result->node_count++;
 	}
 
-	void build_prefab(const String &p_guid, Node *p_parent, const Dictionary &p_modification) {
+	void build_prefab(const String &p_guid, Node *p_parent, const Dictionary &p_modification, Node *p_instance = nullptr) {
 		if (p_guid.is_empty() || ctx.project.is_null()) {
 			ctx.warn("Prefab instance without a source prefab was skipped.");
 			return;
@@ -1034,7 +1130,43 @@ private:
 		walker.build_prefab_instances(p_parent);
 		walker.resolve_pending();
 
-		apply_modifications(walker.get_nodes(), p_modification);
+		HashMap<int64_t, Node *> node_map = walker.get_nodes();
+		if (p_instance) {
+			// A Unity prefab instance *is* the prefab's root GameObject, not a
+			// child of it. Fold the freshly built prefab root into the scene's
+			// instance node so the hierarchy stays flat and modifications that
+			// target the root keep applying to the instance.
+			Node *prefab_root = nullptr;
+			for (const KeyValue<int64_t, Node *> &entry : node_map) {
+				if (entry.value && entry.value->get_parent() == p_parent) {
+					prefab_root = entry.value;
+					break;
+				}
+			}
+			if (prefab_root) {
+				if (Node3D *source = Object::cast_to<Node3D>(prefab_root)) {
+					if (!source->is_visible()) {
+						if (Node3D *target = Object::cast_to<Node3D>(p_instance)) {
+							target->set_visible(false);
+						}
+					}
+				}
+				while (prefab_root->get_child_count() > 0) {
+					Node *child = prefab_root->get_child(0);
+					prefab_root->remove_child(child);
+					p_instance->add_child(child);
+				}
+				p_parent->remove_child(prefab_root);
+				memdelete(prefab_root);
+				for (KeyValue<int64_t, Node *> &entry : node_map) {
+					if (entry.value == prefab_root) {
+						entry.value = p_instance;
+					}
+				}
+			}
+		}
+
+		apply_modifications(node_map, p_modification);
 
 		ctx.prefab_depth--;
 		ctx.prefab_stack.erase(p_guid);
@@ -1167,7 +1299,7 @@ Error UnitySceneBuilder::build(Ref<UnityProject> p_project, const String &p_scen
 	ctx.options = p_options;
 	ctx.result = &r_result;
 
-	Node3D *root = memnew(Node3D);
+	Node *root = memnew(Node3D);
 	root->set_name(_sanitize_name(p_scene_path.get_file().get_basename()));
 	ctx.root = root;
 
@@ -1175,6 +1307,18 @@ Error UnitySceneBuilder::build(Ref<UnityProject> p_project, const String &p_scen
 	walker.build_roots(root);
 	walker.build_prefab_instances(root);
 	walker.resolve_pending();
+
+	// A Unity prefab always has a single root GameObject. Use it directly as
+	// the packed scene root instead of wrapping it in an extra file-named node.
+	if (p_scene_path.get_extension().to_lower() == "prefab" && root->get_child_count() == 1) {
+		Node *prefab_root = root->get_child(0);
+		root->remove_child(prefab_root);
+		prefab_root->set_owner(nullptr);
+		_reset_owner_recursive(prefab_root, prefab_root);
+		memdelete(root);
+		root = prefab_root;
+		ctx.root = root;
+	}
 
 	if (root->get_child_count() == 0) {
 		ctx.warn(vformat("Scene '%s' contains no GameObjects.", p_scene_path), p_scene_path);
