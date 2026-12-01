@@ -510,7 +510,13 @@ Variant UnityYaml::parse_scalar(const String &p_text) {
 	if (text == "NaN") {
 		return Math::NaN;
 	}
-	if (text.is_valid_int()) {
+	// Unity GUIDs are 32-character hexadecimal tokens. Keep them as text even
+	// when they happen to consist only of digits or look like `0e...`
+	// scientific notation, otherwise the reference is lost.
+	if (text.length() == 32) {
+		return text;
+	}
+	if (text.length() <= 18 && text.is_valid_int()) {
 		return text.to_int();
 	}
 	if (text.is_valid_float()) {

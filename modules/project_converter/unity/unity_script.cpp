@@ -1029,6 +1029,80 @@ String _lifecycle_name(const String &p_name) {
 	return String();
 }
 
+// C# allows numeric literals such as `90f`, `2.5f`, `1d` or `3m`. GDScript
+// only understands plain integers and floats, so drop the trailing type
+// character and make sure a decimal point is present.
+String _normalize_numeric_literals(const String &p_code) {
+	String out;
+	const int length = p_code.length();
+	int i = 0;
+	while (i < length) {
+		const char32_t c = p_code[i];
+		const bool digit = c >= '0' && c <= '9';
+		const bool starts_number = digit || (c == '.' && i + 1 < length && p_code[i + 1] >= '0' && p_code[i + 1] <= '9');
+		if (!starts_number) {
+			out += c;
+			i++;
+			continue;
+		}
+		// Don't reinterpret a digit inside an identifier or an existing number
+		// (for example the `x1F` part of a hex literal).
+		if (i > 0) {
+			const char32_t prev = p_code[i - 1];
+			if (_is_identifier_char(prev) || prev == '.' || (prev >= '0' && prev <= '9')) {
+				out += c;
+				i++;
+				continue;
+			}
+		}
+
+		const int start = i;
+		bool has_dot = false;
+		while (i < length && ((p_code[i] >= '0' && p_code[i] <= '9') || p_code[i] == '.' || p_code[i] == '_')) {
+			if (p_code[i] == '.') {
+				has_dot = true;
+			}
+			i++;
+		}
+
+		// Exponent part (`1e-3`).
+		if (i < length && (p_code[i] == 'e' || p_code[i] == 'E')) {
+			const int save = i;
+			int j = i + 1;
+			if (j < length && (p_code[j] == '+' || p_code[j] == '-')) {
+				j++;
+			}
+			if (j < length && p_code[j] >= '0' && p_code[j] <= '9') {
+				while (j < length && p_code[j] >= '0' && p_code[j] <= '9') {
+					j++;
+				}
+				i = j;
+			} else {
+				i = save;
+			}
+		}
+
+		if (i < length) {
+			const char32_t suffix = p_code[i];
+			const bool float_suffix = suffix == 'f' || suffix == 'F' || suffix == 'd' || suffix == 'D';
+			const bool decimal_suffix = suffix == 'm' || suffix == 'M';
+			const bool suffix_boundary = i + 1 >= length || !_is_identifier_char(p_code[i + 1]);
+			if ((float_suffix || decimal_suffix) && suffix_boundary) {
+				String number = p_code.substr(start, i - start);
+				if (!has_dot && number.is_valid_int()) {
+					number += ".0";
+				}
+				out += number;
+				i++;
+				continue;
+			}
+		}
+
+		out += p_code.substr(start, i - start);
+	}
+	return out;
+}
+
 } // namespace
 
 UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_csharp, const String &p_expected_class) {
@@ -1230,6 +1304,8 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		}
 		code += "\n";
 	}
+
+	code = _normalize_numeric_literals(code);
 
 	code += "# Original C# source, kept for reference while porting:\n";
 	const Vector<String> original_lines = source.split("\n");

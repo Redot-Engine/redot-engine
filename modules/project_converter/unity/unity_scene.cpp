@@ -906,7 +906,7 @@ private:
 				for (int i = 0; i < materials.size(); i++) {
 					const String guid = UnityYaml::ref_guid(materials[i]);
 					const Ref<Material> material = _get_material(p_ctx, guid);
-					if (material.is_valid()) {
+					if (material.is_valid() && mesh.is_valid() && i < mesh->get_surface_count()) {
 						instance->set_surface_override_material(i, material);
 					}
 				}
