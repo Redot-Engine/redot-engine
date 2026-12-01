@@ -102,3 +102,16 @@ String relative_path(const String &p_root, const String &p_path);
 bool is_ignored_directory(const String &p_name);
 bool is_text_yaml(const String &p_path);
 } // namespace ProjectImportUtils
+
+/// Script/tooling facade so the registry is reachable from GDScript, the
+/// command line and automated tests without depending on the editor UI.
+class ProjectImport : public Object {
+	GDCLASS(ProjectImport, Object);
+
+protected:
+	static void _bind_methods();
+
+public:
+	static Dictionary get_project_info(const String &p_source_dir);
+	static Dictionary convert(const String &p_source_dir, const String &p_target_dir, const Dictionary &p_options = Dictionary());
+};

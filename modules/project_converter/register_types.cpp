@@ -33,6 +33,7 @@
 #include "register_types.h"
 
 #include "core/io/resource_loader.h"
+#include "core/object/class_db.h"
 
 #include "import/engine_importer.h"
 #include "unity/unity_format_loader.h"
@@ -48,6 +49,8 @@ static Ref<UnityFormatLoader> unity_format_loader;
 
 void initialize_project_converter_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		ClassDB::register_class<ProjectImport>();
+
 		unity_format_loader.instantiate();
 		ResourceLoader::add_resource_format_loader(unity_format_loader, true);
 

@@ -34,6 +34,7 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/object/class_db.h"
 
 void EngineImporter::_bind_methods() {
 }
@@ -201,3 +202,32 @@ bool is_text_yaml(const String &p_path) {
 }
 
 } // namespace ProjectImportUtils
+
+void ProjectImport::_bind_methods() {
+	ClassDB::bind_static_method("ProjectImport", D_METHOD("get_project_info", "source"), &ProjectImport::get_project_info);
+	ClassDB::bind_static_method("ProjectImport", D_METHOD("convert", "source", "target", "options"), &ProjectImport::convert, DEFVAL(Dictionary()));
+}
+
+Dictionary ProjectImport::get_project_info(const String &p_source_dir) {
+	Dictionary info;
+	Ref<EngineImporter> importer = ProjectImportRegistry::get_singleton()->find_importer_for(p_source_dir);
+	if (importer.is_valid()) {
+		info = importer->get_project_info(p_source_dir);
+	}
+	return info;
+}
+
+Dictionary ProjectImport::convert(const String &p_source_dir, const String &p_target_dir, const Dictionary &p_options) {
+	Dictionary result;
+	Ref<EngineImporter> importer = ProjectImportRegistry::get_singleton()->find_importer_for(p_source_dir);
+	if (importer.is_null()) {
+		result["ok"] = false;
+		result["errors"] = 1;
+		result["error"] = "No importer recognizes this project folder.";
+		return result;
+	}
+	result = importer->import_project(p_source_dir, p_target_dir, p_options);
+	result["ok"] = (int)result.get("errors", 0) == 0;
+	result["engine"] = importer->get_engine_id();
+	return result;
+}

@@ -289,18 +289,28 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 #ifdef MODULE_GDSCRIPT_ENABLED
 	const String file_name = _script_file_name(converted.class_name, p_guid);
 	const String absolute = ctx.options.script_dir.path_join(file_name);
-	if (ProjectImportUtils::write_text(absolute, code) != OK) {
-		ctx.warn(vformat("Could not write converted script for '%s'.", path), path);
-		return Ref<GDScript>();
-	}
 	const String res_path = ctx.options.script_res_dir.path_join(file_name);
 
-	script.instantiate();
-	script->set_path(res_path);
-	script->set_source_code(code);
-	if (script->reload(true) != OK) {
-		ctx.warn(vformat("Converted script '%s' has errors; the node was created without it.", res_path), path);
-		script = Ref<GDScript>();
+	// Several scenes often use the same script. Reuse the already compiled
+	// resource so packing/saving does not register a second GDScript at the
+	// same path (and so shared behaviour stays shared).
+	if (ResourceCache::has(res_path)) {
+		script = ResourceCache::get_ref(res_path);
+	}
+
+	if (script.is_null()) {
+		if (ProjectImportUtils::write_text(absolute, code) != OK) {
+			ctx.warn(vformat("Could not write converted script for '%s'.", path), path);
+			return Ref<GDScript>();
+		}
+
+		script.instantiate();
+		script->set_path(res_path);
+		script->set_source_code(code);
+		if (script->reload(true) != OK) {
+			ctx.warn(vformat("Converted script '%s' has errors; the node was created without it.", res_path), path);
+			script = Ref<GDScript>();
+		}
 	}
 #else
 	ctx.warn("GDScript support is disabled; C# scripts are not converted.");
@@ -331,7 +341,7 @@ Ref<Material> _get_material(BuildContext &ctx, const String &p_guid) {
 	// referenced by its original path. When baking there is no `.mat` file in
 	// the destination, so leave the material pathless and let the saved scene
 	// embed it as a subresource.
-	const bool direct_open = ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->get_foreign_project_root() == ctx.project->get_root();
+	const bool direct_open = ctx.options.direct_open;
 	const String localized = ctx.project->localize(path);
 
 	Ref<Material> material;
@@ -424,7 +434,7 @@ Ref<Mesh> _get_mesh(BuildContext &ctx, const Variant &p_reference) {
 			// only works while the Unity folder is the active resource root
 			// (direct-open). During baking the model is copied and imported
 			// when the destination project is opened.
-			const bool direct_open = ProjectSettings::get_singleton()->get_foreign_project_root() == ctx.project->get_root();
+			const bool direct_open = ctx.options.direct_open;
 			if (!direct_open) {
 				ctx.warn(vformat("Model '%s' will be imported when the destination project is opened; the scene references it by path.", path), path);
 				ctx.mesh_cache[guid] = Ref<Mesh>();

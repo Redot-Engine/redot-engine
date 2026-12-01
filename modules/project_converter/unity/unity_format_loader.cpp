@@ -159,6 +159,7 @@ Ref<Resource> UnityFormatLoader::load(const String &p_path, const String &p_orig
 	options.script_res_dir = script_res_dir;
 	options.script_dir = ProjectSettings::get_singleton()->globalize_path(script_res_dir);
 	options.convert_scripts = true;
+	options.direct_open = direct_open;
 
 	UnitySceneResult result;
 	if (UnitySceneBuilder::build(project, absolute, options, result) != OK || result.scene.is_null()) {

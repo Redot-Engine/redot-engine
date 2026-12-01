@@ -113,6 +113,17 @@ Error ResourceSaver::save(const Ref<Resource> &p_resource, const String &p_path,
 	}
 	ERR_FAIL_COND_V_MSG(path.is_empty(), ERR_INVALID_PARAMETER, "Can't save resource to empty path. Provide non-empty path or a Resource with non-empty resource_path.");
 
+	// Foreign projects are opened in place and must remain usable in their
+	// original engine. Never let a save replace the original files; converted
+	// output is written outside the source root by the importers instead.
+	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->is_foreign_project()) {
+		const String foreign_root = ProjectSettings::get_singleton()->get_foreign_project_root();
+		const String absolute = ProjectSettings::get_singleton()->globalize_path(path.replace_char('\\', '/')).replace_char('\\', '/');
+		if (absolute == foreign_root || absolute.begins_with(foreign_root + "/")) {
+			ERR_FAIL_V_MSG(ERR_UNAUTHORIZED, vformat("Cannot save '%s': the project is opened in place from '%s'. Use 'Convert A Copy' to create an editable Redot project.", path, foreign_root));
+		}
+	}
+
 	String extension = path.get_extension();
 	Error err = ERR_FILE_UNRECOGNIZED;
 

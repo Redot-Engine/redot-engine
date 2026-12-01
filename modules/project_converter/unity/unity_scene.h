@@ -50,6 +50,10 @@ struct UnitySceneOptions {
 	String script_res_dir;
 	/// Whether to convert C# scripts.
 	bool convert_scripts = true;
+	/// True when the source project is opened in place. Source assets can then
+	/// be referenced by their original paths; when baking, meshes are imported
+	/// in the destination project and materials must be embedded.
+	bool direct_open = false;
 	/// Whether inactive GameObjects are kept (hidden) or dropped.
 	bool include_inactive = true;
 	/// Recursion guard for prefab instancing.

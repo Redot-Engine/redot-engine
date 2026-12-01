@@ -153,7 +153,7 @@ Error UnityProject::_read_project_version() {
 	for (const String &line : lines) {
 		const String trimmed = line.strip_edges();
 		if (trimmed.begins_with("m_EditorVersion:")) {
-			unity_version = trimmed.substr(15).strip_edges();
+			unity_version = trimmed.substr(trimmed.find_char(':') + 1).strip_edges();
 			break;
 		}
 	}
