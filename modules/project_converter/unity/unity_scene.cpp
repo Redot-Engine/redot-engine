@@ -848,7 +848,7 @@ private:
 		if (p_component->class_id == UNITY_CLASS_BOXCOLLIDER) {
 			Ref<BoxShape3D> shape;
 			shape.instantiate();
-			shape->set_size(UnityYaml::get_vector3(body, "m_Size", Vector3::ONE));
+			shape->set_size(UnityYaml::get_vector3(body, "m_Size", Vector3(1, 1, 1)));
 			shape_node->set_shape(shape);
 		} else if (p_component->class_id == UNITY_CLASS_SPHERECOLLIDER) {
 			Ref<SphereShape3D> shape;
