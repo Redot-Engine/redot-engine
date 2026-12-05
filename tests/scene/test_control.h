@@ -32,6 +32,7 @@
 
 #pragma once
 
+#include "scene/2d/back_buffer_copy.h"
 #include "scene/2d/node_2d.h"
 #include "scene/gui/control.h"
 
@@ -1096,6 +1097,46 @@ TEST_CASE("[SceneTree][Control] Anchoring") {
 
 	memdelete(test_child);
 	memdelete(test_control);
+}
+
+TEST_CASE("[SceneTree][Control] Anchor and offset presets") {
+	Window *root = SceneTree::get_singleton()->get_root();
+
+	SUBCASE("Bottom-left alignment with a custom minimum size") {
+		Control *parent = memnew(Control);
+		root->add_child(parent);
+		parent->set_size(Size2(320, 200));
+		Control *child = memnew(Control);
+		parent->add_child(child);
+		child->set_layout_direction(Control::LAYOUT_DIRECTION_LTR);
+		child->set_custom_minimum_size(Size2(40, 28));
+		child->set_size(Size2(120, 80));
+		child->set_h_grow_direction(Control::GROW_DIRECTION_BOTH);
+		child->set_v_grow_direction(Control::GROW_DIRECTION_BOTH);
+
+		child->set_anchors_and_offsets_preset(Control::PRESET_BOTTOM_LEFT, Control::PRESET_MODE_KEEP_SIZE);
+		CHECK_EQ(child->get_rect(), Rect2(0, 120, 120, 80));
+		child->set_anchors_and_offsets_preset(Control::PRESET_BOTTOM_LEFT, Control::PRESET_MODE_MINSIZE);
+		CHECK_EQ(child->get_rect(), Rect2(0, 172, 40, 28));
+
+		memdelete(parent);
+	}
+
+	SUBCASE("Full Rect offsets are relative to the anchors") {
+		BackBufferCopy *parent = memnew(BackBufferCopy);
+		parent->set_rect(Rect2(-160, -100, 320, 200));
+		root->add_child(parent);
+		Control *child = memnew(Control);
+		parent->add_child(child);
+
+		child->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT, Control::PRESET_MODE_MINSIZE, 6);
+		CHECK_EQ(child->get_offset(SIDE_LEFT), 6);
+		CHECK_EQ(child->get_offset(SIDE_TOP), 6);
+		CHECK_EQ(child->get_offset(SIDE_RIGHT), -6);
+		CHECK_EQ(child->get_offset(SIDE_BOTTOM), -6);
+
+		memdelete(parent);
+	}
 }
 
 TEST_CASE("[SceneTree][Control] Custom minimum size") {

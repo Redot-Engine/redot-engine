@@ -845,8 +845,8 @@
 			<param index="0" name="preset" type="int" enum="Control.LayoutPreset" />
 			<param index="1" name="keep_offsets" type="bool" default="false" />
 			<description>
-				Sets the anchors to a [param preset] from [enum Control.LayoutPreset] enum. This is the code equivalent to using the Layout menu in the 2D editor.
-				If [param keep_offsets] is [code]true[/code], control's position will also be updated.
+				Sets the anchors to a [param preset] from [enum Control.LayoutPreset]. By default, the offsets are adjusted to preserve the control's current position and size. If [param keep_offsets] is [code]true[/code], the offset values are preserved, so the control may move or resize.
+				To apply a preset to both anchors and offsets, use [method set_anchors_and_offsets_preset]. The Layout menu in the 2D editor also sets the grow directions.
 			</description>
 		</method>
 		<method name="set_begin">
@@ -941,7 +941,7 @@
 			<param index="1" name="resize_mode" type="int" enum="Control.LayoutPresetMode" default="0" />
 			<param index="2" name="margin" type="int" default="0" />
 			<description>
-				Sets the offsets to a [param preset] from [enum Control.LayoutPreset] enum. This is the code equivalent to using the Layout menu in the 2D editor.
+				Sets the offsets for a [param preset] from [enum Control.LayoutPreset] using the control's current anchors.
 				Use parameter [param resize_mode] with constants from [enum Control.LayoutPresetMode] to better determine the resulting size of the [Control]. Constant size will be ignored if used with presets that change size, e.g. [constant PRESET_LEFT_WIDE].
 				Use parameter [param margin] to determine the gap between the [Control] and the edges.
 			</description>
@@ -1451,7 +1451,7 @@
 			Snap all 4 anchors to the respective corners of the parent control. Set all 4 offsets to 0 after you applied this preset and the [Control] will fit its parent control. Use with [method set_anchors_preset].
 		</constant>
 		<constant name="PRESET_MODE_MINSIZE" value="0" enum="LayoutPresetMode">
-			The control will be resized to its minimum size.
+			The control will be resized to its combined minimum size. See [method get_combined_minimum_size].
 		</constant>
 		<constant name="PRESET_MODE_KEEP_WIDTH" value="1" enum="LayoutPresetMode">
 			The control's width will not change.
