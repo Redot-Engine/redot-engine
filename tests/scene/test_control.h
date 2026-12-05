@@ -1139,6 +1139,27 @@ TEST_CASE("[SceneTree][Control] Anchor and offset presets") {
 
 		memdelete(parent);
 	}
+
+	SUBCASE("Minimum-size presets refresh the minimum size outside the scene tree") {
+		struct TestMinimumSizeControl : Control {
+			Size2 intrinsic_minimum_size;
+
+			Size2 get_minimum_size() const override { return intrinsic_minimum_size; }
+		};
+
+		TestMinimumSizeControl *control = memnew(TestMinimumSizeControl);
+		control->intrinsic_minimum_size = Size2(10, 10);
+		control->set_custom_minimum_size(Size2(15, 12));
+		control->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT, Control::PRESET_MODE_MINSIZE);
+		CHECK_EQ(control->get_size(), Size2(15, 12));
+
+		control->intrinsic_minimum_size = Size2(20, 8);
+		control->update_minimum_size();
+		control->set_anchors_and_offsets_preset(Control::PRESET_TOP_LEFT, Control::PRESET_MODE_MINSIZE);
+		CHECK_EQ(control->get_size(), Size2(20, 12));
+
+		memdelete(control);
+	}
 }
 
 TEST_CASE("[SceneTree][Control] Custom minimum size") {
