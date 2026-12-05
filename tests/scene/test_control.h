@@ -1122,18 +1122,20 @@ TEST_CASE("[SceneTree][Control] Anchor and offset presets") {
 		memdelete(parent);
 	}
 
-	SUBCASE("Full Rect offsets are relative to the anchors") {
+	SUBCASE("Full Rect respects the origin of the parent's anchorable rectangle") {
 		BackBufferCopy *parent = memnew(BackBufferCopy);
 		parent->set_rect(Rect2(-160, -100, 320, 200));
 		root->add_child(parent);
 		Control *child = memnew(Control);
 		parent->add_child(child);
 
+		child->set_layout_direction(Control::LAYOUT_DIRECTION_LTR);
 		child->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT, Control::PRESET_MODE_MINSIZE, 6);
-		CHECK_EQ(child->get_offset(SIDE_LEFT), 6);
-		CHECK_EQ(child->get_offset(SIDE_TOP), 6);
-		CHECK_EQ(child->get_offset(SIDE_RIGHT), -6);
-		CHECK_EQ(child->get_offset(SIDE_BOTTOM), -6);
+		CHECK_EQ(child->get_rect(), Rect2(-154, -94, 308, 188));
+
+		child->set_layout_direction(Control::LAYOUT_DIRECTION_RTL);
+		child->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT, Control::PRESET_MODE_MINSIZE, 6);
+		CHECK_EQ(child->get_rect(), Rect2(-154, -94, 308, 188));
 
 		memdelete(parent);
 	}
