@@ -33,6 +33,7 @@
 #include "unity_scene.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/image.h"
 #include "core/io/resource_loader.h"
 #include "core/math/math_defs.h"
 #include "core/object/class_db.h"
@@ -48,6 +49,8 @@
 #include "scene/animation/animation_player.h"
 #include "scene/audio/audio_stream_player.h"
 #include "scene/gui/control.h"
+#include "scene/gui/label.h"
+#include "scene/gui/texture_rect.h"
 #include "scene/resources/3d/box_shape_3d.h"
 #include "scene/resources/3d/capsule_shape_3d.h"
 #include "scene/resources/3d/concave_polygon_shape_3d.h"
@@ -55,6 +58,7 @@
 #include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/3d/sphere_shape_3d.h"
 #include "scene/resources/audio_stream_wav.h"
+#include "scene/resources/image_texture.h"
 #include "scene/resources/mesh.h"
 
 #include "../import/engine_importer.h"
@@ -97,6 +101,7 @@ constexpr int UNITY_CLASS_SPHERECOLLIDER = 135;
 constexpr int UNITY_CLASS_CAPSULECOLLIDER = 136;
 constexpr int UNITY_CLASS_CHARACTERCONTROLLER = 143;
 constexpr int UNITY_CLASS_SPRITERENDERER = 212;
+constexpr int UNITY_CLASS_CANVAS = 223;
 constexpr int UNITY_CLASS_RECTTRANSFORM = 224;
 constexpr int UNITY_CLASS_PREFABINSTANCE = 1001;
 
@@ -200,14 +205,62 @@ Quaternion _local_flip() {
 	return Quaternion(Vector3(0, 1, 0), Math::PI);
 }
 
-Variant _convert_serialized_value(const Variant &p_value, const DocumentSet &p_docs, const String &p_field, Node *p_node, Vector<PendingReference> &r_pending) {
+Ref<Material> _get_material(BuildContext &ctx, const String &p_guid);
+
+bool _is_texture_extension(const String &p_extension) {
+	return p_extension == "png" || p_extension == "jpg" || p_extension == "jpeg" || p_extension == "tga" ||
+			p_extension == "bmp" || p_extension == "psd" || p_extension == "exr" || p_extension == "hdr" ||
+			p_extension == "webp" || p_extension == "svg";
+}
+
+Variant _load_asset_reference(BuildContext &ctx, const String &p_guid) {
+	if (p_guid.is_empty() || ctx.project.is_null()) {
+		return Variant();
+	}
+	const String path = ctx.project->get_path_for_guid(p_guid);
+	if (path.is_empty()) {
+		return Variant();
+	}
+	const String extension = path.get_extension().to_lower();
+	if (extension == "mat") {
+		const Ref<Material> material = _get_material(ctx, p_guid);
+		return material.is_valid() ? Variant(static_cast<Object *>(material.ptr())) : Variant();
+	}
+	if (_is_texture_extension(extension)) {
+		// Textures are read straight from disk so the reference works whether
+		// the project is open in place or being baked.
+		const Ref<Image> image = Image::load_from_file(path);
+		if (image.is_valid()) {
+			Ref<ImageTexture> texture;
+			texture.instantiate();
+			texture->set_image(image);
+			return Variant(static_cast<Object *>(texture.ptr()));
+		}
+		return Variant();
+	}
+	if (ctx.options.direct_open) {
+		// Other assets (prefabs, audio, ScriptableObjects) are only loadable
+		// while the Unity project is the active resource root. Baking leaves
+		// them unset rather than pointing at a path that will not exist.
+		const Ref<Resource> resource = ResourceLoader::load(ctx.project->localize(path));
+		if (resource.is_valid()) {
+			return Variant(static_cast<Object *>(resource.ptr()));
+		}
+	}
+	return Variant();
+}
+
+Variant _convert_serialized_value(BuildContext &ctx, const Variant &p_value, const DocumentSet &p_docs, const String &p_field, Node *p_node, Vector<PendingReference> &r_pending) {
 	switch (p_value.get_type()) {
 		case Variant::DICTIONARY: {
 			const Dictionary d = p_value;
 			if (d.has("fileID")) {
 				const int64_t id = UnityYaml::ref_file_id(d);
 				const String guid = UnityYaml::ref_guid(d);
-				if (guid.is_empty() && id != 0) {
+				if (!guid.is_empty()) {
+					return _load_asset_reference(ctx, guid);
+				}
+				if (id != 0) {
 					PendingReference pending;
 					pending.node = p_node;
 					pending.field = p_field;
@@ -234,7 +287,7 @@ Variant _convert_serialized_value(const Variant &p_value, const DocumentSet &p_d
 			const Array array = p_value;
 			Array converted;
 			for (int i = 0; i < array.size(); i++) {
-				converted.push_back(_convert_serialized_value(array[i], p_docs, p_field, p_node, r_pending));
+				converted.push_back(_convert_serialized_value(ctx, array[i], p_docs, p_field, p_node, r_pending));
 			}
 			return converted;
 		}
@@ -642,17 +695,27 @@ public:
 				has_character_controller = true;
 			} else if (component->class_id == UNITY_CLASS_MONOBEHAVIOUR) {
 				const String guid = UnityYaml::ref_guid(component->body.get("m_Script", Variant()));
-				if (guid.is_empty()) {
-					continue;
+				if (!guid.is_empty()) {
+					String base;
+					Ref<GDScript> script = _get_script(ctx, guid, base);
+					if (script.is_valid()) {
+						attached_script = script;
+						script_base = base;
+						if (ClassDB::class_exists(base) && _inherits_or_is(base, "Node")) {
+							node_type = base;
+							is_ui = _inherits_or_is(base, "Control");
+						}
+					}
 				}
-				String base;
-				Ref<GDScript> script = _get_script(ctx, guid, base);
-				if (script.is_valid()) {
-					attached_script = script;
-					script_base = base;
-					if (ClassDB::class_exists(base) && _inherits_or_is(base, "Node")) {
-						node_type = base;
-						is_ui = _inherits_or_is(base, "Control");
+				if (node_type == "Control") {
+					// Unity UI components are MonoBehaviours from a package, so
+					// they have no convertible script. Their serialized fields
+					// still identify the concrete widget.
+					const Dictionary ui_body = component->body;
+					if (ui_body.has("m_Text") && (ui_body.has("m_FontData") || ui_body.has("m_Font"))) {
+						node_type = "Label";
+					} else if (ui_body.has("m_Sprite") && (ui_body.has("m_Type") || ui_body.has("m_PreserveAspect") || ui_body.has("m_FillMethod"))) {
+						node_type = "TextureRect";
 					}
 				}
 			}
@@ -717,6 +780,12 @@ public:
 					break;
 				case UNITY_CLASS_MONOBEHAVIOUR:
 					apply_monobehaviour(ctx, node, component, pending);
+					apply_ui_component(ctx, node, component);
+					break;
+				case UNITY_CLASS_CANVAS:
+					if (Control *canvas = Object::cast_to<Control>(node)) {
+						canvas->set_anchors_and_offsets_preset(Control::PRESET_FULL_RECT);
+					}
 					break;
 				case UNITY_CLASS_CAMERA:
 					add_camera(ctx, node, component);
@@ -793,14 +862,47 @@ private:
 			if (!control) {
 				return;
 			}
-			Vector2 anchored = Vector2(
+			const Vector2 anchor_min = Vector2(
+					UnityYaml::get_vector3(p_body, "m_AnchorMin", Vector3(0, 0, 0)).x,
+					UnityYaml::get_vector3(p_body, "m_AnchorMin", Vector3(0, 0, 0)).y);
+			const Vector2 anchor_max = Vector2(
+					UnityYaml::get_vector3(p_body, "m_AnchorMax", Vector3(1, 1, 0)).x,
+					UnityYaml::get_vector3(p_body, "m_AnchorMax", Vector3(1, 1, 0)).y);
+			const Vector2 pivot = Vector2(
+					UnityYaml::get_vector3(p_body, "m_Pivot", Vector3(0.5, 0.5, 0)).x,
+					UnityYaml::get_vector3(p_body, "m_Pivot", Vector3(0.5, 0.5, 0)).y);
+			const Vector2 anchored = Vector2(
 					UnityYaml::get_vector3(p_body, "m_AnchoredPosition", Vector3()).x,
 					UnityYaml::get_vector3(p_body, "m_AnchoredPosition", Vector3()).y);
-			const Vector2 size = Vector2(
+			const Vector2 size_delta = Vector2(
 					UnityYaml::get_vector3(p_body, "m_SizeDelta", Vector3()).x,
 					UnityYaml::get_vector3(p_body, "m_SizeDelta", Vector3()).y);
-			control->set_position(Vector2(-anchored.x, -anchored.y));
-			control->set_size(size.abs());
+
+			// A Canvas root has no Control parent; fall back to a sensible
+			// reference resolution so child anchoring still lands somewhere.
+			Vector2 parent_size(1920, 1080);
+			if (Control *parent = control->get_parent_control()) {
+				const Vector2 parent_rect = parent->get_size();
+				if (parent_rect.x > 0.5 && parent_rect.y > 0.5) {
+					parent_size = parent_rect;
+				}
+			}
+
+			Vector2 size = size_delta.abs();
+			if (!Math::is_equal_approx(anchor_min.x, anchor_max.x)) {
+				size.x = Math::abs(parent_size.x * (anchor_max.x - anchor_min.x) + size_delta.x);
+			}
+			if (!Math::is_equal_approx(anchor_min.y, anchor_max.y)) {
+				size.y = Math::abs(parent_size.y * (anchor_max.y - anchor_min.y) + size_delta.y);
+			}
+			control->set_size(size);
+			control->set_pivot_offset(Vector2(pivot.x * size.x, (1.0 - pivot.y) * size.y));
+
+			// Unity anchors are measured from the bottom-left; Godot measures
+			// from the top-left, so the vertical axis is flipped.
+			const Vector2 anchor_point(anchor_min.x * parent_size.x, (1.0 - anchor_max.y) * parent_size.y);
+			control->set_position(anchor_point + Vector2(anchored.x, -anchored.y) - control->get_pivot_offset());
+
 			const Vector3 scale = UnityYaml::get_vector3(p_body, "m_LocalScale", Vector3(1, 1, 1));
 			control->set_scale(Vector2(scale.x, scale.y));
 			return;
@@ -823,9 +925,49 @@ private:
 			if (key.begins_with("m_") || key == "serializedVersion") {
 				continue;
 			}
-			Variant value = _convert_serialized_value(body[key], docs, key, p_node, r_pending);
+			Variant value = _convert_serialized_value(p_ctx, body[key], docs, key, p_node, r_pending);
 			if (value.get_type() != Variant::NIL) {
 				p_node->set(key, value);
+			}
+		}
+	}
+
+	void apply_ui_component(BuildContext &p_ctx, Node *p_node, const UnityYamlDocument *p_component) {
+		const Dictionary body = p_component->body;
+		const Color color = UnityYaml::get_color(body, "m_Color", Color(1, 1, 1));
+
+		if (TextureRect *texture_rect = Object::cast_to<TextureRect>(p_node)) {
+			const String sprite_guid = UnityYaml::ref_guid(body.get("m_Sprite", Variant()));
+			if (!sprite_guid.is_empty()) {
+				const Variant texture = _load_asset_reference(p_ctx, sprite_guid);
+				Object *object = texture;
+				Texture2D *texture_ptr = Object::cast_to<Texture2D>(object);
+				if (texture_ptr) {
+					texture_rect->set_texture(Ref<Texture2D>(texture_ptr));
+				}
+			}
+			if (UnityYaml::get_bool(body, "m_PreserveAspect", false)) {
+				texture_rect->set_stretch_mode(TextureRect::STRETCH_KEEP_ASPECT_CENTERED);
+			}
+			texture_rect->set_modulate(color);
+			return;
+		}
+
+		if (Label *label = Object::cast_to<Label>(p_node)) {
+			label->set_text(body.get("m_Text", String()));
+			label->add_theme_color_override("font_color", color);
+
+			const Variant font_data_value = body.get("m_FontData", Variant());
+			if (font_data_value.get_type() == Variant::DICTIONARY) {
+				const Dictionary font_data = font_data_value;
+				label->add_theme_font_size_override("font_size", MAX(1, (int)UnityYaml::get_int(font_data, "m_FontSize", 14)));
+				const int alignment = (int)UnityYaml::get_int(font_data, "m_Alignment", 0);
+				// Unity TextAnchor: 0-2 top, 3-5 middle, 6-8 bottom; the
+				// remainder picks left/center/right.
+				const int horizontal = alignment % 3;
+				label->set_horizontal_alignment(horizontal == 1 ? HORIZONTAL_ALIGNMENT_CENTER : (horizontal == 2 ? HORIZONTAL_ALIGNMENT_RIGHT : HORIZONTAL_ALIGNMENT_LEFT));
+				const int vertical = alignment / 3;
+				label->set_vertical_alignment(vertical == 1 ? VERTICAL_ALIGNMENT_CENTER : (vertical == 2 ? VERTICAL_ALIGNMENT_BOTTOM : VERTICAL_ALIGNMENT_TOP));
 			}
 		}
 	}

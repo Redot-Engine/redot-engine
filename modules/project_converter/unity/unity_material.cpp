@@ -126,6 +126,16 @@ Ref<Texture2D> UnityMaterialBuilder::load_texture(Ref<UnityProject> p_project, c
 		res_path = p_target_prefix + res_path.substr(6);
 	}
 
+	// Several materials can reference the same texture. Reuse the cached
+	// instance so repeated conversions do not register a second resource at
+	// the same path.
+	if (ResourceCache::has(res_path)) {
+		const Ref<Resource> cached = ResourceCache::get_ref(res_path);
+		if (cached.is_valid() && Object::cast_to<Texture2D>(cached.ptr())) {
+			return cached;
+		}
+	}
+
 	// In direct-open mode the Unity folder is the resource root, so the asset
 	// loads through the regular importers. When baking, the source folder is
 	// outside `res://`; loading `res://Assets/...` would resolve against the
