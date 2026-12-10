@@ -469,7 +469,7 @@ void WorldScape3DData::load_region(const Vector2i &p_region_loc, const String &p
 		return;
 	}
 	if (region->get_region_size() < WorldScape3D::SIZE_512) {
-			LOG(ERROR, "Unsupported terrain data with region of size ", region->get_region_size(), " found. Regions must be of size 512 or larger.");
+		LOG(ERROR, "Unsupported terrain data with region of size ", region->get_region_size(), " found. Regions must be of size 512 or larger.");
 		return;
 	}
 	if (_regions.is_empty()) {
