@@ -1188,6 +1188,14 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 
 				incr += 3;
 			} break;
+			case OPCODE_RETURN_TYPED_TRAIT: {
+				text += "return typed trait (";
+				text += return_type.trait_type;
+				text += ") ";
+				text += DADDR(1);
+
+				incr += 2;
+			} break;
 
 #define DISASSEMBLE_ITERATE(m_type)      \
 	case OPCODE_ITERATE_##m_type: {      \
