@@ -432,12 +432,11 @@ void WorldScape3DData::load_directory(const String &p_dir) {
 		}
 		LOG(DEBUG, "Loaded region: ", loc, " size: ", region->get_region_size());
 		if (region->get_region_size() < WorldScape3D::SIZE_512) {
-			LOG(ERROR, "Region size ", region->get_region_size(), " in file ", path, " is not supported. Nothing loaded");
+			LOG(ERROR, "Unsupported terrain data with region of size ", region->get_region_size(), " found. Regions must be of size 512 or larger.");
 			return;
 		}
 		if (!loaded.is_empty() && loaded[0]->get_region_size() != region->get_region_size()) {
-			LOG(ERROR, "Region size mismatch. First loaded: ", loaded[0]->get_region_size(), " next: ",
-					region->get_region_size(), " in file: ", path, ". Nothing loaded");
+			LOG(ERROR, "Region size mismatch. Expected ", loaded[0]->get_region_size(), " and encountered ", region->get_region_size());
 			return;
 		}
 		region->set_location(loc);
@@ -470,7 +469,7 @@ void WorldScape3DData::load_region(const Vector2i &p_region_loc, const String &p
 		return;
 	}
 	if (region->get_region_size() < WorldScape3D::SIZE_512) {
-		LOG(ERROR, "Region size ", region->get_region_size(), " in file ", path, " is not supported");
+			LOG(ERROR, "Unsupported terrain data with region of size ", region->get_region_size(), " found. Regions must be of size 512 or larger.");
 		return;
 	}
 	if (_regions.is_empty()) {
