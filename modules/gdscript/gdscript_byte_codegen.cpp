@@ -1885,6 +1885,13 @@ void GDScriptByteCodeGenerator::write_newline(int p_line) {
 }
 
 void GDScriptByteCodeGenerator::write_return(const Address &p_return_value) {
+	// A typed value (such as a native object) can still need a trait membership check.
+	if (function->return_type.kind == GDScriptDataType::GDTRAIT && p_return_value.type != function->return_type) {
+		append_opcode(GDScriptFunction::OPCODE_RETURN_TYPED_TRAIT);
+		append(p_return_value);
+		return;
+	}
+
 	if (!function->return_type.has_type || p_return_value.type.has_type) {
 		// Either the function is untyped or the return value is also typed.
 
