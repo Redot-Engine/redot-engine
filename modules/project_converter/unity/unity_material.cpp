@@ -32,7 +32,6 @@
 
 #include "unity_material.h"
 
-#include "core/config/project_settings.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
@@ -111,7 +110,7 @@ Color _color_from(const Variant &p_value, const Color &p_default = Color(1, 1, 1
 
 } // namespace
 
-Ref<Texture2D> UnityMaterialBuilder::load_texture(Ref<UnityProject> p_project, const String &p_guid, const String &p_target_prefix) {
+Ref<Texture2D> UnityMaterialBuilder::load_texture(Ref<UnityProject> p_project, const String &p_guid, const String &p_target_prefix, bool p_direct_open) {
 	if (p_guid.is_empty() || p_project.is_null()) {
 		return Ref<Texture2D>();
 	}
@@ -137,11 +136,10 @@ Ref<Texture2D> UnityMaterialBuilder::load_texture(Ref<UnityProject> p_project, c
 	}
 
 	// In direct-open mode the Unity folder is the resource root, so the asset
-	// loads through the regular importers. When baking, the source folder is
-	// outside `res://`; loading `res://Assets/...` would resolve against the
-	// *current* project, so load the source image by absolute path instead.
-	const bool direct_open = ProjectSettings::get_singleton()->get_foreign_project_root() == p_project->get_root();
-	if (direct_open && relative.begins_with("res://")) {
+	// loads through the regular importers. When baking, the source folder may
+	// still be the *current* project (the converter runs from it), so the mode
+	// is passed in explicitly rather than inferred from ProjectSettings.
+	if (p_direct_open && relative.begins_with("res://") && ResourceLoader::exists(relative)) {
 		const Ref<Resource> resource = ResourceLoader::load(relative);
 		if (resource.is_valid() && Object::cast_to<Texture2D>(resource.ptr())) {
 			return resource;
@@ -157,7 +155,7 @@ Error UnityMaterialBuilder::convert_shader(Ref<UnityProject> p_project, const St
 	return UnityShaderConverter::convert_shaderlab_to_godot(source, r_code);
 }
 
-Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_project, const String &p_material_path, const UnityYamlDocument &p_document, const String &p_target_prefix, Vector<String> *r_warnings) {
+Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_project, const String &p_material_path, const UnityYamlDocument &p_document, const String &p_target_prefix, Vector<String> *r_warnings, bool p_direct_open) {
 	const Dictionary body = p_document.body;
 	const Dictionary saved = body.get("m_SavedProperties", Dictionary());
 
@@ -202,7 +200,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		for (int i = 0; i < texture_keys.size(); i++) {
 			const Dictionary env = tex_envs[texture_keys[i]];
 			const String guid = UnityYaml::ref_guid(env.get("m_Texture", Variant()));
-			const Ref<Texture2D> texture = load_texture(p_project, guid, p_target_prefix);
+			const Ref<Texture2D> texture = load_texture(p_project, guid, p_target_prefix, p_direct_open);
 			if (texture.is_valid()) {
 				material->set_shader_parameter(texture_keys[i], texture);
 			}
@@ -239,7 +237,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		}
 		const Dictionary env = tex_envs[key];
 		const String guid = UnityYaml::ref_guid(env.get("m_Texture", Variant()));
-		const Ref<Texture2D> texture = load_texture(p_project, guid, p_target_prefix);
+		const Ref<Texture2D> texture = load_texture(p_project, guid, p_target_prefix, p_direct_open);
 		if (texture.is_valid()) {
 			material->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, texture);
 			const Dictionary scale = env.get("m_Scale", Dictionary());
@@ -274,7 +272,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		if (bump_value.get_type() == Variant::DICTIONARY) {
 			env = bump_value;
 		}
-		const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix);
+		const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix, p_direct_open);
 		if (texture.is_valid()) {
 			material->set_feature(BaseMaterial3D::FEATURE_NORMAL_MAPPING, true);
 			material->set_texture(BaseMaterial3D::TEXTURE_NORMAL, texture);
@@ -296,7 +294,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		}
 		if (tex_envs.has("_EmissionMap")) {
 			const Dictionary env = tex_envs["_EmissionMap"];
-			const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix);
+			const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix, p_direct_open);
 			if (texture.is_valid()) {
 				material->set_texture(BaseMaterial3D::TEXTURE_EMISSION, texture);
 			}
@@ -332,7 +330,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 	return material;
 }
 
-Ref<Material> UnityMaterialBuilder::build_from_file(Ref<UnityProject> p_project, const String &p_material_path, const String &p_target_prefix, Vector<String> *r_warnings) {
+Ref<Material> UnityMaterialBuilder::build_from_file(Ref<UnityProject> p_project, const String &p_material_path, const String &p_target_prefix, Vector<String> *r_warnings, bool p_direct_open) {
 	Vector<UnityYamlDocument> documents;
 	if (p_project.is_valid()) {
 		p_project->load_documents(p_material_path, documents);
@@ -341,7 +339,7 @@ Ref<Material> UnityMaterialBuilder::build_from_file(Ref<UnityProject> p_project,
 	}
 	for (const UnityYamlDocument &document : documents) {
 		if (document.type_name == "Material" || document.class_id == 21) {
-			return build_from_document(p_project, p_material_path, document, p_target_prefix, r_warnings);
+			return build_from_document(p_project, p_material_path, document, p_target_prefix, r_warnings, p_direct_open);
 		}
 	}
 	if (r_warnings) {

@@ -405,7 +405,7 @@ Ref<Material> _get_material(BuildContext &ctx, const String &p_guid) {
 		material = ResourceLoader::load(localized);
 	}
 	if (material.is_null()) {
-		material = UnityMaterialBuilder::build_from_file(ctx.project, path, ctx.options.target_prefix, &ctx.result->warnings);
+		material = UnityMaterialBuilder::build_from_file(ctx.project, path, ctx.options.target_prefix, &ctx.result->warnings, ctx.options.direct_open);
 		if (material.is_valid() && direct_open) {
 			material->set_path(localized);
 		}

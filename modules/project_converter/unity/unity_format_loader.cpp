@@ -129,7 +129,7 @@ Ref<Resource> UnityFormatLoader::load(const String &p_path, const String &p_orig
 	}
 
 	if (extension == "mat") {
-		const Ref<Material> material = UnityMaterialBuilder::build_from_file(project, p_path, "res://", nullptr);
+		const Ref<Material> material = UnityMaterialBuilder::build_from_file(project, p_path, "res://", nullptr, true);
 		if (material.is_valid()) {
 			if (r_error) {
 				*r_error = OK;
