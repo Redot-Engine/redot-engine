@@ -343,6 +343,7 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_RETURN_TYPED_DICTIONARY,                \
 		&&OPCODE_RETURN_TYPED_NATIVE,                    \
 		&&OPCODE_RETURN_TYPED_SCRIPT,                    \
+		&&OPCODE_RETURN_TYPED_TRAIT,                     \
 		&&OPCODE_ITERATE_BEGIN,                          \
 		&&OPCODE_ITERATE_BEGIN_INT,                      \
 		&&OPCODE_ITERATE_BEGIN_FLOAT,                    \
@@ -3202,6 +3203,24 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				}
 				retvalue = *r;
 
+#ifdef DEBUG_ENABLED
+				exit_ok = true;
+#endif // DEBUG_ENABLED
+				OPCODE_BREAK;
+			}
+
+			OPCODE(OPCODE_RETURN_TYPED_TRAIT) {
+				CHECK_SPACE(2);
+				GET_VARIANT_PTR(r, 0);
+
+				if (!return_type.is_type(*r)) {
+#ifdef DEBUG_ENABLED
+					err_text = vformat(R"(Trying to return value of type "%s" from a function whose return type is trait "%s".)",
+							_get_var_type(r), String(return_type.trait_type).get_file().replace("::", "."));
+#endif // DEBUG_ENABLED
+					OPCODE_BREAK;
+				}
+				retvalue = *r;
 #ifdef DEBUG_ENABLED
 				exit_ok = true;
 #endif // DEBUG_ENABLED

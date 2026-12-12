@@ -96,7 +96,7 @@ jobs:
           target: accesskit-c-0.17.0/accesskit_c.zip
 
       - name: Extract pre-built AccessKit
-        run: unzip -o accesskit-c-0.17.0/accesskit_c.zip
+        run: Expand-Archive -Force -LiteralPath accesskit-c-0.17.0/accesskit_c.zip -DestinationPath .
 
       - name: Compilation
         uses: ./.github/actions/godot-build
