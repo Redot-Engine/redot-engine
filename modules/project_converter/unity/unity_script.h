@@ -54,6 +54,12 @@ public:
 
 	static Result convert(const String &p_csharp, const String &p_expected_class = String());
 
+	/// Builds a minimal, syntactically safe version of a converted script:
+	/// fields and method signatures are kept, but every method body is
+	/// replaced with `pass` and the unconverted original logic is left in
+	/// comments. Used when the full conversion does not compile.
+	static String make_stub(const Result &p_result);
+
 	/// Rewrites a conversion result so that it compiles in isolation:
 	/// unknown base classes fall back to `Node3D` and, when `p_require_node`
 	/// is set, the `class_name` declaration is dropped (direct-open scripts

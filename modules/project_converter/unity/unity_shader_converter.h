@@ -32,6 +32,8 @@
 
 #pragma once
 
+#include <utility>
+
 #include "core/string/ustring.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -144,11 +146,68 @@ struct ShaderStruct {
 	String name;
 	ShaderStructMember *members = nullptr;
 
+	ShaderStruct() = default;
+
+	// ShaderStructs are stored by value in a Vector, which copies/reallocates
+	// them. A shallow copy would leave two owners for the member chain and
+	// cause a double free, so both copying and moving are handled explicitly.
+	ShaderStruct(const ShaderStruct &p_other) :
+			name(p_other.name) {
+		ShaderStructMember **tail = &members;
+		for (const ShaderStructMember *member = p_other.members; member; member = member->next) {
+			ShaderStructMember *copy = memnew(ShaderStructMember);
+			copy->type = member->type;
+			copy->name = member->name;
+			copy->semantic = member->semantic;
+			*tail = copy;
+			tail = &copy->next;
+		}
+	}
+
+	ShaderStruct &operator=(const ShaderStruct &p_other) {
+		if (this == &p_other) {
+			return *this;
+		}
+		name = p_other.name;
+		_free_members();
+		ShaderStructMember **tail = &members;
+		for (const ShaderStructMember *member = p_other.members; member; member = member->next) {
+			ShaderStructMember *copy = memnew(ShaderStructMember);
+			copy->type = member->type;
+			copy->name = member->name;
+			copy->semantic = member->semantic;
+			*tail = copy;
+			tail = &copy->next;
+		}
+		return *this;
+	}
+
+	ShaderStruct(ShaderStruct &&p_other) noexcept :
+			name(std::move(p_other.name)), members(p_other.members) {
+		p_other.members = nullptr;
+	}
+
+	ShaderStruct &operator=(ShaderStruct &&p_other) noexcept {
+		if (this == &p_other) {
+			return *this;
+		}
+		name = std::move(p_other.name);
+		_free_members();
+		members = p_other.members;
+		p_other.members = nullptr;
+		return *this;
+	}
+
 	~ShaderStruct() {
+		_free_members();
+	}
+
+private:
+	void _free_members() {
 		ShaderStructMember *cur = members;
 		while (cur) {
 			ShaderStructMember *next = cur->next;
-			cur->next = nullptr; // prevent recursive delete inside ShaderStructMember
+			cur->next = nullptr;
 			memdelete(cur);
 			cur = next;
 		}

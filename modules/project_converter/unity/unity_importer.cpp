@@ -110,6 +110,7 @@ void _convert_scripts(Ref<UnityProject> p_project, const String &p_scripts_dir, 
 			continue;
 		}
 		UnityScriptConverter::Result converted = UnityScriptConverter::convert(source, asset.absolute_path.get_file().get_basename());
+		print_line("UNITY_IMPORT: script " + asset.absolute_path);
 		UnityScriptConverter::sanitize(converted, false);
 		const String file_name = vformat("%s_%s.gd", converted.class_name, entry.key.substr(0, MIN(8, entry.key.length())));
 		if (ProjectImportUtils::write_text(p_scripts_dir.path_join(file_name), converted.code) == OK) {
@@ -216,9 +217,13 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 
 	report->info(vformat("Unity %s project with %d scenes and %d prefabs.", project->get_unity_version(), project->get_scenes().size(), project->get_prefabs().size()));
 
+	print_line("UNITY_IMPORT: copying assets");
 	_copy_assets(project, p_target_dir, report);
+	print_line("UNITY_IMPORT: converting scripts");
 	_convert_scripts(project, scripts_dir, report);
+	print_line("UNITY_IMPORT: converting shaders");
 	_convert_shaders(project, shaders_dir, report);
+	print_line("UNITY_IMPORT: converting scenes");
 
 	UnitySceneOptions options;
 	options.target_prefix = "res://";
@@ -231,6 +236,7 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	HashMap<String, String> scene_outputs; // Absolute source path -> res:// path.
 
 	auto convert_asset = [&](const String &p_path, const String &p_output_dir, const String &p_res_dir, const String &p_extension) {
+		print_line("UNITY_IMPORT: asset " + p_path);
 		UnitySceneResult result;
 		if (UnitySceneBuilder::build(project, p_path, options, result) != OK || result.scene.is_null()) {
 			report->warning("Could not convert the asset.", p_path);

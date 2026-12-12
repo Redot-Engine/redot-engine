@@ -220,6 +220,14 @@ Error UnityProject::scan(const String &p_root) {
 		return err;
 	}
 
+	// Unity 6 folder `.meta` files no longer always contain `folderAsset: yes`,
+	// so trust the file system when deciding what is a folder.
+	for (KeyValue<String, AssetInfo> &entry : assets_by_guid) {
+		if (!entry.value.absolute_path.is_empty() && DirAccess::dir_exists_absolute(entry.value.absolute_path)) {
+			entry.value.is_folder = true;
+		}
+	}
+
 	// Determine the serialization mode from the first scene/prefab we can
 	// read. Unity projects are either "Force Text" (YAML) or binary.
 	serialization_mode = "text";

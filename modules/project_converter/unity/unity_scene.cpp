@@ -40,6 +40,7 @@
 #include "core/templates/hash_set.h"
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/camera_3d.h"
+#include "scene/3d/gpu_particles_3d.h"
 #include "scene/3d/light_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/physics/character_body_3d.h"
@@ -57,15 +58,26 @@
 #include "scene/resources/3d/convex_polygon_shape_3d.h"
 #include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/3d/sphere_shape_3d.h"
+#include "scene/resources/audio_stream_mp3.h"
+#include "scene/resources/audio_stream_ogg_vorbis.h"
 #include "scene/resources/audio_stream_wav.h"
+#include "scene/resources/font.h"
 #include "scene/resources/image_texture.h"
+#include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
+#include "scene/resources/particle_process_material.h"
 
 #include "../import/engine_importer.h"
 #include "unity_material.h"
 #include "unity_script.h"
 
 #include "modules/modules_enabled.gen.h" // For MODULE_GDSCRIPT_ENABLED.
+#ifdef MODULE_MINIMP3_ENABLED
+#include "modules/minimp3/audio_stream_mp3.h"
+#endif
+#ifdef MODULE_VORBIS_ENABLED
+#include "modules/vorbis/audio_stream_ogg_vorbis.h"
+#endif
 
 #ifdef MODULE_GDSCRIPT_ENABLED
 #include "modules/gdscript/gdscript.h"
@@ -103,6 +115,14 @@ constexpr int UNITY_CLASS_CHARACTERCONTROLLER = 143;
 constexpr int UNITY_CLASS_SPRITERENDERER = 212;
 constexpr int UNITY_CLASS_CANVAS = 223;
 constexpr int UNITY_CLASS_RECTTRANSFORM = 224;
+constexpr int UNITY_CLASS_SKINNEDMESHRENDERER = 137;
+constexpr int UNITY_CLASS_HINGEJOINT = 59;
+constexpr int UNITY_CLASS_SPRINGJOINT = 60;
+constexpr int UNITY_CLASS_FIXEDJOINT = 129;
+constexpr int UNITY_CLASS_CHARACTERJOINT = 144;
+constexpr int UNITY_CLASS_CONFIGURABLEJOINT = 156;
+constexpr int UNITY_CLASS_PARTICLESYSTEM = 198;
+constexpr int UNITY_CLASS_PARTICLERENDERER = 199;
 constexpr int UNITY_CLASS_PREFABINSTANCE = 1001;
 
 struct DocumentSet {
@@ -205,12 +225,78 @@ Quaternion _local_flip() {
 	return Quaternion(Vector3(0, 1, 0), Math::PI);
 }
 
+// Unity particle curves are serialized as a dictionary holding either a
+// constant `scalar` or a random range (`minScalar`/`maxScalar`). Only the
+// constant/range endpoints are meaningful for a Godot process material.
+double _particle_scalar(const Dictionary &p_module, const String &p_key, double p_default) {
+	const Variant value = p_module.get(p_key, Variant());
+	if (value.get_type() == Variant::DICTIONARY) {
+		const Dictionary range = value;
+		if (range.has("scalar")) {
+			return range.get("scalar", p_default);
+		}
+		if (range.has("minScalar")) {
+			return range.get("minScalar", p_default);
+		}
+		return range.get("maxScalar", p_default);
+	}
+	if (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT) {
+		return value;
+	}
+	return p_default;
+}
+
+Color _particle_color(const Dictionary &p_module, const String &p_key, const Color &p_default) {
+	const Variant value = p_module.get(p_key, Variant());
+	if (value.get_type() != Variant::DICTIONARY) {
+		return p_default;
+	}
+	const Dictionary range = value;
+	const Variant color_value = range.has("maxColor") ? range.get("maxColor", Variant()) : (range.has("minColor") ? range.get("minColor", Variant()) : Variant());
+	if (color_value.get_type() == Variant::DICTIONARY) {
+		return UnityYaml::get_color(range, "maxColor", p_default);
+	}
+	return p_default;
+}
+
 Ref<Material> _get_material(BuildContext &ctx, const String &p_guid);
 
 bool _is_texture_extension(const String &p_extension) {
 	return p_extension == "png" || p_extension == "jpg" || p_extension == "jpeg" || p_extension == "tga" ||
 			p_extension == "bmp" || p_extension == "psd" || p_extension == "exr" || p_extension == "hdr" ||
 			p_extension == "webp" || p_extension == "svg";
+}
+
+Ref<AudioStream> _load_audio_stream(const String &p_path) {
+	const String extension = p_path.get_extension().to_lower();
+	// Load the source audio directly; this works while opening a Unity project
+	// in place and during a bake, before the destination imports its assets.
+	if (extension == "wav") {
+		Ref<AudioStreamWAV> wav = AudioStreamWAV::load_from_file(p_path, Dictionary());
+		if (wav.is_valid()) {
+			return wav;
+		}
+	}
+#ifdef MODULE_MINIMP3_ENABLED
+	if (extension == "mp3") {
+		Ref<AudioStreamMP3> mp3 = AudioStreamMP3::load_from_file(p_path);
+		if (mp3.is_valid()) {
+			return mp3;
+		}
+	}
+#endif
+#ifdef MODULE_VORBIS_ENABLED
+	if (extension == "ogg") {
+		Ref<AudioStreamOggVorbis> ogg = AudioStreamOggVorbis::load_from_file(p_path);
+		if (ogg.is_valid()) {
+			return ogg;
+		}
+	}
+#endif
+
+	Ref<Resource> resource = ResourceLoader::load(p_path);
+	Ref<AudioStream> stream = resource;
+	return stream;
 }
 
 Variant _load_asset_reference(BuildContext &ctx, const String &p_guid) {
@@ -235,6 +321,21 @@ Variant _load_asset_reference(BuildContext &ctx, const String &p_guid) {
 			texture.instantiate();
 			texture->set_image(image);
 			return Variant(static_cast<Object *>(texture.ptr()));
+		}
+		return Variant();
+	}
+	if (extension == "ttf" || extension == "otf" || extension == "woff" || extension == "woff2") {
+		Ref<FontFile> font;
+		font.instantiate();
+		if (font->load_dynamic_font(path) == OK) {
+			return Variant(static_cast<Object *>(font.ptr()));
+		}
+		return Variant();
+	}
+	if (extension == "wav" || extension == "mp3" || extension == "ogg") {
+		const Ref<AudioStream> stream = _load_audio_stream(path);
+		if (stream.is_valid()) {
+			return Variant(static_cast<Object *>(stream.ptr()));
 		}
 		return Variant();
 	}
@@ -361,8 +462,18 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 		script->set_path(res_path);
 		script->set_source_code(code);
 		if (script->reload(true) != OK) {
-			ctx.warn(vformat("Converted script '%s' has errors; the node was created without it.", res_path), path);
-			script = Ref<GDScript>();
+			// The C# converter is best-effort. Rather than losing the script
+			// (and every exported value) keep a compiling stub and point at the
+			// original file for a manual port.
+			const String stub = UnityScriptConverter::make_stub(converted);
+			ProjectImportUtils::write_text(absolute, stub);
+			script->set_source_code(stub);
+			if (script->reload(true) != OK) {
+				ctx.warn(vformat("Converted script '%s' has errors; the node was created without it.", res_path), path);
+				script = Ref<GDScript>();
+			} else {
+				ctx.warn(vformat("Converted script '%s' did not compile; a stub with the original fields was used. Port '%s' manually.", res_path, path), path);
+			}
 		}
 	}
 #else
@@ -604,6 +715,11 @@ public:
 			if (doc.class_id != UNITY_CLASS_PREFABINSTANCE) {
 				continue;
 			}
+			// Legacy prefabs (Unity 5/2017) use a `Prefab` document with the same
+			// class id to describe the prefab itself, not an instance inside it.
+			if (doc.type_name != "PrefabInstance") {
+				continue;
+			}
 			const Dictionary modification = doc.body.get("m_Modification", Dictionary());
 			const int64_t parent_transform = UnityYaml::ref_file_id(modification.get("m_TransformParent", Variant()));
 			Node *parent = p_parent;
@@ -673,7 +789,16 @@ public:
 					continue;
 				}
 				const Dictionary entry = component_array[i];
-				const int64_t id = UnityYaml::ref_file_id(entry.get("component", Variant()));
+				Variant reference = entry.get("component", Variant());
+				if (reference.get_type() != Variant::DICTIONARY) {
+					// Legacy Unity 5/2017 files key the component list by class id:
+					// `- 4: {fileID: 400000}`.
+					const Array keys = entry.keys();
+					if (!keys.is_empty()) {
+						reference = entry.get(keys[0], Variant());
+					}
+				}
+				const int64_t id = UnityYaml::ref_file_id(reference);
 				const UnityYamlDocument *component = docs.find(id);
 				if (component) {
 					components.push_back(component);
@@ -776,6 +901,7 @@ public:
 					mesh_filter = component;
 					break;
 				case UNITY_CLASS_MESHRENDERER:
+				case UNITY_CLASS_SKINNEDMESHRENDERER:
 					mesh_renderer = component;
 					break;
 				case UNITY_CLASS_MONOBEHAVIOUR:
@@ -815,6 +941,16 @@ public:
 					break;
 				case UNITY_CLASS_ANIMATOR:
 					add_animator(ctx, node, component);
+					break;
+				case UNITY_CLASS_PARTICLESYSTEM:
+					add_particle_system(ctx, node, component);
+					break;
+				case UNITY_CLASS_HINGEJOINT:
+				case UNITY_CLASS_SPRINGJOINT:
+				case UNITY_CLASS_FIXEDJOINT:
+				case UNITY_CLASS_CHARACTERJOINT:
+				case UNITY_CLASS_CONFIGURABLEJOINT:
+					ctx.warn(vformat("'%s' uses a Unity joint; joints are not converted automatically.", object_name));
 					break;
 				case UNITY_CLASS_AUDIOLISTENER:
 					break; // The active Camera3D acts as the listener.
@@ -961,6 +1097,15 @@ private:
 			if (font_data_value.get_type() == Variant::DICTIONARY) {
 				const Dictionary font_data = font_data_value;
 				label->add_theme_font_size_override("font_size", MAX(1, (int)UnityYaml::get_int(font_data, "m_FontSize", 14)));
+				const String font_guid = UnityYaml::ref_guid(font_data.get("m_Font", Variant()));
+				if (!font_guid.is_empty()) {
+					const Variant font_value = _load_asset_reference(p_ctx, font_guid);
+					Object *font_object = font_value;
+					Font *font = Object::cast_to<Font>(font_object);
+					if (font) {
+						label->add_theme_font_override("font", Ref<Font>(font));
+					}
+				}
 				const int alignment = (int)UnityYaml::get_int(font_data, "m_Alignment", 0);
 				// Unity TextAnchor: 0-2 top, 3-5 middle, 6-8 bottom; the
 				// remainder picks left/center/right.
@@ -1089,6 +1234,11 @@ private:
 		if (p_filter) {
 			mesh = _get_mesh(p_ctx, p_filter->body.get("m_Mesh", Variant()));
 		}
+		if (mesh.is_null() && p_renderer) {
+			// SkinnedMeshRenderer stores its mesh on the renderer instead of a
+			// separate MeshFilter.
+			mesh = _get_mesh(p_ctx, p_renderer->body.get("m_Mesh", Variant()));
+		}
 
 		MeshInstance3D *instance = memnew(MeshInstance3D);
 		instance->set_name(_unique_name(p_parent, "Mesh"));
@@ -1113,7 +1263,12 @@ private:
 			}
 		}
 		if (mesh.is_null()) {
-			const Variant mesh_reference = p_filter ? p_filter->body.get("m_Mesh", Variant()) : Variant();
+			Variant mesh_reference;
+			if (p_filter) {
+				mesh_reference = p_filter->body.get("m_Mesh", Variant());
+			} else if (p_renderer) {
+				mesh_reference = p_renderer->body.get("m_Mesh", Variant());
+			}
 			const String mesh_guid = UnityYaml::ref_guid(mesh_reference);
 			if (!mesh_guid.is_empty() && p_ctx.project.is_valid()) {
 				const String mesh_path = p_ctx.project->get_path_for_guid(mesh_guid);
@@ -1184,10 +1339,7 @@ private:
 		if (!guid.is_empty() && ctx.project.is_valid()) {
 			const String path = ctx.project->get_path_for_guid(guid);
 			if (!path.is_empty()) {
-				const Ref<Resource> resource = ResourceLoader::load(ctx.project->localize(path));
-				if (resource.is_valid()) {
-					stream = resource;
-				}
+				stream = _load_audio_stream(path);
 			}
 		}
 
@@ -1252,6 +1404,65 @@ private:
 		ctx.result->node_count++;
 	}
 
+	void add_particle_system(BuildContext &p_ctx, Node *p_parent, const UnityYamlDocument *p_component) {
+		const Dictionary body = p_component->body;
+		const Dictionary initial = body.get("InitialModule", Dictionary());
+		const Dictionary shape = body.get("ShapeModule", Dictionary());
+
+		GPUParticles3D *particles = memnew(GPUParticles3D);
+		particles->set_name(_unique_name(p_parent, "Particles"));
+		p_parent->add_child(particles);
+		particles->set_owner(ctx.root);
+
+		const int amount = MAX(1, (int)_particle_scalar(initial, "maxNumParticles", 1000));
+		const double lifetime = MAX(0.05, _particle_scalar(initial, "startLifetime", 5.0));
+		const double speed = _particle_scalar(initial, "startSpeed", 5.0);
+		const double size = MAX(0.001, _particle_scalar(initial, "startSize", 1.0));
+		const double gravity = _particle_scalar(initial, "gravityModifier", 0.0);
+		const Color color = _particle_color(initial, "startColor", Color(1, 1, 1));
+
+		particles->set_amount(amount);
+		particles->set_lifetime(lifetime);
+		particles->set_one_shot(!UnityYaml::get_bool(body, "looping", true));
+
+		Ref<ParticleProcessMaterial> process;
+		process.instantiate();
+		process->set_gravity(Vector3(0, -9.81 * gravity, 0));
+		process->set_initial_velocity_min(speed);
+		process->set_initial_velocity_max(speed);
+		process->set_scale_min(size);
+		process->set_scale_max(size);
+		process->set_color(color);
+
+		// Unity's shape module stores a radius for sphere/cones and a scale for
+		// boxes. A sphere around the origin is a reasonable approximation.
+		double emission_radius = _particle_scalar(shape, "radius", 0.0);
+		if (emission_radius > 0.0) {
+			process->set_emission_shape(ParticleProcessMaterial::EMISSION_SHAPE_SPHERE);
+			process->set_emission_sphere_radius(emission_radius);
+		} else {
+			process->set_emission_shape(ParticleProcessMaterial::EMISSION_SHAPE_POINT);
+		}
+		particles->set_process_material(process);
+
+		// GPUParticles3D needs a draw mesh; a camera-facing quad with a simple
+		// unshaded material keeps the effect visible without extra assets.
+		Ref<QuadMesh> quad;
+		quad.instantiate();
+		quad->set_size(Vector2(size, size));
+		Ref<StandardMaterial3D> particle_material;
+		particle_material.instantiate();
+		particle_material->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
+		particle_material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+		particle_material->set_billboard_mode(BaseMaterial3D::BILLBOARD_PARTICLES);
+		particle_material->set_vertex_color_use_as_albedo(true);
+		particle_material->set_albedo(color);
+		quad->set_material(particle_material);
+		particles->set_draw_pass_mesh(0, quad);
+
+		ctx.result->node_count++;
+	}
+
 	void build_prefab(const String &p_guid, Node *p_parent, const Dictionary &p_modification, Node *p_instance = nullptr) {
 		if (p_guid.is_empty() || ctx.project.is_null()) {
 			ctx.warn("Prefab instance without a source prefab was skipped.");
@@ -1264,6 +1475,37 @@ private:
 		const String path = ctx.project->get_path_for_guid(p_guid);
 		if (path.is_empty()) {
 			ctx.warn("Prefab source could not be resolved.", p_guid);
+			return;
+		}
+
+		const String extension = path.get_extension().to_lower();
+		if (extension == "fbx" || extension == "obj" || extension == "glb" || extension == "gltf" || extension == "blend" || extension == "dae") {
+			// Prefab variants can be based directly on an imported model. Models
+			// need the editor import pipeline, so they are expanded in place when
+			// opening the Unity project and left as a marked placeholder when
+			// baking.
+			Node *target = p_instance ? p_instance : p_parent;
+			const String model_name = path.get_file().get_basename();
+			if (ctx.options.direct_open) {
+				const Ref<Resource> resource = ResourceLoader::load(ctx.project->localize(path));
+				if (Object::cast_to<PackedScene>(resource.ptr())) {
+					Ref<PackedScene> scene = resource;
+					Node *instance = scene->instantiate();
+					if (instance) {
+						instance->set_name(_unique_name(target, model_name));
+						target->add_child(instance);
+						instance->set_owner(ctx.root);
+						ctx.result->node_count++;
+						return;
+					}
+				}
+			}
+			Node3D *placeholder = memnew(Node3D);
+			placeholder->set_name(_unique_name(target, model_name));
+			target->add_child(placeholder);
+			placeholder->set_owner(ctx.root);
+			placeholder->set_meta("unity_model_path", "res://" + ProjectImportUtils::relative_path(ctx.project->get_root(), path));
+			ctx.warn(vformat("Model '%s' needs the editor import; a placeholder node was kept.", path), path);
 			return;
 		}
 

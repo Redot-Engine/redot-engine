@@ -1360,3 +1360,32 @@ String UnityScriptConverter::sanitize(Result &r_result, bool p_require_node) {
 	r_result.code = code;
 	return base;
 }
+
+String UnityScriptConverter::make_stub(const Result &p_result) {
+	String stub;
+	stub += "# Auto-converted from Unity C# by the Redot Unity importer.\n";
+	stub += vformat("# Original class: %s\n", p_result.class_name);
+	stub += "# The full conversion did not compile; this stub keeps the exported\n";
+	stub += "# fields and method signatures so the scene still loads.\n";
+	stub += vformat("# Original C#: Assets/.../%s.cs\n", p_result.class_name);
+	stub += vformat("extends %s\n\n", p_result.base_type.is_empty() ? String("Node3D") : p_result.base_type);
+
+	const Vector<String> lines = p_result.code.split("\n");
+	for (const String &line : lines) {
+		const String trimmed = line.strip_edges();
+		if (line == line.strip_edges() && (trimmed.begins_with("@export var ") || trimmed.begins_with("var ") || trimmed.begins_with("const "))) {
+			stub += line + "\n";
+		}
+	}
+	stub += "\n";
+
+	for (const String &line : lines) {
+		const String trimmed = line.strip_edges();
+		if (line != line.strip_edges() || !trimmed.begins_with("func ")) {
+			continue;
+		}
+		stub += line + "\n";
+		stub += "\tpass\n\n";
+	}
+	return stub;
+}
