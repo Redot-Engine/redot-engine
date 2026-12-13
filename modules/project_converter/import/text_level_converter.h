@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  gdevelop_converter.h                                                  */
+/*  text_level_converter.h                                                    */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             REDOT ENGINE                               */
@@ -35,30 +35,46 @@
 #ifdef TOOLS_ENABLED
 
 #include "core/error/error_list.h"
+#include "core/math/quaternion.h"
+#include "core/math/transform_3d.h"
+#include "core/math/vector3.h"
 #include "core/string/ustring.h"
-#include "core/variant/array.h"
-#include "core/variant/dictionary.h"
+#include "core/templates/hash_map.h"
+#include "core/templates/vector.h"
 
-// Converts a GDevelop (.gdg or .json) project to Godot scenes (.tscn) with
-// GDScript logic derived from GDevelop event sheets.
-class GDevelopConverter {
+// Describes a single actor parsed from a text level export.
+struct TextLevelActor {
+	String class_name;
+	String name;
+	String label;
+	Transform3D transform;
+	HashMap<String, String> properties;
+	Vector<HashMap<String, String>> components;
+};
+
+// Converts text-based project and level files (.uproject, T3D, .ini) to Godot resources.
+class TextLevelConverter {
 public:
-	// Parse p_gdg_path and write converted scenes/scripts to p_output_dir.
-	static Error convert(const String &p_gdg_path, const String &p_output_dir);
+	// Parse a .uproject JSON file and generate a summary .tscn listing the maps
+	static Error convert_uproject(const String &p_uproject_path, const String &p_output_dir);
+	// Convert a T3D text export of a level to a Godot .tscn scene
+	static Error convert_t3d(const String &p_t3d_path, const String &p_output_dir);
+	// Parse T3D content into TextLevelActor structures
+	static Vector<TextLevelActor> parse_level_text(const String &p_content);
+	// Parse a .ini config file into section→key→value maps
+	static HashMap<String, HashMap<String, String>> parse_ini(const String &p_content);
 
 private:
-	// Translate an array of GDevelop events into GDScript text
-	static String _events_to_gdscript(const Array &p_events, const Dictionary &p_project);
-	// Translate a single event Dictionary into GDScript statement(s)
-	static String _event_to_gdscript(const Dictionary &p_event, int p_indent);
-	// Translate a GDevelop condition into a GDScript boolean expression
-	static String _condition_to_expr(const Dictionary &p_condition);
-	// Translate a GDevelop action into a GDScript statement
-	static String _action_to_stmt(const Dictionary &p_action, int p_indent);
-	// Build .tscn text for one GDevelop layout
-	static String _generate_layout_tscn(const Dictionary &p_layout, const String &p_base_dir, const String &p_script_path);
-	// Copy resource files referenced by the project into p_output_dir
-	static Error _copy_resources(const String &p_project_dir, const String &p_output_dir, const Array &p_resources);
+	// Build a Transform3D from actor property map (RelativeLocation/Rotation/Scale3D)
+	static Transform3D _parse_level_transform(const HashMap<String, String> &p_props);
+	// Parse "(X=1.0,Y=2.0,Z=3.0)" style vector
+	static Vector3 _parse_level_vector(const String &p_value);
+	// Parse "(Pitch=0.0,Yaw=90.0,Roll=0.0)" rotator into a Quaternion
+	static Quaternion _parse_level_rotator(const String &p_value);
+	// Map source class paths to Godot node type strings
+	static String _level_class_to_godot_type(const String &p_class);
+	// Generate .tscn text from a list of TextLevelActors
+	static String _generate_level_tscn(const Vector<TextLevelActor> &p_actors);
 };
 
 #endif // TOOLS_ENABLED

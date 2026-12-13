@@ -6,13 +6,21 @@ Import("env_modules")
 
 env_pc = env_modules.Clone()
 
+# Audio conversion depends on the optional codec modules' public headers.
+if env["module_minimp3_enabled"]:
+    if not env.msvc:
+        env_pc.Append(CPPFLAGS=["-isystem", Dir("#thirdparty/minimp3/").path])
+        env_pc.Prepend(CPPPATH=["#thirdparty/minimp3/"])
+    else:
+        env_pc.Prepend(CPPPATH=["#thirdparty/minimp3/"])
+if env["module_vorbis_enabled"] and env["builtin_libvorbis"]:
+    env_pc.Prepend(CPPPATH=["#thirdparty/libvorbis"])
+    if Dir("#thirdparty/libogg").exists():
+        env_pc.Prepend(CPPPATH=["#thirdparty/libogg"])
+
 env_pc.add_source_files(env.modules_sources, "register_types.cpp")
 env_pc.add_source_files(env.modules_sources, "import/*.cpp")
 env_pc.add_source_files(env.modules_sources, "unity/*.cpp")
 
 if env.editor_build:
-    env_pc.add_source_files(env.modules_sources, "gdevelop_converter.cpp")
     env_pc.add_source_files(env.modules_sources, "project_converter_plugin.cpp")
-    env_pc.add_source_files(env.modules_sources, "scratch_converter.cpp")
-    env_pc.add_source_files(env.modules_sources, "source_converter.cpp")
-    env_pc.add_source_files(env.modules_sources, "unreal_converter.cpp")

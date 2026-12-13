@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  scratch_converter.h                                                   */
+/*  keyvalue_asset_converter.h                                                    */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             REDOT ENGINE                               */
@@ -35,35 +35,48 @@
 #ifdef TOOLS_ENABLED
 
 #include "core/error/error_list.h"
+#include "core/math/color.h"
+#include "core/math/vector3.h"
 #include "core/string/ustring.h"
-#include "core/variant/array.h"
-#include "core/variant/dictionary.h"
+#include "core/templates/vector.h"
 
-// Converts a Scratch 3 (.sb3) project file to a Godot scene (.tscn) with
-// GDScript files representing each sprite's block scripts.
-class ScratchConverter {
+// Represents a single node in a key/value tree.
+// Leaf nodes have is_block=false and a string value.
+// Block nodes have is_block=true and children.
+struct KeyValueNode {
+	String key;
+	String value;
+	Vector<KeyValueNode> children;
+	bool is_block = false;
+};
+
+// Converts key/value based engine assets (VMT, VMF, SMD) to Godot resources.
+class KeyValueAssetConverter {
 public:
-	// Convert a .sb3 file to a Godot .tscn scene.
-	// p_sb3_path: path to the .sb3 file
-	// p_output_dir: directory to write extracted assets and the .tscn
-	// Returns OK on success
-	static Error convert(const String &p_sb3_path, const String &p_output_dir);
+	// Convert a .vmf map file to a Godot .tscn scene
+	static Error convert_vmf(const String &p_vmf_path, const String &p_output_dir);
+	// Convert a .vmt or .vmat material to a Godot .tres StandardMaterial3D
+	static Error convert_vmt(const String &p_vmt_path, const String &p_output_dir);
+	// Convert a .smd mesh to a Godot .obj mesh file
+	static Error convert_smd(const String &p_smd_path, const String &p_output_dir);
+	// Parse key/value text format into a node tree
+	static Vector<KeyValueNode> parse_keyvalue_tree(const String &p_content);
 
 private:
-	// Parse the blocks JSON and generate GDScript code for all hat chains
-	static String _blocks_to_gdscript(const Dictionary &p_blocks, const String &p_target_name);
-	// Convert a single top-level hat block chain to a GDScript function
-	static String _chain_to_gdscript(const String &p_hat_id, const Dictionary &p_blocks, int p_indent);
-	// Convert a single block to GDScript statement(s)
-	static String _block_to_gdscript(const String &p_block_id, const Dictionary &p_blocks, int p_indent);
-	// Get input value (literal or reporter block) as a GDScript expression
-	static String _input_to_expr(const String &p_block_id, const String &p_input_name, const Dictionary &p_blocks);
-	// Write a .gd file for a target's scripts
-	static Error _write_script(const String &p_path, const String &p_script_content);
-	// Copy costume and sound asset files out of the unzipped directory
-	static Error _extract_assets(const String &p_unzip_dir, const String &p_output_dir, const Array &p_costumes, const Array &p_sounds);
-	// Generate .tscn scene text from converted target data
-	static String _generate_tscn(const Array &p_targets, const String &p_base_dir);
+	// Look up a key's value in a flat list of VKV nodes (case-insensitive)
+	static String _keyvalue_get(const Vector<KeyValueNode> &p_nodes, const String &p_key, const String &p_default = "");
+	// Find the first block child matching p_key (case-insensitive)
+	static const KeyValueNode *_keyvalue_find_block(const Vector<KeyValueNode> &p_nodes, const String &p_key);
+	// Parse a VKV color value "[R G B]" or "R G B" into a Color
+	static Color _parse_keyvalue_tree_color(const String &p_value);
+	// Parse a VKV vector value "[X Y Z]" or "X Y Z" into a Vector3
+	static Vector3 _parse_keyvalue_tree_vector3(const String &p_value);
+	// Compute a plane normal string from the three-point VMF plane definition
+	static String _vmf_plane_normal(const String &p_plane_str);
+	// Generate a .tres StandardMaterial3D text resource
+	static String _generate_vmt_tres(const String &p_shader_type, const Vector<KeyValueNode> &p_params);
+	// Generate a .tscn scene from parsed VMF world brushes and entities
+	static String _generate_vmf_tscn(const Vector<KeyValueNode> &p_world_nodes, const Vector<KeyValueNode> &p_entities);
 };
 
 #endif // TOOLS_ENABLED

@@ -101,6 +101,14 @@ String res_path_join(const String &p_base, const String &p_relative);
 String relative_path(const String &p_root, const String &p_path);
 bool is_ignored_directory(const String &p_name);
 bool is_text_yaml(const String &p_path);
+
+/// True when `p_path` is a single file this module can translate into Redot
+/// resources (rather than a whole project folder).
+bool is_single_file_format(const String &p_path);
+/// Extensions accepted by convert_file(), without the leading dot.
+Vector<String> get_single_file_extensions();
+/// Translate one supported source file into `p_output_dir`.
+Error convert_file(const String &p_path, const String &p_output_dir);
 } // namespace ProjectImportUtils
 
 /// Script/tooling facade so the registry is reachable from GDScript, the
@@ -114,4 +122,5 @@ protected:
 public:
 	static Dictionary get_project_info(const String &p_source_dir);
 	static Dictionary convert(const String &p_source_dir, const String &p_target_dir, const Dictionary &p_options = Dictionary());
+	static Dictionary convert_file(const String &p_source_path, const String &p_target_dir);
 };

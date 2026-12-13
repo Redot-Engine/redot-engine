@@ -32,6 +32,11 @@
 
 #include "engine_importer.h"
 
+#include "block_script_converter.h"
+#include "event_sheet_converter.h"
+#include "keyvalue_asset_converter.h"
+#include "text_level_converter.h"
+
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/class_db.h"
@@ -201,11 +206,63 @@ bool is_text_yaml(const String &p_path) {
 	return head.begins_with("%YAML") || head.begins_with("---");
 }
 
+bool is_single_file_format(const String &p_path) {
+	const String extension = p_path.get_extension().to_lower();
+	const Vector<String> extensions = get_single_file_extensions();
+	return extensions.has(extension);
+}
+
+Vector<String> get_single_file_extensions() {
+	Vector<String> extensions;
+	extensions.push_back("gdg");
+	extensions.push_back("json");
+	extensions.push_back("sb3");
+	extensions.push_back("vmf");
+	extensions.push_back("vmt");
+	extensions.push_back("vmat");
+	extensions.push_back("smd");
+	extensions.push_back("t3d");
+	extensions.push_back("uproject");
+	return extensions;
+}
+
+Error convert_file(const String &p_path, const String &p_output_dir) {
+	ERR_FAIL_COND_V(!FileAccess::exists(p_path), ERR_FILE_NOT_FOUND);
+#ifdef TOOLS_ENABLED
+	const String extension = p_path.get_extension().to_lower();
+	if (extension == "gdg" || extension == "json") {
+		return EventSheetConverter::convert(p_path, p_output_dir.path_join("scripts"));
+	}
+	if (extension == "sb3") {
+		return BlockScriptConverter::convert(p_path, p_output_dir.path_join("scripts"));
+	}
+	if (extension == "vmf") {
+		return KeyValueAssetConverter::convert_vmf(p_path, p_output_dir.path_join("levels"));
+	}
+	if (extension == "vmt" || extension == "vmat") {
+		return KeyValueAssetConverter::convert_vmt(p_path, p_output_dir.path_join("materials"));
+	}
+	if (extension == "smd") {
+		return KeyValueAssetConverter::convert_smd(p_path, p_output_dir.path_join("meshes"));
+	}
+	if (extension == "t3d") {
+		return TextLevelConverter::convert_t3d(p_path, p_output_dir.path_join("levels"));
+	}
+	if (extension == "uproject") {
+		return TextLevelConverter::convert_uproject(p_path, p_output_dir.path_join("projects"));
+	}
+	return ERR_FILE_UNRECOGNIZED;
+#else
+	return ERR_UNAVAILABLE;
+#endif
+}
+
 } // namespace ProjectImportUtils
 
 void ProjectImport::_bind_methods() {
 	ClassDB::bind_static_method("ProjectImport", D_METHOD("get_project_info", "source"), &ProjectImport::get_project_info);
 	ClassDB::bind_static_method("ProjectImport", D_METHOD("convert", "source", "target", "options"), &ProjectImport::convert, DEFVAL(Dictionary()));
+	ClassDB::bind_static_method("ProjectImport", D_METHOD("convert_file", "source", "target"), &ProjectImport::convert_file);
 }
 
 Dictionary ProjectImport::get_project_info(const String &p_source_dir) {
@@ -229,5 +286,15 @@ Dictionary ProjectImport::convert(const String &p_source_dir, const String &p_ta
 	result = importer->import_project(p_source_dir, p_target_dir, p_options);
 	result["ok"] = (int)result.get("errors", 0) == 0;
 	result["engine"] = importer->get_engine_id();
+	return result;
+}
+
+Dictionary ProjectImport::convert_file(const String &p_source_path, const String &p_target_dir) {
+	Dictionary result;
+	result["source_path"] = p_source_path;
+	result["target_path"] = p_target_dir;
+	const Error err = ProjectImportUtils::convert_file(p_source_path, p_target_dir);
+	result["ok"] = err == OK;
+	result["error"] = err == OK ? String() : vformat("Could not convert '%s' (error %d).", p_source_path, (int)err);
 	return result;
 }

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  gdevelop_converter.cpp                                                */
+/*  event_sheet_converter.cpp                                                */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             REDOT ENGINE                               */
@@ -30,7 +30,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "gdevelop_converter.h"
+#include "event_sheet_converter.h"
 
 #ifdef TOOLS_ENABLED
 
@@ -57,7 +57,7 @@ static String _gd_str(const String &p_val) {
 	return "\"" + p_val.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
 }
 
-// Return the first element of a GDevelop "parameters" array, or default
+// Return the first element of an event-sheet "parameters" array, or default
 static String _gdparam(const Array &p_params, int p_idx, const String &p_default = "") {
 	if (p_params.size() > p_idx) {
 		return p_params[p_idx].stringify();
@@ -68,15 +68,15 @@ static String _gdparam(const Array &p_params, int p_idx, const String &p_default
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
-Error GDevelopConverter::convert(const String &p_gdg_path, const String &p_output_dir) {
+Error EventSheetConverter::convert(const String &p_gdg_path, const String &p_output_dir) {
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	if (da.is_null()) {
-		print_error("GDevelopConverter: cannot create DirAccess");
+		print_error("EventSheetConverter: cannot create DirAccess");
 		return ERR_CANT_CREATE;
 	}
 	Error dir_err = da->make_dir_recursive(p_output_dir);
 	if (dir_err != OK) {
-		print_error("GDevelopConverter: failed to create output dir: " + p_output_dir);
+		print_error("EventSheetConverter: failed to create output dir: " + p_output_dir);
 		return dir_err;
 	}
 
@@ -84,7 +84,7 @@ Error GDevelopConverter::convert(const String &p_gdg_path, const String &p_outpu
 	Error file_err = OK;
 	Ref<FileAccess> fa = FileAccess::open(p_gdg_path, FileAccess::READ, &file_err);
 	if (fa.is_null()) {
-		print_error("GDevelopConverter: cannot open " + p_gdg_path);
+		print_error("EventSheetConverter: cannot open " + p_gdg_path);
 		return file_err;
 	}
 	String json_text = fa->get_as_text();
@@ -92,7 +92,7 @@ Error GDevelopConverter::convert(const String &p_gdg_path, const String &p_outpu
 
 	Variant parsed = JSON::parse_string(json_text);
 	if (parsed.get_type() != Variant::DICTIONARY) {
-		print_error("GDevelopConverter: " + p_gdg_path + " is not a valid JSON object");
+		print_error("EventSheetConverter: " + p_gdg_path + " is not a valid JSON object");
 		return ERR_PARSE_ERROR;
 	}
 	Dictionary project = parsed;
@@ -113,7 +113,7 @@ Error GDevelopConverter::convert(const String &p_gdg_path, const String &p_outpu
 		// Generate GDScript for events
 		Array events = layout.get("events", Array());
 		String script_body = _events_to_gdscript(events, project);
-		String script_content = "extends Node\n# Auto-generated from GDevelop layout: " + layout_name + "\n\n";
+		String script_content = "extends Node\n# Auto-generated from event-sheet layout: " + layout_name + "\n\n";
 		script_content += "func _ready():\n\t_init_objects()\n\n";
 		script_content += "func _init_objects():\n\tpass\n\n";
 		script_content += script_body;
@@ -123,7 +123,7 @@ Error GDevelopConverter::convert(const String &p_gdg_path, const String &p_outpu
 		if (sf.is_valid()) {
 			sf->store_string(script_content);
 		} else {
-			WARN_PRINT("GDevelopConverter: could not write script: " + script_path);
+			WARN_PRINT("EventSheetConverter: could not write script: " + script_path);
 		}
 
 		// Generate .tscn
@@ -131,11 +131,11 @@ Error GDevelopConverter::convert(const String &p_gdg_path, const String &p_outpu
 		String tscn_path = p_output_dir.path_join(safe_name + ".tscn");
 		Ref<FileAccess> tf = FileAccess::open(tscn_path, FileAccess::WRITE);
 		if (tf.is_null()) {
-			print_error("GDevelopConverter: cannot write .tscn: " + tscn_path);
+			print_error("EventSheetConverter: cannot write .tscn: " + tscn_path);
 			return ERR_CANT_CREATE;
 		}
 		tf->store_string(tscn_content);
-		print_line("GDevelopConverter: wrote " + tscn_path);
+		print_line("EventSheetConverter: wrote " + tscn_path);
 	}
 
 	return OK;
@@ -145,7 +145,7 @@ Error GDevelopConverter::convert(const String &p_gdg_path, const String &p_outpu
 // Event → GDScript
 // ---------------------------------------------------------------------------
 
-String GDevelopConverter::_events_to_gdscript(const Array &p_events, const Dictionary &p_project) {
+String EventSheetConverter::_events_to_gdscript(const Array &p_events, const Dictionary &p_project) {
 	if (p_events.is_empty()) {
 		return String();
 	}
@@ -157,7 +157,7 @@ String GDevelopConverter::_events_to_gdscript(const Array &p_events, const Dicti
 	return code;
 }
 
-String GDevelopConverter::_event_to_gdscript(const Dictionary &p_event, int p_indent) {
+String EventSheetConverter::_event_to_gdscript(const Dictionary &p_event, int p_indent) {
 	String type = p_event.get("type", "");
 	String ind = _gd_indent(p_indent);
 
@@ -312,10 +312,10 @@ String GDevelopConverter::_event_to_gdscript(const Dictionary &p_event, int p_in
 	return ind + "# " + type + " (event type not converted)\n";
 }
 
-String GDevelopConverter::_condition_to_expr(const Dictionary &p_condition) {
+String EventSheetConverter::_condition_to_expr(const Dictionary &p_condition) {
 	String type = p_condition.get("type", Dictionary()).operator Dictionary().get("value", "");
 	if (type.is_empty()) {
-		// Newer GDevelop format stores type as a plain string
+		// Newer event-sheet format stores type as a plain string
 		type = p_condition.get("type", "");
 	}
 	Array params = p_condition.get("parameters", Array());
@@ -401,7 +401,7 @@ String GDevelopConverter::_condition_to_expr(const Dictionary &p_condition) {
 	return expr;
 }
 
-String GDevelopConverter::_action_to_stmt(const Dictionary &p_action, int p_indent) {
+String EventSheetConverter::_action_to_stmt(const Dictionary &p_action, int p_indent) {
 	String type = p_action.get("type", Dictionary()).operator Dictionary().get("value", "");
 	if (type.is_empty()) {
 		type = p_action.get("type", "");
@@ -523,7 +523,7 @@ String GDevelopConverter::_action_to_stmt(const Dictionary &p_action, int p_inde
 // .tscn generation for a layout
 // ---------------------------------------------------------------------------
 
-String GDevelopConverter::_generate_layout_tscn(const Dictionary &p_layout, const String &p_base_dir, const String &p_script_path) {
+String EventSheetConverter::_generate_layout_tscn(const Dictionary &p_layout, const String &p_base_dir, const String &p_script_path) {
 	String layout_name = p_layout.get("name", "Layout");
 	Array objects = p_layout.get("objects", Array());
 	Array instances = p_layout.get("instances", Array());
@@ -585,7 +585,7 @@ String GDevelopConverter::_generate_layout_tscn(const Dictionary &p_layout, cons
 // Resource copying
 // ---------------------------------------------------------------------------
 
-Error GDevelopConverter::_copy_resources(const String &p_project_dir, const String &p_output_dir, const Array &p_resources) {
+Error EventSheetConverter::_copy_resources(const String &p_project_dir, const String &p_output_dir, const Array &p_resources) {
 	for (int i = 0; i < p_resources.size(); i++) {
 		Dictionary res = p_resources[i];
 		String file_rel = res.get("file", "");
@@ -598,7 +598,7 @@ Error GDevelopConverter::_copy_resources(const String &p_project_dir, const Stri
 		Error fe = OK;
 		Ref<FileAccess> fa_src = FileAccess::open(src, FileAccess::READ, &fe);
 		if (fa_src.is_null()) {
-			WARN_PRINT("GDevelopConverter: resource not found: " + src);
+			WARN_PRINT("EventSheetConverter: resource not found: " + src);
 			continue;
 		}
 		PackedByteArray data = fa_src->get_buffer(fa_src->get_length());
@@ -611,7 +611,7 @@ Error GDevelopConverter::_copy_resources(const String &p_project_dir, const Stri
 
 		Ref<FileAccess> fa_dst = FileAccess::open(dst, FileAccess::WRITE);
 		if (fa_dst.is_null()) {
-			WARN_PRINT("GDevelopConverter: cannot write resource: " + dst);
+			WARN_PRINT("EventSheetConverter: cannot write resource: " + dst);
 			continue;
 		}
 		fa_dst->store_buffer(data);

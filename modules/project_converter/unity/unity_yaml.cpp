@@ -516,7 +516,11 @@ Variant UnityYaml::parse_scalar(const String &p_text) {
 	if (text.length() == 32) {
 		return text;
 	}
-	if (text.length() <= 18 && text.is_valid_int()) {
+	// Unity file IDs are 64-bit values that routinely have 19 digits. Parsing
+	// them as a float first would silently round the ID and break every
+	// reference to that object, so parse integers before floats without a
+	// length limit.
+	if (text.is_valid_int()) {
 		return text.to_int();
 	}
 	if (text.is_valid_float()) {
@@ -528,10 +532,13 @@ Variant UnityYaml::parse_scalar(const String &p_text) {
 int64_t UnityYaml::ref_file_id(const Variant &p_value) {
 	if (p_value.get_type() == Variant::DICTIONARY) {
 		const Dictionary d = p_value;
-		return d.get("fileID", 0);
+		return ref_file_id(d.get("fileID", 0));
 	}
 	if (p_value.get_type() == Variant::INT) {
 		return p_value;
+	}
+	if (p_value.get_type() == Variant::STRING) {
+		return String(p_value).to_int();
 	}
 	return 0;
 }

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  scratch_converter.cpp                                                 */
+/*  block_script_converter.cpp                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             REDOT ENGINE                               */
@@ -30,7 +30,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "scratch_converter.h"
+#include "block_script_converter.h"
 
 #ifdef TOOLS_ENABLED
 
@@ -57,16 +57,16 @@ static String _indent(int p_level) {
 // ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
-Error ScratchConverter::convert(const String &p_sb3_path, const String &p_output_dir) {
+Error BlockScriptConverter::convert(const String &p_sb3_path, const String &p_output_dir) {
 	// Ensure output directory exists
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	if (da.is_null()) {
-		print_error("ScratchConverter: cannot create DirAccess");
+		print_error("BlockScriptConverter: cannot create DirAccess");
 		return ERR_CANT_CREATE;
 	}
 	Error dir_err = da->make_dir_recursive(p_output_dir);
 	if (dir_err != OK) {
-		print_error("ScratchConverter: failed to create output dir: " + p_output_dir);
+		print_error("BlockScriptConverter: failed to create output dir: " + p_output_dir);
 		return dir_err;
 	}
 
@@ -75,14 +75,14 @@ Error ScratchConverter::convert(const String &p_sb3_path, const String &p_output
 	zip.instantiate();
 	Error zip_err = zip->open(p_sb3_path);
 	if (zip_err != OK) {
-		print_error("ScratchConverter: cannot open .sb3 file: " + p_sb3_path);
+		print_error("BlockScriptConverter: cannot open .sb3 file: " + p_sb3_path);
 		return zip_err;
 	}
 
 	// Read project.json from the archive
 	PackedByteArray json_bytes = zip->read_file("project.json", true);
 	if (json_bytes.is_empty()) {
-		print_error("ScratchConverter: project.json not found inside " + p_sb3_path);
+		print_error("BlockScriptConverter: project.json not found inside " + p_sb3_path);
 		zip->close();
 		return ERR_FILE_NOT_FOUND;
 	}
@@ -107,14 +107,14 @@ Error ScratchConverter::convert(const String &p_sb3_path, const String &p_output
 	String json_text = String::utf8((const char *)json_bytes.ptr(), json_bytes.size());
 	Variant parsed = JSON::parse_string(json_text);
 	if (parsed.get_type() != Variant::DICTIONARY) {
-		print_error("ScratchConverter: project.json is not a valid JSON object");
+		print_error("BlockScriptConverter: project.json is not a valid JSON object");
 		return ERR_PARSE_ERROR;
 	}
 	Dictionary project = parsed;
 
 	Array targets = project.get("targets", Array());
 	if (targets.is_empty()) {
-		WARN_PRINT("ScratchConverter: project.json has no targets");
+		WARN_PRINT("BlockScriptConverter: project.json has no targets");
 	}
 
 	// Build richer target descriptors for tscn generation
@@ -161,11 +161,11 @@ Error ScratchConverter::convert(const String &p_sb3_path, const String &p_output
 
 	Ref<FileAccess> tscn_file = FileAccess::open(tscn_path, FileAccess::WRITE);
 	if (tscn_file.is_null()) {
-		print_error("ScratchConverter: cannot write .tscn to " + tscn_path);
+		print_error("BlockScriptConverter: cannot write .tscn to " + tscn_path);
 		return ERR_CANT_CREATE;
 	}
 	tscn_file->store_string(tscn_content);
-	print_line("ScratchConverter: wrote scene to " + tscn_path);
+	print_line("BlockScriptConverter: wrote scene to " + tscn_path);
 	return OK;
 }
 
@@ -173,7 +173,7 @@ Error ScratchConverter::convert(const String &p_sb3_path, const String &p_output
 // Block → GDScript
 // ---------------------------------------------------------------------------
 
-String ScratchConverter::_blocks_to_gdscript(const Dictionary &p_blocks, const String &p_target_name) {
+String BlockScriptConverter::_blocks_to_gdscript(const Dictionary &p_blocks, const String &p_target_name) {
 	if (p_blocks.is_empty()) {
 		return String();
 	}
@@ -200,7 +200,7 @@ String ScratchConverter::_blocks_to_gdscript(const Dictionary &p_blocks, const S
 
 	String code;
 	code += "extends Node2D\n";
-	code += "# Auto-generated from Scratch target: " + p_target_name + "\n\n";
+	code += "# Auto-generated from imported target: " + p_target_name + "\n\n";
 
 	for (const String &hat_id : hat_ids) {
 		code += _chain_to_gdscript(hat_id, p_blocks, 0);
@@ -209,7 +209,7 @@ String ScratchConverter::_blocks_to_gdscript(const Dictionary &p_blocks, const S
 	return code;
 }
 
-String ScratchConverter::_chain_to_gdscript(const String &p_hat_id, const Dictionary &p_blocks, int p_indent) {
+String BlockScriptConverter::_chain_to_gdscript(const String &p_hat_id, const Dictionary &p_blocks, int p_indent) {
 	if (!p_blocks.has(p_hat_id)) {
 		return String();
 	}
@@ -263,7 +263,7 @@ String ScratchConverter::_chain_to_gdscript(const String &p_hat_id, const Dictio
 	return result;
 }
 
-String ScratchConverter::_block_to_gdscript(const String &p_block_id, const Dictionary &p_blocks, int p_indent) {
+String BlockScriptConverter::_block_to_gdscript(const String &p_block_id, const Dictionary &p_blocks, int p_indent) {
 	if (!p_blocks.has(p_block_id)) {
 		return String();
 	}
@@ -647,11 +647,11 @@ String ScratchConverter::_block_to_gdscript(const String &p_block_id, const Dict
 	// --- Events (broadcast / receive) ---
 	if (opcode == "event_broadcast") {
 		String msg = _input_to_expr(p_block_id, "BROADCAST_INPUT", p_blocks);
-		return ind + "get_tree().call_group(\"scratchtargets\", \"_on_broadcast\", " + msg + ")\n";
+		return ind + "get_tree().call_group(\"imported_targets\", \"_on_broadcast\", " + msg + ")\n";
 	}
 	if (opcode == "event_broadcastandwait") {
 		String msg = _input_to_expr(p_block_id, "BROADCAST_INPUT", p_blocks);
-		return ind + "get_tree().call_group(\"scratchtargets\", \"_on_broadcast\", " + msg + ")\n" +
+		return ind + "get_tree().call_group(\"imported_targets\", \"_on_broadcast\", " + msg + ")\n" +
 				ind + "await get_tree().process_frame\n";
 	}
 
@@ -744,7 +744,7 @@ String ScratchConverter::_block_to_gdscript(const String &p_block_id, const Dict
 	return ind + "# " + opcode + " (not converted)\n";
 }
 
-String ScratchConverter::_input_to_expr(const String &p_block_id, const String &p_input_name, const Dictionary &p_blocks) {
+String BlockScriptConverter::_input_to_expr(const String &p_block_id, const String &p_input_name, const Dictionary &p_blocks) {
 	if (!p_blocks.has(p_block_id)) {
 		return "0";
 	}
@@ -879,7 +879,7 @@ String ScratchConverter::_input_to_expr(const String &p_block_id, const String &
 					return "log(" + num + ")";
 				}
 				if (math_op == "log") {
-					// Scratch "log" is base-10; convert using change-of-base
+					// Source "log" is base-10; convert using change-of-base
 					return "(log(" + num + ") / log(10.0))";
 				}
 				if (math_op == "e ^") {
@@ -1089,7 +1089,7 @@ String ScratchConverter::_input_to_expr(const String &p_block_id, const String &
 // Asset extraction
 // ---------------------------------------------------------------------------
 
-Error ScratchConverter::_extract_assets(const String &p_unzip_dir, const String &p_output_dir, const Array &p_costumes, const Array &p_sounds) {
+Error BlockScriptConverter::_extract_assets(const String &p_unzip_dir, const String &p_output_dir, const Array &p_costumes, const Array &p_sounds) {
 	// Assets were already extracted into p_unzip_dir by convert().
 	// This function copies them into the output dir using their human-readable names.
 	auto copy_entry = [&](const Dictionary &p_entry) {
@@ -1128,10 +1128,10 @@ Error ScratchConverter::_extract_assets(const String &p_unzip_dir, const String 
 // Script writer
 // ---------------------------------------------------------------------------
 
-Error ScratchConverter::_write_script(const String &p_path, const String &p_script_content) {
+Error BlockScriptConverter::_write_script(const String &p_path, const String &p_script_content) {
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
 	if (f.is_null()) {
-		print_error("ScratchConverter: cannot write script: " + p_path);
+		print_error("BlockScriptConverter: cannot write script: " + p_path);
 		return ERR_CANT_CREATE;
 	}
 	f->store_string(p_script_content);
@@ -1142,7 +1142,7 @@ Error ScratchConverter::_write_script(const String &p_path, const String &p_scri
 // .tscn generation
 // ---------------------------------------------------------------------------
 
-String ScratchConverter::_generate_tscn(const Array &p_targets, const String &p_base_dir) {
+String BlockScriptConverter::_generate_tscn(const Array &p_targets, const String &p_base_dir) {
 	// Count total load steps: scripts + 1 for the scene itself
 	int load_steps = 1;
 	for (int i = 0; i < p_targets.size(); i++) {
@@ -1152,7 +1152,7 @@ String ScratchConverter::_generate_tscn(const Array &p_targets, const String &p_
 		}
 	}
 	String out;
-	out += "[gd_scene load_steps=" + itos(load_steps) + " format=3 uid=\"uid://scratch_converted\"]\n\n";
+	out += "[gd_scene load_steps=" + itos(load_steps) + " format=3]\n\n";
 
 	// External resource entries for scripts
 	int res_idx = 1;
@@ -1172,7 +1172,7 @@ String ScratchConverter::_generate_tscn(const Array &p_targets, const String &p_
 	out += "\n";
 
 	// Root node
-	out += "[node name=\"ScratchScene\" type=\"Node2D\"]\n\n";
+	out += "[node name=\"ImportedScene\" type=\"Node2D\"]\n\n";
 
 	// Sprite / stage nodes
 	for (int i = 0; i < p_targets.size(); i++) {

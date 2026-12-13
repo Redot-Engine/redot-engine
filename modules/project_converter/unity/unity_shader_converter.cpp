@@ -115,7 +115,7 @@ Error UnityShaderConverter::convert_shaderlab_to_godot(const String &p_shaderlab
 	}
 
 	r_godot_shader = generate_godot_shader(shader_ast);
-	delete shader_ast;
+	memdelete(shader_ast);
 
 	return r_godot_shader.is_empty() ? ERR_PARSE_ERROR : OK;
 }

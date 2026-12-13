@@ -810,7 +810,7 @@ String _convert_body(const String &p_body, int p_base_indent) {
 		while (line.ends_with("}")) {
 			line = line.substr(0, line.length() - 1).strip_edges();
 			if (!line.is_empty()) {
-				_convert_statement(line, indent, out, true);
+				(void)_convert_statement(line, indent, out, true);
 			}
 			indent = MAX(0, indent - 1);
 			line = String();
@@ -820,7 +820,7 @@ String _convert_body(const String &p_body, int p_base_indent) {
 			continue;
 		}
 		if (line.ends_with("{")) {
-			_convert_statement(line, indent, out, true);
+			(void)_convert_statement(line, indent, out, true);
 			indent++;
 			continue;
 		}
@@ -829,7 +829,7 @@ String _convert_body(const String &p_body, int p_base_indent) {
 			i++;
 			line += " " + lines[i].strip_edges();
 		}
-		_convert_statement(line, indent, out, true);
+		(void)_convert_statement(line, indent, out, true);
 	}
 
 	// Drop a trailing blank line.

@@ -58,8 +58,6 @@
 #include "scene/resources/3d/convex_polygon_shape_3d.h"
 #include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/3d/sphere_shape_3d.h"
-#include "scene/resources/audio_stream_mp3.h"
-#include "scene/resources/audio_stream_ogg_vorbis.h"
 #include "scene/resources/audio_stream_wav.h"
 #include "scene/resources/font.h"
 #include "scene/resources/image_texture.h"
@@ -1428,10 +1426,10 @@ private:
 		Ref<ParticleProcessMaterial> process;
 		process.instantiate();
 		process->set_gravity(Vector3(0, -9.81 * gravity, 0));
-		process->set_initial_velocity_min(speed);
-		process->set_initial_velocity_max(speed);
-		process->set_scale_min(size);
-		process->set_scale_max(size);
+		process->set_param_min(ParticleProcessMaterial::PARAM_INITIAL_LINEAR_VELOCITY, speed);
+		process->set_param_max(ParticleProcessMaterial::PARAM_INITIAL_LINEAR_VELOCITY, speed);
+		process->set_param_min(ParticleProcessMaterial::PARAM_SCALE, size);
+		process->set_param_max(ParticleProcessMaterial::PARAM_SCALE, size);
 		process->set_color(color);
 
 		// Unity's shape module stores a radius for sphere/cones and a scale for
@@ -1455,7 +1453,7 @@ private:
 		particle_material->set_shading_mode(BaseMaterial3D::SHADING_MODE_UNSHADED);
 		particle_material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
 		particle_material->set_billboard_mode(BaseMaterial3D::BILLBOARD_PARTICLES);
-		particle_material->set_vertex_color_use_as_albedo(true);
+		particle_material->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
 		particle_material->set_albedo(color);
 		quad->set_material(particle_material);
 		particles->set_draw_pass_mesh(0, quad);

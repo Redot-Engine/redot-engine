@@ -45,12 +45,16 @@
 
 namespace {
 
+// Unity-only source formats that cannot be opened by Redot as-is. C# sources
+// and managed plugins are deliberately *not* listed: Redot supports C#, so the
+// original .cs/.dll files are copied into the converted project alongside the
+// generated GDScript so both paths remain available.
 const char *const UNITY_ONLY_EXTENSIONS[] = {
-	"cs", "js", "unity", "prefab", "mat", "shader", "cginc", "hlsl", "shadergraph",
+	"js", "unity", "prefab", "mat", "shader", "cginc", "hlsl", "shadergraph",
 	"shadersubgraph", "asset", "controller", "anim", "overridecontroller", "physicmaterial",
 	"physicsmaterial2d", "guiskin", "fontsettings", "preset", "signal", "mixer", "playable",
 	"mask", "spriteatlas", "lightingsettings", "lightingdata", "flare", "cubemap",
-	"rendertexture", "terrainlayer", "brush", "shadervariants", "dll", "meta"
+	"rendertexture", "terrainlayer", "brush", "shadervariants", "meta"
 };
 
 bool _is_unity_only(const String &p_extension) {
@@ -60,6 +64,14 @@ bool _is_unity_only(const String &p_extension) {
 		}
 	}
 	return false;
+}
+
+// Extensions for which this importer produces converted Redot output (scenes,
+// prefabs, materials, shaders). They intentionally stay out of the "manual
+// conversion" summary because they are already handled.
+bool _is_converted_extension(const String &p_extension) {
+	return p_extension == "unity" || p_extension == "prefab" || p_extension == "mat" ||
+			p_extension == "shader" || p_extension == "meta";
 }
 
 String _unique_output(HashMap<String, int> &r_used, const String &p_dir, const String &p_name, const String &p_extension) {
@@ -110,8 +122,7 @@ void _convert_scripts(Ref<UnityProject> p_project, const String &p_scripts_dir, 
 			continue;
 		}
 		UnityScriptConverter::Result converted = UnityScriptConverter::convert(source, asset.absolute_path.get_file().get_basename());
-		print_line("UNITY_IMPORT: script " + asset.absolute_path);
-		UnityScriptConverter::sanitize(converted, false);
+		(void)UnityScriptConverter::sanitize(converted, false);
 		const String file_name = vformat("%s_%s.gd", converted.class_name, entry.key.substr(0, MIN(8, entry.key.length())));
 		if (ProjectImportUtils::write_text(p_scripts_dir.path_join(file_name), converted.code) == OK) {
 			p_report->add_converted();
@@ -159,6 +170,84 @@ String _project_file_text(const String &p_name, const String &p_main_scene) {
 	text += "\n[rendering]\n\n";
 	text += "renderer/rendering_method=\"forward_plus\"\n";
 	return text;
+}
+
+String _unhandled_extension_name(const String &p_extension) {
+	if (p_extension == "asset") {
+		return "ScriptableObjects / scene-baked assets";
+	}
+	if (p_extension == "anim") {
+		return "animation clips";
+	}
+	if (p_extension == "controller" || p_extension == "overridecontroller") {
+		return "animation controllers";
+	}
+	if (p_extension == "shadergraph" || p_extension == "shadersubgraph") {
+		return "Shader Graph assets";
+	}
+	if (p_extension == "physicmaterial" || p_extension == "physicsmaterial2d") {
+		return "physics materials";
+	}
+	if (p_extension == "guiskin" || p_extension == "fontsettings") {
+		return "legacy GUI skins / font settings";
+	}
+	if (p_extension == "mixer" || p_extension == "playable" || p_extension == "signal") {
+		return "audio mixers / timelines";
+	}
+	if (p_extension == "terrainlayer" || p_extension == "brush") {
+		return "terrain data";
+	}
+	if (p_extension == "cubemap" || p_extension == "rendertexture" || p_extension == "flare") {
+		return "render resources";
+	}
+	if (p_extension == "js") {
+		return "UnityScript / JavaScript sources";
+	}
+	return "runtime-only assets";
+}
+
+// Summarises source formats this converter intentionally leaves untouched so
+// the report explains what still needs manual attention instead of silently
+// dropping data.
+void _report_unhandled_assets(Ref<UnityProject> p_project, const String &p_source_dir, Ref<ProjectImportReport> p_report) {
+	HashMap<String, int> counts;
+	int csharp_sources = 0;
+	const HashMap<String, UnityProject::AssetInfo> &assets = p_project->get_assets();
+	for (const KeyValue<String, UnityProject::AssetInfo> &entry : assets) {
+		const UnityProject::AssetInfo &asset = entry.value;
+		if (asset.is_folder || asset.absolute_path.is_empty()) {
+			continue;
+		}
+		const String extension = asset.absolute_path.get_extension().to_lower();
+		if (extension == "cs") {
+			csharp_sources++;
+		}
+		if (!_is_unity_only(extension) || _is_converted_extension(extension)) {
+			continue;
+		}
+		counts[extension] = counts.has(extension) ? counts[extension] + 1 : 1;
+	}
+
+	if (csharp_sources > 0) {
+		p_report->info(vformat("%d C# source files and managed plugins were copied unchanged; Redot can consume them directly or use the generated GDScript equivalents.", csharp_sources));
+	}
+
+	// Unity packages are declared in Packages/manifest.json and fetched on
+	// demand from the Unity registry, so they are never present as plain files.
+	const String manifest = p_source_dir.path_join("Packages").path_join("manifest.json");
+	if (FileAccess::exists(manifest)) {
+		p_report->info("Unity packages were detected in Packages/manifest.json; re-add the equivalents through Redot's asset library or .NET package manager.");
+	}
+
+	if (counts.is_empty()) {
+		return;
+	}
+	Vector<String> parts;
+	for (const KeyValue<String, int> &entry : counts) {
+		parts.push_back(vformat("%d %s (`.%s`)", entry.value, _unhandled_extension_name(entry.key), entry.key));
+	}
+	parts.sort();
+	p_report->info("Kept for manual conversion: " + String(", ").join(parts) + ".");
 }
 
 } // namespace
@@ -217,13 +306,9 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 
 	report->info(vformat("Unity %s project with %d scenes and %d prefabs.", project->get_unity_version(), project->get_scenes().size(), project->get_prefabs().size()));
 
-	print_line("UNITY_IMPORT: copying assets");
 	_copy_assets(project, p_target_dir, report);
-	print_line("UNITY_IMPORT: converting scripts");
 	_convert_scripts(project, scripts_dir, report);
-	print_line("UNITY_IMPORT: converting shaders");
 	_convert_shaders(project, shaders_dir, report);
-	print_line("UNITY_IMPORT: converting scenes");
 
 	UnitySceneOptions options;
 	options.target_prefix = "res://";
@@ -236,7 +321,6 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	HashMap<String, String> scene_outputs; // Absolute source path -> res:// path.
 
 	auto convert_asset = [&](const String &p_path, const String &p_output_dir, const String &p_res_dir, const String &p_extension) {
-		print_line("UNITY_IMPORT: asset " + p_path);
 		UnitySceneResult result;
 		if (UnitySceneBuilder::build(project, p_path, options, result) != OK || result.scene.is_null()) {
 			report->warning("Could not convert the asset.", p_path);
@@ -265,7 +349,7 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	}
 
 	for (const String &prefab_path : project->get_prefabs()) {
-		convert_asset(prefab_path, prefabs_dir, "res://Prefabs", "tscn");
+		(void)convert_asset(prefab_path, prefabs_dir, "res://Prefabs", "tscn");
 	}
 
 	String main_scene;
@@ -288,6 +372,7 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	}
 
 	report->info("Import finished.");
+	_report_unhandled_assets(project, p_source_dir, report);
 
 	report->write_markdown(p_target_dir.path_join("import_report.md"));
 	report->write_json(p_target_dir.path_join("import_report.json"));

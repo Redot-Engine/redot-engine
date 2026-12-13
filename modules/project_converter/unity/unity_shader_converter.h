@@ -97,12 +97,18 @@ struct ShaderASTNode {
 		// Iteratively delete the three direct children only.
 		// Derived types manage their own deeper chains (e.g. ShaderPropertiesNode
 		// handles the linked list of ShaderPropertyNode).
-		delete left;
-		left = nullptr;
-		delete middle;
-		middle = nullptr;
-		delete right;
-		right = nullptr;
+		if (left) {
+			memdelete(left);
+			left = nullptr;
+		}
+		if (middle) {
+			memdelete(middle);
+			middle = nullptr;
+		}
+		if (right) {
+			memdelete(right);
+			right = nullptr;
+		}
 	}
 };
 
@@ -121,7 +127,7 @@ struct ShaderPropertiesNode : ShaderASTNode {
 		while (current) {
 			ShaderPropertyNode *next = current->next_property;
 			current->next_property = nullptr; // prevent any accidental recursion
-			delete current;
+			memdelete(current);
 			current = next;
 		}
 		properties = nullptr;
@@ -233,10 +239,10 @@ struct ShaderNode : ShaderASTNode {
 
 	~ShaderNode() {
 		if (properties) {
-			delete properties;
+			memdelete(properties);
 		}
 		if (pass) {
-			delete pass;
+			memdelete(pass);
 		}
 	}
 };

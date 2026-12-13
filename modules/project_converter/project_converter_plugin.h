@@ -38,16 +38,13 @@
 #include "editor/plugins/editor_plugin.h"
 #include "scene/gui/dialogs.h"
 
-// Single umbrella EditorPlugin that hosts all cross-engine project converters:
-//   Unity · Scratch · GDevelop · Source/S&BOX · Unreal
-// Project-wide importers are discovered through ProjectImportRegistry, so the
-// menu is populated from the module's backends rather than hard-coded per
-// engine. File-level converters keep their own dialogs.
-
+// Single umbrella EditorPlugin for project and asset import. Whole-project
+// importers are discovered through ProjectImportRegistry; supported single
+// files are dispatched by extension through ProjectImportUtils.
 class ProjectConverterPlugin : public EditorPlugin {
 	GDCLASS(ProjectConverterPlugin, EditorPlugin);
 
-	// Whole-project import (Unity and any future registry backend).
+	// Whole-project import.
 	EditorFileDialog *project_dialog = nullptr;
 	AcceptDialog *project_choice_dialog = nullptr;
 	String pending_project_path;
@@ -56,32 +53,10 @@ class ProjectConverterPlugin : public EditorPlugin {
 	void _start_project_import(const String &p_path);
 	void _on_project_choice(const StringName &p_action);
 
-	// Per-engine file dialogs (created lazily in NOTIFICATION_ENTER_TREE).
-	EditorFileDialog *scratch_dialog = nullptr;
-	EditorFileDialog *gdevelop_dialog = nullptr;
-	EditorFileDialog *source_vmf_dialog = nullptr;
-	EditorFileDialog *source_vmt_dialog = nullptr;
-	EditorFileDialog *source_smd_dialog = nullptr;
-	EditorFileDialog *unreal_t3d_dialog = nullptr;
-	EditorFileDialog *unreal_uproject_dialog = nullptr;
-
-	// Tool-menu callbacks – each shows the matching file dialog.
-	void _show_scratch_dialog();
-	void _show_gdevelop_dialog();
-	void _show_source_vmf_dialog();
-	void _show_source_vmt_dialog();
-	void _show_source_smd_dialog();
-	void _show_unreal_t3d_dialog();
-	void _show_unreal_uproject_dialog();
-
-	// File-selected callbacks – called by the dialogs when the user picks a file.
-	void _on_scratch_file_selected(const String &p_path);
-	void _on_gdevelop_file_selected(const String &p_path);
-	void _on_source_vmf_file_selected(const String &p_path);
-	void _on_source_vmt_file_selected(const String &p_path);
-	void _on_source_smd_file_selected(const String &p_path);
-	void _on_unreal_t3d_file_selected(const String &p_path);
-	void _on_unreal_uproject_file_selected(const String &p_path);
+	// Single-file import.
+	EditorFileDialog *asset_dialog = nullptr;
+	void _show_asset_dialog();
+	void _on_asset_file_selected(const String &p_path);
 
 protected:
 	void _notification(int p_what);

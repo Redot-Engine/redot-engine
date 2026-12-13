@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  unreal_converter.cpp                                                  */
+/*  text_level_converter.cpp                                                  */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             REDOT ENGINE                               */
@@ -30,7 +30,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "unreal_converter.h"
+#include "text_level_converter.h"
 
 #ifdef TOOLS_ENABLED
 
@@ -52,7 +52,7 @@
 // ---------------------------------------------------------------------------
 
 // Parse a value string like "(X=1.0,Y=2.0,Z=3.0)" or "1.0 2.0 3.0"
-Vector3 UnrealConverter::_parse_unreal_vector(const String &p_value) {
+Vector3 TextLevelConverter::_parse_level_vector(const String &p_value) {
 	String v = p_value.strip_edges();
 	// Strip outer parentheses if present
 	if (v.begins_with("(") && v.ends_with(")")) {
@@ -88,7 +88,7 @@ Vector3 UnrealConverter::_parse_unreal_vector(const String &p_value) {
 	return Vector3(x, y, z);
 }
 
-Quaternion UnrealConverter::_parse_unreal_rotator(const String &p_value) {
+Quaternion TextLevelConverter::_parse_level_rotator(const String &p_value) {
 	String v = p_value.strip_edges();
 	if (v.begins_with("(") && v.ends_with(")")) {
 		v = v.substr(1, v.length() - 2);
@@ -110,37 +110,37 @@ Quaternion UnrealConverter::_parse_unreal_rotator(const String &p_value) {
 			roll = val;
 		}
 	}
-	// Convert Unreal Engine Euler angles to Godot quaternion.
-	// Unreal Engine rotation axes (left-handed Z-up):
+	// Convert source Euler angles to a Godot quaternion.
+	// Source rotation axes (left-handed Z-up):
 	//   Yaw   = rotation around Z (up)   → Godot: rotation around Y (up),   negated for handedness flip
 	//   Pitch = rotation around Y (right) → Godot: rotation around X (right), sign preserved
 	//   Roll  = rotation around X (forward) → Godot: rotation around -Z (forward = -Z), negated
 	Quaternion q_yaw(Vector3(0, 1, 0), Math::deg_to_rad(-yaw));
 	Quaternion q_pitch(Vector3(1, 0, 0), Math::deg_to_rad(pitch));
 	Quaternion q_roll(Vector3(0, 0, 1), Math::deg_to_rad(-roll));
-	// Apply in Unreal Engine's intrinsic order: Yaw first, then Pitch, then Roll
+	// Apply in the source engine's intrinsic order: Yaw first, then Pitch, then Roll
 	return (q_yaw * q_pitch * q_roll).normalized();
 }
 
-Transform3D UnrealConverter::_parse_unreal_transform(const HashMap<String, String> &p_props) {
+Transform3D TextLevelConverter::_parse_level_transform(const HashMap<String, String> &p_props) {
 	// Look for component-level properties first (RelativeLocation etc.)
 	Vector3 loc, scale(1, 1, 1);
 	Quaternion rot;
 
 	if (p_props.has("RelativeLocation")) {
-		Vector3 ul = _parse_unreal_vector(p_props["RelativeLocation"]);
-		// Unreal (cm, left-handed Z-up): X=forward, Y=right, Z=up
-		// Godot   (m,  right-handed Y-up): X=right,   Y=up,   Z=back
-		// Mapping: Godot.X = Unreal.Y * 0.01
-		//          Godot.Y = Unreal.Z * 0.01
-		//          Godot.Z = -Unreal.X * 0.01
+		Vector3 ul = _parse_level_vector(p_props["RelativeLocation"]);
+		// Source (cm, left-handed Z-up): X=forward, Y=right, Z=up
+		// Godot  (m,  right-handed Y-up): X=right,   Y=up,   Z=back
+		// Mapping: Godot.X = Source.Y * 0.01
+		//          Godot.Y = Source.Z * 0.01
+		//          Godot.Z = -Source.X * 0.01
 		loc = Vector3(ul.y * 0.01f, ul.z * 0.01f, -ul.x * 0.01f);
 	}
 	if (p_props.has("RelativeRotation")) {
-		rot = _parse_unreal_rotator(p_props["RelativeRotation"]);
+		rot = _parse_level_rotator(p_props["RelativeRotation"]);
 	}
 	if (p_props.has("RelativeScale3D")) {
-		scale = _parse_unreal_vector(p_props["RelativeScale3D"]);
+		scale = _parse_level_vector(p_props["RelativeScale3D"]);
 	}
 
 	Basis basis(rot);
@@ -148,7 +148,7 @@ Transform3D UnrealConverter::_parse_unreal_transform(const HashMap<String, Strin
 	return Transform3D(basis, loc);
 }
 
-String UnrealConverter::_unreal_class_to_godot_type(const String &p_class) {
+String TextLevelConverter::_level_class_to_godot_type(const String &p_class) {
 	// Strip module path prefix if present (e.g. "/Script/Engine.StaticMeshActor" → "StaticMeshActor")
 	String cls = p_class;
 	int dot = cls.rfind(".");
@@ -203,8 +203,8 @@ String UnrealConverter::_unreal_class_to_godot_type(const String &p_class) {
 // T3D parser
 // ---------------------------------------------------------------------------
 
-Vector<UnrealActor> UnrealConverter::parse_t3d(const String &p_content) {
-	Vector<UnrealActor> actors;
+Vector<TextLevelActor> TextLevelConverter::parse_level_text(const String &p_content) {
+	Vector<TextLevelActor> actors;
 	Vector<String> lines = p_content.split("\n");
 
 	// Simple stack-based parser
@@ -216,7 +216,7 @@ Vector<UnrealActor> UnrealConverter::parse_t3d(const String &p_content) {
 		S_OBJECT
 	};
 	T3DState state = S_NONE;
-	UnrealActor current_actor;
+	TextLevelActor current_actor;
 	HashMap<String, String> current_component_props;
 	bool in_component = false;
 
@@ -245,7 +245,7 @@ Vector<UnrealActor> UnrealConverter::parse_t3d(const String &p_content) {
 
 		if (line.begins_with("Begin Actor")) {
 			state = S_ACTOR;
-			current_actor = UnrealActor();
+			current_actor = TextLevelActor();
 			in_component = false;
 
 			// Parse: Begin Actor Class=... Name=...
@@ -274,7 +274,7 @@ Vector<UnrealActor> UnrealConverter::parse_t3d(const String &p_content) {
 					}
 				}
 			}
-			current_actor.transform = _parse_unreal_transform(merged);
+			current_actor.transform = _parse_level_transform(merged);
 			actors.push_back(current_actor);
 			state = S_LEVEL;
 			continue;
@@ -324,7 +324,7 @@ Vector<UnrealActor> UnrealConverter::parse_t3d(const String &p_content) {
 // .ini parser
 // ---------------------------------------------------------------------------
 
-HashMap<String, HashMap<String, String>> UnrealConverter::parse_ini(const String &p_content) {
+HashMap<String, HashMap<String, String>> TextLevelConverter::parse_ini(const String &p_content) {
 	HashMap<String, HashMap<String, String>> result;
 	Vector<String> lines = p_content.split("\n");
 	String current_section = "Global";
@@ -345,7 +345,7 @@ HashMap<String, HashMap<String, String>> UnrealConverter::parse_ini(const String
 		if (eq > 0) {
 			String key = line.substr(0, eq).strip_edges();
 			String value = line.substr(eq + 1).strip_edges();
-			// Handle +key (append) and -key (remove) prefixes from Unreal ini format
+			// Handle +key (append) and -key (remove) prefixes from the ini format
 			if (key.begins_with("+") || key.begins_with("-") || key.begins_with(".") || key.begins_with("!")) {
 				key = key.substr(1);
 			}
@@ -362,14 +362,14 @@ HashMap<String, HashMap<String, String>> UnrealConverter::parse_ini(const String
 // .tscn generation
 // ---------------------------------------------------------------------------
 
-String UnrealConverter::_generate_t3d_tscn(const Vector<UnrealActor> &p_actors) {
+String TextLevelConverter::_generate_level_tscn(const Vector<TextLevelActor> &p_actors) {
 	String out;
 	out += "[gd_scene load_steps=" + itos(1 + p_actors.size()) + " format=3]\n\n";
-	out += "[node name=\"UnrealLevel\" type=\"Node3D\"]\n\n";
+	out += "[node name=\"ImportedLevel\" type=\"Node3D\"]\n\n";
 
 	for (int i = 0; i < p_actors.size(); i++) {
-		const UnrealActor &actor = p_actors[i];
-		String godot_type = _unreal_class_to_godot_type(actor.class_name);
+		const TextLevelActor &actor = p_actors[i];
+		String godot_type = _level_class_to_godot_type(actor.class_name);
 		String node_name = actor.label.is_empty() ? actor.name : actor.label;
 		// Sanitize name for .tscn
 		node_name = node_name.replace(" ", "_").replace("/", "_").replace("\\", "_");
@@ -403,14 +403,14 @@ String UnrealConverter::_generate_t3d_tscn(const Vector<UnrealActor> &p_actors) 
 			}
 			if (merged.has("Intensity")) {
 				float intensity = merged["Intensity"].to_float();
-				// Unreal intensity (lm) → Godot energy (approximate mapping)
+				// Source intensity (lm) → Godot energy (approximate mapping)
 				out += "light_energy = " + rtos(intensity / 1000.0f) + "\n";
 			}
 			if (merged.has("LightColor")) {
 				// Format: (R=255,G=255,B=200,A=255)
 				String lc_str = merged["LightColor"];
 				if (!lc_str.is_empty()) {
-					Vector3 rgb = _parse_unreal_vector(lc_str.replace("R=", "X=").replace("G=", "Y=").replace("B=", "Z=").replace(",A=", ",W="));
+					Vector3 rgb = _parse_level_vector(lc_str.replace("R=", "X=").replace("G=", "Y=").replace("B=", "Z=").replace(",A=", ",W="));
 					out += "light_color = Color(" + rtos(rgb.x / 255.0f) + ", " + rtos(rgb.y / 255.0f) + ", " + rtos(rgb.z / 255.0f) + ")\n";
 				}
 			}
@@ -439,7 +439,7 @@ String UnrealConverter::_generate_t3d_tscn(const Vector<UnrealActor> &p_actors) 
 // convert_t3d
 // ---------------------------------------------------------------------------
 
-Error UnrealConverter::convert_t3d(const String &p_t3d_path, const String &p_output_dir) {
+Error TextLevelConverter::convert_t3d(const String &p_t3d_path, const String &p_output_dir) {
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	if (da.is_valid()) {
 		da->make_dir_recursive(p_output_dir);
@@ -448,28 +448,28 @@ Error UnrealConverter::convert_t3d(const String &p_t3d_path, const String &p_out
 	Error fe = OK;
 	Ref<FileAccess> fa = FileAccess::open(p_t3d_path, FileAccess::READ, &fe);
 	if (fa.is_null()) {
-		print_error("UnrealConverter: cannot open T3D: " + p_t3d_path);
+		print_error("TextLevelConverter: cannot open T3D: " + p_t3d_path);
 		return fe;
 	}
 	String content = fa->get_as_text();
 	fa.unref();
 
-	Vector<UnrealActor> actors = parse_t3d(content);
+	Vector<TextLevelActor> actors = parse_level_text(content);
 	if (actors.is_empty()) {
-		WARN_PRINT("UnrealConverter: no actors found in " + p_t3d_path);
+		WARN_PRINT("TextLevelConverter: no actors found in " + p_t3d_path);
 	}
 
-	String tscn_content = _generate_t3d_tscn(actors);
+	String tscn_content = _generate_level_tscn(actors);
 	String base_name = p_t3d_path.get_file().get_basename();
 	String out_path = p_output_dir.path_join(base_name + ".tscn");
 
 	Ref<FileAccess> out_fa = FileAccess::open(out_path, FileAccess::WRITE);
 	if (out_fa.is_null()) {
-		print_error("UnrealConverter: cannot write .tscn: " + out_path);
+		print_error("TextLevelConverter: cannot write .tscn: " + out_path);
 		return ERR_CANT_CREATE;
 	}
 	out_fa->store_string(tscn_content);
-	print_line("UnrealConverter: wrote level scene " + out_path);
+	print_line("TextLevelConverter: wrote level scene " + out_path);
 	return OK;
 }
 
@@ -477,7 +477,7 @@ Error UnrealConverter::convert_t3d(const String &p_t3d_path, const String &p_out
 // convert_uproject
 // ---------------------------------------------------------------------------
 
-Error UnrealConverter::convert_uproject(const String &p_uproject_path, const String &p_output_dir) {
+Error TextLevelConverter::convert_uproject(const String &p_uproject_path, const String &p_output_dir) {
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	if (da.is_valid()) {
 		da->make_dir_recursive(p_output_dir);
@@ -486,7 +486,7 @@ Error UnrealConverter::convert_uproject(const String &p_uproject_path, const Str
 	Error fe = OK;
 	Ref<FileAccess> fa = FileAccess::open(p_uproject_path, FileAccess::READ, &fe);
 	if (fa.is_null()) {
-		print_error("UnrealConverter: cannot open .uproject: " + p_uproject_path);
+		print_error("TextLevelConverter: cannot open .uproject: " + p_uproject_path);
 		return fe;
 	}
 	String json_text = fa->get_as_text();
@@ -494,7 +494,7 @@ Error UnrealConverter::convert_uproject(const String &p_uproject_path, const Str
 
 	Variant parsed = JSON::parse_string(json_text);
 	if (parsed.get_type() != Variant::DICTIONARY) {
-		print_error("UnrealConverter: .uproject is not valid JSON: " + p_uproject_path);
+		print_error("TextLevelConverter: .uproject is not valid JSON: " + p_uproject_path);
 		return ERR_PARSE_ERROR;
 	}
 	Dictionary uproject = parsed;
@@ -507,8 +507,8 @@ Error UnrealConverter::convert_uproject(const String &p_uproject_path, const Str
 	// Generate an info .tscn that acts as a project overview scene
 	String tscn;
 	tscn += "[gd_scene load_steps=1 format=3]\n\n";
-	tscn += "[node name=\"UnrealProject\" type=\"Node\"]\n";
-	tscn += "# Unreal Engine version: " + engine_version + "\n";
+	tscn += "[node name=\"ImportedProject\" type=\"Node\"]\n";
+	tscn += "# Source engine version: " + engine_version + "\n";
 	tscn += "# Description: " + description + "\n";
 	tscn += "# Modules:\n";
 	for (int i = 0; i < modules.size(); i++) {
@@ -531,11 +531,11 @@ Error UnrealConverter::convert_uproject(const String &p_uproject_path, const Str
 
 	Ref<FileAccess> out_fa = FileAccess::open(out_path, FileAccess::WRITE);
 	if (out_fa.is_null()) {
-		print_error("UnrealConverter: cannot write project scene: " + out_path);
+		print_error("TextLevelConverter: cannot write project scene: " + out_path);
 		return ERR_CANT_CREATE;
 	}
 	out_fa->store_string(tscn);
-	print_line("UnrealConverter: wrote project overview " + out_path);
+	print_line("TextLevelConverter: wrote project overview " + out_path);
 
 	// Also scan for T3D maps in the project's Content directory
 	String content_dir = p_uproject_path.get_base_dir().path_join("Content");

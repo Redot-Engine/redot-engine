@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  source_converter.cpp                                                  */
+/*  keyvalue_asset_converter.cpp                                                  */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             REDOT ENGINE                               */
@@ -30,7 +30,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "source_converter.h"
+#include "keyvalue_asset_converter.h"
 
 #ifdef TOOLS_ENABLED
 
@@ -49,7 +49,7 @@
 
 // Tokenise a single line into key and optional value, respecting quotes.
 // Returns false if the line is a comment or empty.
-static bool _vkv_parse_line(const String &p_line, String &r_key, String &r_value) {
+static bool _keyvalue_parse_line(const String &p_line, String &r_key, String &r_value) {
 	// Strip leading/trailing whitespace
 	String line = p_line.strip_edges();
 	if (line.is_empty() || line.begins_with("//")) {
@@ -96,14 +96,14 @@ static bool _vkv_parse_line(const String &p_line, String &r_key, String &r_value
 	return true;
 }
 
-Vector<VKVNode> SourceConverter::parse_vkv(const String &p_content) {
-	Vector<VKVNode> result;
+Vector<KeyValueNode> KeyValueAssetConverter::parse_keyvalue_tree(const String &p_content) {
+	Vector<KeyValueNode> result;
 	// Use a stack to handle nested blocks.
 	// stack[i] holds a pointer-equivalent: we use indices into a flat pool.
-	// Simple approach: maintain a Vector<VKVNode*> stack using a local list.
+	// Simple approach: maintain a Vector<KeyValueNode*> stack using a local list.
 
 	struct ParseCtx {
-		Vector<VKVNode> *dest = nullptr;
+		Vector<KeyValueNode> *dest = nullptr;
 		String pending_key;
 	};
 
@@ -122,7 +122,7 @@ Vector<VKVNode> SourceConverter::parse_vkv(const String &p_content) {
 		if (line == "{") {
 			// Begin block: create a new block node under the current destination
 			ParseCtx &cur = stack.write[stack.size() - 1];
-			VKVNode block_node;
+			KeyValueNode block_node;
 			block_node.key = cur.pending_key;
 			block_node.is_block = true;
 			cur.pending_key = String();
@@ -143,7 +143,7 @@ Vector<VKVNode> SourceConverter::parse_vkv(const String &p_content) {
 		}
 
 		String key, value;
-		if (!_vkv_parse_line(line, key, value)) {
+		if (!_keyvalue_parse_line(line, key, value)) {
 			continue;
 		}
 
@@ -154,7 +154,7 @@ Vector<VKVNode> SourceConverter::parse_vkv(const String &p_content) {
 			cur.pending_key = key;
 		} else {
 			// Leaf key-value pair
-			VKVNode node;
+			KeyValueNode node;
 			node.key = key;
 			node.value = value;
 			node.is_block = false;
@@ -170,7 +170,7 @@ Vector<VKVNode> SourceConverter::parse_vkv(const String &p_content) {
 // VKV lookup helpers
 // ---------------------------------------------------------------------------
 
-String SourceConverter::_vkv_get(const Vector<VKVNode> &p_nodes, const String &p_key, const String &p_default) {
+String KeyValueAssetConverter::_keyvalue_get(const Vector<KeyValueNode> &p_nodes, const String &p_key, const String &p_default) {
 	String lower_key = p_key.to_lower();
 	for (int i = 0; i < p_nodes.size(); i++) {
 		if (!p_nodes[i].is_block && p_nodes[i].key.to_lower() == lower_key) {
@@ -180,7 +180,7 @@ String SourceConverter::_vkv_get(const Vector<VKVNode> &p_nodes, const String &p
 	return p_default;
 }
 
-const VKVNode *SourceConverter::_vkv_find_block(const Vector<VKVNode> &p_nodes, const String &p_key) {
+const KeyValueNode *KeyValueAssetConverter::_keyvalue_find_block(const Vector<KeyValueNode> &p_nodes, const String &p_key) {
 	String lower_key = p_key.to_lower();
 	for (int i = 0; i < p_nodes.size(); i++) {
 		if (p_nodes[i].is_block && p_nodes[i].key.to_lower() == lower_key) {
@@ -194,7 +194,7 @@ const VKVNode *SourceConverter::_vkv_find_block(const Vector<VKVNode> &p_nodes, 
 // Color / vector parsers
 // ---------------------------------------------------------------------------
 
-Color SourceConverter::_parse_vkv_color(const String &p_value) {
+Color KeyValueAssetConverter::_parse_keyvalue_tree_color(const String &p_value) {
 	// Formats: "[R G B]", "[R G B A]", "R G B", or "{R G B}" with 0-255 ints
 	String v = p_value.strip_edges();
 	if (v.begins_with("[") || v.begins_with("{")) {
@@ -215,7 +215,7 @@ Color SourceConverter::_parse_vkv_color(const String &p_value) {
 	return Color(1, 1, 1, 1);
 }
 
-Vector3 SourceConverter::_parse_vkv_vector3(const String &p_value) {
+Vector3 KeyValueAssetConverter::_parse_keyvalue_tree_vector3(const String &p_value) {
 	String v = p_value.strip_edges();
 	if (v.begins_with("[") || v.begins_with("{")) {
 		v = v.substr(1, v.length() - 2).strip_edges();
@@ -231,7 +231,7 @@ Vector3 SourceConverter::_parse_vkv_vector3(const String &p_value) {
 // VMT converter
 // ---------------------------------------------------------------------------
 
-Error SourceConverter::convert_vmt(const String &p_vmt_path, const String &p_output_dir) {
+Error KeyValueAssetConverter::convert_vmt(const String &p_vmt_path, const String &p_output_dir) {
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	if (da.is_valid()) {
 		da->make_dir_recursive(p_output_dir);
@@ -240,22 +240,22 @@ Error SourceConverter::convert_vmt(const String &p_vmt_path, const String &p_out
 	Error fe = OK;
 	Ref<FileAccess> fa = FileAccess::open(p_vmt_path, FileAccess::READ, &fe);
 	if (fa.is_null()) {
-		print_error("SourceConverter: cannot open VMT: " + p_vmt_path);
+		print_error("KeyValueAssetConverter: cannot open VMT: " + p_vmt_path);
 		return fe;
 	}
 	String content = fa->get_as_text();
 	fa.unref();
 
-	Vector<VKVNode> nodes = parse_vkv(content);
+	Vector<KeyValueNode> nodes = parse_keyvalue_tree(content);
 	if (nodes.is_empty()) {
-		print_error("SourceConverter: empty or unparsable VMT: " + p_vmt_path);
+		print_error("KeyValueAssetConverter: empty or unparsable VMT: " + p_vmt_path);
 		return ERR_PARSE_ERROR;
 	}
 
 	// The root node is the shader type (e.g. "VertexLitGeneric")
 	String shader_type = nodes[0].key;
-	const VKVNode *shader_block = (nodes[0].is_block) ? &nodes[0] : nullptr;
-	Vector<VKVNode> params;
+	const KeyValueNode *shader_block = (nodes[0].is_block) ? &nodes[0] : nullptr;
+	Vector<KeyValueNode> params;
 	if (shader_block != nullptr) {
 		params = shader_block->children;
 	}
@@ -266,24 +266,24 @@ Error SourceConverter::convert_vmt(const String &p_vmt_path, const String &p_out
 
 	Ref<FileAccess> out_fa = FileAccess::open(out_path, FileAccess::WRITE);
 	if (out_fa.is_null()) {
-		print_error("SourceConverter: cannot write .tres: " + out_path);
+		print_error("KeyValueAssetConverter: cannot write .tres: " + out_path);
 		return ERR_CANT_CREATE;
 	}
 	out_fa->store_string(tres_content);
-	print_line("SourceConverter: wrote material " + out_path);
+	print_line("KeyValueAssetConverter: wrote material " + out_path);
 	return OK;
 }
 
-String SourceConverter::_generate_vmt_tres(const String &p_shader_type, const Vector<VKVNode> &p_params) {
+String KeyValueAssetConverter::_generate_vmt_tres(const String &p_shader_type, const Vector<KeyValueNode> &p_params) {
 	String shader_lower = p_shader_type.to_lower();
 
 	// Collect textures to emit as ext_resources
-	String base_texture = _vkv_get(p_params, "$basetexture");
-	String bumpmap = _vkv_get(p_params, "$bumpmap");
+	String base_texture = _keyvalue_get(p_params, "$basetexture");
+	String bumpmap = _keyvalue_get(p_params, "$bumpmap");
 	if (bumpmap.is_empty()) {
-		bumpmap = _vkv_get(p_params, "$normalmap");
+		bumpmap = _keyvalue_get(p_params, "$normalmap");
 	}
-	String selfillum_mask = _vkv_get(p_params, "$selfillummask");
+	String selfillum_mask = _keyvalue_get(p_params, "$selfillummask");
 
 	int res_id = 1;
 	String ext_resources;
@@ -322,7 +322,7 @@ String SourceConverter::_generate_vmt_tres(const String &p_shader_type, const Ve
 		out += "# lightmapped_generic: baked lighting handled by LightmapGI\n";
 	} else if (shader_lower == "refract") {
 		out += "refraction_enabled = true\n";
-		String refract_amount = _vkv_get(p_params, "$refractamount", "0.05");
+		String refract_amount = _keyvalue_get(p_params, "$refractamount", "0.05");
 		out += "refraction_scale = " + refract_amount + "\n";
 	} else if (shader_lower == "water") {
 		out += "# water shader: use a custom ShaderMaterial for full water effects\n";
@@ -335,12 +335,12 @@ String SourceConverter::_generate_vmt_tres(const String &p_shader_type, const Ve
 	}
 
 	// Albedo color
-	String color_str = _vkv_get(p_params, "$color");
+	String color_str = _keyvalue_get(p_params, "$color");
 	if (color_str.is_empty()) {
-		color_str = _vkv_get(p_params, "$color2");
+		color_str = _keyvalue_get(p_params, "$color2");
 	}
 	if (!color_str.is_empty()) {
-		Color c = _parse_vkv_color(color_str);
+		Color c = _parse_keyvalue_tree_color(color_str);
 		out += "albedo_color = Color(" + rtos(c.r) + ", " + rtos(c.g) + ", " + rtos(c.b) + ", " + rtos(c.a) + ")\n";
 	}
 
@@ -351,8 +351,8 @@ String SourceConverter::_generate_vmt_tres(const String &p_shader_type, const Ve
 	}
 
 	// Transparency / alpha modes
-	String alpha_test = _vkv_get(p_params, "$alphatest");
-	String translucent = _vkv_get(p_params, "$translucent");
+	String alpha_test = _keyvalue_get(p_params, "$alphatest");
+	String translucent = _keyvalue_get(p_params, "$translucent");
 	if (alpha_test == "1") {
 		out += "transparency = 1\n"; // ALPHA_SCISSOR
 	} else if (translucent == "1") {
@@ -360,13 +360,13 @@ String SourceConverter::_generate_vmt_tres(const String &p_shader_type, const Ve
 	}
 
 	// Additive blend
-	String additive = _vkv_get(p_params, "$additive");
+	String additive = _keyvalue_get(p_params, "$additive");
 	if (additive == "1") {
 		out += "blend_mode = 1\n"; // ADD
 	}
 
 	// Emissive / self-illumination
-	String selfillum = _vkv_get(p_params, "$selfillum");
+	String selfillum = _keyvalue_get(p_params, "$selfillum");
 	if (selfillum == "1") {
 		out += "emission_enabled = true\n";
 		if (emit_tex_id >= 0) {
@@ -375,27 +375,27 @@ String SourceConverter::_generate_vmt_tres(const String &p_shader_type, const Ve
 	}
 
 	// Specular / metallic from envmap
-	String envmap = _vkv_get(p_params, "$envmap");
+	String envmap = _keyvalue_get(p_params, "$envmap");
 	if (!envmap.is_empty()) {
-		String envmap_tint = _vkv_get(p_params, "$envmaptint", "1");
+		String envmap_tint = _keyvalue_get(p_params, "$envmaptint", "1");
 		out += "metallic = " + envmap_tint + "\n";
 		out += "metallic_specular = " + envmap_tint + "\n";
 	}
 
 	// No-cull (two-sided)
-	String no_cull = _vkv_get(p_params, "$nocull");
+	String no_cull = _keyvalue_get(p_params, "$nocull");
 	if (no_cull == "1") {
 		out += "cull_mode = 2\n"; // CULL_DISABLED
 	}
 
 	// Ignored parameters
-	String nodecal = _vkv_get(p_params, "$nodecal");
+	String nodecal = _keyvalue_get(p_params, "$nodecal");
 	if (nodecal == "1") {
 		out += "# $nodecal: decal projection disabled\n";
 	}
-	String no_draw = _vkv_get(p_params, "$no_draw");
+	String no_draw = _keyvalue_get(p_params, "$no_draw");
 	if (no_draw == "1") {
-		out += "# $no_draw: this surface is invisible in Source; consider hiding the mesh\n";
+		out += "# $no_draw: this surface is invisible in the source engine; consider hiding the mesh\n";
 	}
 
 	return out;
@@ -405,7 +405,7 @@ String SourceConverter::_generate_vmt_tres(const String &p_shader_type, const Ve
 // VMF converter
 // ---------------------------------------------------------------------------
 
-String SourceConverter::_vmf_plane_normal(const String &p_plane_str) {
+String KeyValueAssetConverter::_vmf_plane_normal(const String &p_plane_str) {
 	// Plane string format: "(x1 y1 z1) (x2 y2 z2) (x3 y3 z3)"
 	String s = p_plane_str.strip_edges();
 	Vector<String> parts;
@@ -435,12 +435,12 @@ String SourceConverter::_vmf_plane_normal(const String &p_plane_str) {
 	Vector3 p3(nums[6], nums[7], nums[8]);
 
 	Vector3 normal = (p2 - p1).cross(p3 - p1).normalized();
-	// Convert Source coords (X right, Y forward, Z up) → Godot (X right, Y up, -Z forward)
+	// Convert source coords (X right, Y forward, Z up) → Godot (X right, Y up, -Z forward)
 	Vector3 godot_normal(normal.x, normal.z, -normal.y);
 	return "Vector3(" + rtos(godot_normal.x) + ", " + rtos(godot_normal.y) + ", " + rtos(godot_normal.z) + ")";
 }
 
-String SourceConverter::_generate_vmf_tscn(const Vector<VKVNode> &p_world_nodes, const Vector<VKVNode> &p_entities) {
+String KeyValueAssetConverter::_generate_vmf_tscn(const Vector<KeyValueNode> &p_world_nodes, const Vector<KeyValueNode> &p_entities) {
 	String out;
 
 	// Count solid brushes and entities for load_steps
@@ -458,23 +458,23 @@ String SourceConverter::_generate_vmf_tscn(const Vector<VKVNode> &p_world_nodes,
 	// World brushes
 	int brush_idx = 0;
 	for (int i = 0; i < p_world_nodes.size(); i++) {
-		const VKVNode &node = p_world_nodes[i];
+		const KeyValueNode &node = p_world_nodes[i];
 		if (!node.is_block || node.key.to_lower() != "solid") {
 			continue;
 		}
-		String solid_id = _vkv_get(node.children, "id", itos(brush_idx));
+		String solid_id = _keyvalue_get(node.children, "id", itos(brush_idx));
 
 		// Use first side to get material and an approximate normal
 		String material_name = "default";
 		String plane_normal = "Vector3(0, 1, 0)";
 		for (int si = 0; si < node.children.size(); si++) {
-			const VKVNode &side = node.children[si];
+			const KeyValueNode &side = node.children[si];
 			if (side.is_block && side.key.to_lower() == "side") {
-				String mat = _vkv_get(side.children, "material");
+				String mat = _keyvalue_get(side.children, "material");
 				if (!mat.is_empty()) {
 					material_name = mat.replace("/", "_").replace("\\", "_").to_lower();
 				}
-				String plane = _vkv_get(side.children, "plane");
+				String plane = _keyvalue_get(side.children, "plane");
 				if (!plane.is_empty()) {
 					plane_normal = _vmf_plane_normal(plane);
 				}
@@ -493,15 +493,15 @@ String SourceConverter::_generate_vmf_tscn(const Vector<VKVNode> &p_world_nodes,
 
 	// Entities
 	for (int i = 0; i < p_entities.size(); i++) {
-		const VKVNode &ent = p_entities[i];
-		String classname = _vkv_get(ent.children, "classname", "entity");
-		String origin_str = _vkv_get(ent.children, "origin", "0 0 0");
-		String ent_id = _vkv_get(ent.children, "id", itos(i));
+		const KeyValueNode &ent = p_entities[i];
+		String classname = _keyvalue_get(ent.children, "classname", "entity");
+		String origin_str = _keyvalue_get(ent.children, "origin", "0 0 0");
+		String ent_id = _keyvalue_get(ent.children, "id", itos(i));
 
-		Vector3 origin = _parse_vkv_vector3(origin_str);
-		// Convert Source → Godot coordinates
+		Vector3 origin = _parse_keyvalue_tree_vector3(origin_str);
+		// Convert source → Godot coordinates
 		Vector3 godot_origin(origin.x, origin.z, -origin.y);
-		// Scale: Source units to meters (approximate: 1 unit ≈ 0.01905 m)
+		// Scale: source units to meters (approximate: 1 unit ≈ 0.01905 m)
 		godot_origin *= 0.01905f;
 
 		String godot_type = "Node3D";
@@ -523,8 +523,8 @@ String SourceConverter::_generate_vmf_tscn(const Vector<VKVNode> &p_world_nodes,
 
 		// Light intensity for light entities
 		if (classname == "light" || classname == "light_spot") {
-			String light_val = _vkv_get(ent.children, "_light", "255 255 255 200");
-			Color lc = _parse_vkv_color(light_val);
+			String light_val = _keyvalue_get(ent.children, "_light", "255 255 255 200");
+			Color lc = _parse_keyvalue_tree_color(light_val);
 			out += "light_color = Color(" + rtos(lc.r) + ", " + rtos(lc.g) + ", " + rtos(lc.b) + ")\n";
 		}
 		out += "\n";
@@ -533,7 +533,7 @@ String SourceConverter::_generate_vmf_tscn(const Vector<VKVNode> &p_world_nodes,
 	return out;
 }
 
-Error SourceConverter::convert_vmf(const String &p_vmf_path, const String &p_output_dir) {
+Error KeyValueAssetConverter::convert_vmf(const String &p_vmf_path, const String &p_output_dir) {
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	if (da.is_valid()) {
 		da->make_dir_recursive(p_output_dir);
@@ -542,20 +542,20 @@ Error SourceConverter::convert_vmf(const String &p_vmf_path, const String &p_out
 	Error fe = OK;
 	Ref<FileAccess> fa = FileAccess::open(p_vmf_path, FileAccess::READ, &fe);
 	if (fa.is_null()) {
-		print_error("SourceConverter: cannot open VMF: " + p_vmf_path);
+		print_error("KeyValueAssetConverter: cannot open VMF: " + p_vmf_path);
 		return fe;
 	}
 	String content = fa->get_as_text();
 	fa.unref();
 
-	Vector<VKVNode> root_nodes = parse_vkv(content);
+	Vector<KeyValueNode> root_nodes = parse_keyvalue_tree(content);
 
 	// Find world block and entity blocks
-	Vector<VKVNode> world_children;
-	Vector<VKVNode> entities;
+	Vector<KeyValueNode> world_children;
+	Vector<KeyValueNode> entities;
 
 	for (int i = 0; i < root_nodes.size(); i++) {
-		const VKVNode &n = root_nodes[i];
+		const KeyValueNode &n = root_nodes[i];
 		if (!n.is_block) {
 			continue;
 		}
@@ -572,11 +572,11 @@ Error SourceConverter::convert_vmf(const String &p_vmf_path, const String &p_out
 
 	Ref<FileAccess> out_fa = FileAccess::open(out_path, FileAccess::WRITE);
 	if (out_fa.is_null()) {
-		print_error("SourceConverter: cannot write .tscn: " + out_path);
+		print_error("KeyValueAssetConverter: cannot write .tscn: " + out_path);
 		return ERR_CANT_CREATE;
 	}
 	out_fa->store_string(tscn_content);
-	print_line("SourceConverter: wrote map scene " + out_path);
+	print_line("KeyValueAssetConverter: wrote map scene " + out_path);
 	return OK;
 }
 
@@ -584,7 +584,7 @@ Error SourceConverter::convert_vmf(const String &p_vmf_path, const String &p_out
 // SMD converter
 // ---------------------------------------------------------------------------
 
-Error SourceConverter::convert_smd(const String &p_smd_path, const String &p_output_dir) {
+Error KeyValueAssetConverter::convert_smd(const String &p_smd_path, const String &p_output_dir) {
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	if (da.is_valid()) {
 		da->make_dir_recursive(p_output_dir);
@@ -593,7 +593,7 @@ Error SourceConverter::convert_smd(const String &p_smd_path, const String &p_out
 	Error fe = OK;
 	Ref<FileAccess> fa = FileAccess::open(p_smd_path, FileAccess::READ, &fe);
 	if (fa.is_null()) {
-		print_error("SourceConverter: cannot open SMD: " + p_smd_path);
+		print_error("KeyValueAssetConverter: cannot open SMD: " + p_smd_path);
 		return fe;
 	}
 	String content = fa->get_as_text();
@@ -681,7 +681,7 @@ Error SourceConverter::convert_smd(const String &p_smd_path, const String &p_out
 			float u = tokens[7].to_float();
 			float v = tokens[8].to_float();
 
-			// Convert Source → Godot coordinates
+			// Convert source → Godot coordinates
 			positions.push_back(Vector3(x, z, -y) * 0.01905f);
 			normals.push_back(Vector3(nx, nz, -ny).normalized());
 			uvs.push_back(Vector2(u, 1.0f - v));
@@ -736,11 +736,11 @@ Error SourceConverter::convert_smd(const String &p_smd_path, const String &p_out
 	String out_path = p_output_dir.path_join(base_name + ".obj");
 	Ref<FileAccess> out_fa = FileAccess::open(out_path, FileAccess::WRITE);
 	if (out_fa.is_null()) {
-		print_error("SourceConverter: cannot write .obj: " + out_path);
+		print_error("KeyValueAssetConverter: cannot write .obj: " + out_path);
 		return ERR_CANT_CREATE;
 	}
 	out_fa->store_string(obj_out);
-	print_line("SourceConverter: wrote mesh " + out_path);
+	print_line("KeyValueAssetConverter: wrote mesh " + out_path);
 
 	// Write companion .mtl file listing unique materials
 	HashSet<String> seen_materials;
@@ -763,7 +763,7 @@ Error SourceConverter::convert_smd(const String &p_smd_path, const String &p_out
 	Ref<FileAccess> mtl_fa = FileAccess::open(mtl_path, FileAccess::WRITE);
 	if (mtl_fa.is_valid()) {
 		mtl_fa->store_string(mtl_out);
-		print_line("SourceConverter: wrote material library " + mtl_path);
+		print_line("KeyValueAssetConverter: wrote material library " + mtl_path);
 	}
 	return OK;
 }

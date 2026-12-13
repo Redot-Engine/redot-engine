@@ -34,11 +34,7 @@
 
 #ifdef TOOLS_ENABLED
 
-#include "gdevelop_converter.h"
 #include "import/engine_importer.h"
-#include "scratch_converter.h"
-#include "source_converter.h"
-#include "unreal_converter.h"
 
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
@@ -84,104 +80,24 @@ void ProjectConverterPlugin::_notification(int p_what) {
 					callable_mp(this, &ProjectConverterPlugin::_on_project_choice));
 			EditorNode::get_singleton()->call_deferred("add_child", project_choice_dialog);
 
-			// --- Scratch ---
-			add_tool_menu_item(TTR("Import Scratch Project (.sb3)..."),
-					callable_mp(this, &ProjectConverterPlugin::_show_scratch_dialog));
+			// --- Single-file import (dispatched by extension) ---
+			add_tool_menu_item(TTR("Import Project or Asset File..."),
+					callable_mp(this, &ProjectConverterPlugin::_show_asset_dialog));
 
-			scratch_dialog = memnew(EditorFileDialog);
-			scratch_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
-			scratch_dialog->set_title(TTR("Open Scratch Project (.sb3)"));
-			scratch_dialog->add_filter("*.sb3", TTR("Scratch 3 Project"));
-			scratch_dialog->connect("file_selected",
-					callable_mp(this, &ProjectConverterPlugin::_on_scratch_file_selected));
-			EditorNode::get_singleton()->call_deferred("add_child", scratch_dialog);
-
-			// --- GDevelop ---
-			add_tool_menu_item(TTR("Import GDevelop Project (.gdg/.json)..."),
-					callable_mp(this, &ProjectConverterPlugin::_show_gdevelop_dialog));
-
-			gdevelop_dialog = memnew(EditorFileDialog);
-			gdevelop_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
-			gdevelop_dialog->set_title(TTR("Open GDevelop Project"));
-			gdevelop_dialog->add_filter("*.gdg", TTR("GDevelop Game File"));
-			gdevelop_dialog->add_filter("*.json", TTR("GDevelop JSON Project"));
-			gdevelop_dialog->connect("file_selected",
-					callable_mp(this, &ProjectConverterPlugin::_on_gdevelop_file_selected));
-			EditorNode::get_singleton()->call_deferred("add_child", gdevelop_dialog);
-
-			// --- Source / S&BOX – VMF ---
-			add_tool_menu_item(TTR("Import Source Engine Map (.vmf)..."),
-					callable_mp(this, &ProjectConverterPlugin::_show_source_vmf_dialog));
-
-			source_vmf_dialog = memnew(EditorFileDialog);
-			source_vmf_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
-			source_vmf_dialog->set_title(TTR("Open Source Engine Map (.vmf)"));
-			source_vmf_dialog->add_filter("*.vmf", TTR("Valve Map Format"));
-			source_vmf_dialog->connect("file_selected",
-					callable_mp(this, &ProjectConverterPlugin::_on_source_vmf_file_selected));
-			EditorNode::get_singleton()->call_deferred("add_child", source_vmf_dialog);
-
-			// --- Source / S&BOX – VMT ---
-			add_tool_menu_item(TTR("Import Source Engine Material (.vmt/.vmat)..."),
-					callable_mp(this, &ProjectConverterPlugin::_show_source_vmt_dialog));
-
-			source_vmt_dialog = memnew(EditorFileDialog);
-			source_vmt_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
-			source_vmt_dialog->set_title(TTR("Open Source Engine Material"));
-			source_vmt_dialog->add_filter("*.vmt", TTR("Valve Material Type"));
-			source_vmt_dialog->add_filter("*.vmat", TTR("S&BOX Material"));
-			source_vmt_dialog->connect("file_selected",
-					callable_mp(this, &ProjectConverterPlugin::_on_source_vmt_file_selected));
-			EditorNode::get_singleton()->call_deferred("add_child", source_vmt_dialog);
-
-			// --- Source / S&BOX – SMD ---
-			add_tool_menu_item(TTR("Import Source Engine Mesh (.smd)..."),
-					callable_mp(this, &ProjectConverterPlugin::_show_source_smd_dialog));
-
-			source_smd_dialog = memnew(EditorFileDialog);
-			source_smd_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
-			source_smd_dialog->set_title(TTR("Open Source Engine Mesh (.smd)"));
-			source_smd_dialog->add_filter("*.smd", TTR("Valve Studiomodel Data"));
-			source_smd_dialog->connect("file_selected",
-					callable_mp(this, &ProjectConverterPlugin::_on_source_smd_file_selected));
-			EditorNode::get_singleton()->call_deferred("add_child", source_smd_dialog);
-
-			// --- Unreal – T3D ---
-			add_tool_menu_item(TTR("Import Unreal Level (.t3d)..."),
-					callable_mp(this, &ProjectConverterPlugin::_show_unreal_t3d_dialog));
-
-			unreal_t3d_dialog = memnew(EditorFileDialog);
-			unreal_t3d_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
-			unreal_t3d_dialog->set_title(TTR("Open Unreal Engine Level (.t3d)"));
-			unreal_t3d_dialog->add_filter("*.t3d", TTR("Unreal Text 3D"));
-			unreal_t3d_dialog->connect("file_selected",
-					callable_mp(this, &ProjectConverterPlugin::_on_unreal_t3d_file_selected));
-			EditorNode::get_singleton()->call_deferred("add_child", unreal_t3d_dialog);
-
-			// --- Unreal – .uproject ---
-			add_tool_menu_item(TTR("Import Unreal Project (.uproject)..."),
-					callable_mp(this, &ProjectConverterPlugin::_show_unreal_uproject_dialog));
-
-			unreal_uproject_dialog = memnew(EditorFileDialog);
-			unreal_uproject_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
-			unreal_uproject_dialog->set_title(TTR("Open Unreal Project (.uproject)"));
-			unreal_uproject_dialog->add_filter("*.uproject", TTR("Unreal Project"));
-			unreal_uproject_dialog->connect("file_selected",
-					callable_mp(this, &ProjectConverterPlugin::_on_unreal_uproject_file_selected));
-			EditorNode::get_singleton()->call_deferred("add_child", unreal_uproject_dialog);
-
-			print_line("Project Converter: Scratch, GDevelop, Source/S&BOX, Unreal importers ready.");
+			asset_dialog = memnew(EditorFileDialog);
+			asset_dialog->set_file_mode(EditorFileDialog::FILE_MODE_OPEN_FILE);
+			asset_dialog->set_title(TTR("Select a Project or Asset File"));
+			for (const String &extension : ProjectImportUtils::get_single_file_extensions()) {
+				asset_dialog->add_filter("*." + extension, extension.to_upper() + TTR(" File"));
+			}
+			asset_dialog->connect("file_selected",
+					callable_mp(this, &ProjectConverterPlugin::_on_asset_file_selected));
+			EditorNode::get_singleton()->call_deferred("add_child", asset_dialog);
 		} break;
 
 		case NOTIFICATION_EXIT_TREE: {
 			remove_tool_menu_item(TTR("Import Project from Another Engine..."));
-			remove_tool_menu_item(TTR("Import Scratch Project (.sb3)..."));
-			remove_tool_menu_item(TTR("Import GDevelop Project (.gdg/.json)..."));
-			remove_tool_menu_item(TTR("Import Source Engine Map (.vmf)..."));
-			remove_tool_menu_item(TTR("Import Source Engine Material (.vmt/.vmat)..."));
-			remove_tool_menu_item(TTR("Import Source Engine Mesh (.smd)..."));
-			remove_tool_menu_item(TTR("Import Unreal Level (.t3d)..."));
-			remove_tool_menu_item(TTR("Import Unreal Project (.uproject)..."));
+			remove_tool_menu_item(TTR("Import Project or Asset File..."));
 		} break;
 	}
 }
@@ -197,7 +113,7 @@ void ProjectConverterPlugin::_on_project_selected(const String &p_path) {
 	Ref<EngineImporter> importer = ProjectImportRegistry::get_singleton()->find_importer_for(p_path);
 	if (importer.is_null()) {
 		EditorNode::get_singleton()->show_warning(
-				TTR("No importer recognizes this folder.\nSelect the root folder of a Unity, Unreal, Scratch, GDevelop or Source project."));
+				TTR("No importer recognizes this folder.\nSelect the root folder of a supported project."));
 		return;
 	}
 
@@ -275,114 +191,21 @@ void ProjectConverterPlugin::_start_project_import(const String &p_path) {
 }
 
 // ---------------------------------------------------------------------------
-// Show-dialog methods
+// Single-file import
 // ---------------------------------------------------------------------------
-void ProjectConverterPlugin::_show_scratch_dialog() {
-	scratch_dialog->popup_file_dialog();
-}
-void ProjectConverterPlugin::_show_gdevelop_dialog() {
-	gdevelop_dialog->popup_file_dialog();
-}
-void ProjectConverterPlugin::_show_source_vmf_dialog() {
-	source_vmf_dialog->popup_file_dialog();
-}
-void ProjectConverterPlugin::_show_source_vmt_dialog() {
-	source_vmt_dialog->popup_file_dialog();
-}
-void ProjectConverterPlugin::_show_source_smd_dialog() {
-	source_smd_dialog->popup_file_dialog();
-}
-void ProjectConverterPlugin::_show_unreal_t3d_dialog() {
-	unreal_t3d_dialog->popup_file_dialog();
-}
-void ProjectConverterPlugin::_show_unreal_uproject_dialog() {
-	unreal_uproject_dialog->popup_file_dialog();
+void ProjectConverterPlugin::_show_asset_dialog() {
+	asset_dialog->popup_file_dialog();
 }
 
-// ---------------------------------------------------------------------------
-// File-selected callbacks
-// ---------------------------------------------------------------------------
-void ProjectConverterPlugin::_on_scratch_file_selected(const String &p_path) {
-	String out = _output_dir("scratch");
-	Error err = ScratchConverter::convert(p_path, out);
+void ProjectConverterPlugin::_on_asset_file_selected(const String &p_path) {
+	const String out = _output_dir("assets");
+	const Error err = ProjectImportUtils::convert_file(p_path, out);
 	if (err == OK) {
 		EditorNode::get_singleton()->show_warning(
-				TTR("Scratch project imported successfully.\nOutput: ") + out);
+				TTR("File imported successfully.\nOutput: ") + out);
 	} else {
 		EditorNode::get_singleton()->show_warning(
-				TTR("Scratch import failed (error ") + itos(err) + TTR("). Check the Output panel for details."));
-	}
-}
-
-void ProjectConverterPlugin::_on_gdevelop_file_selected(const String &p_path) {
-	String out = _output_dir("gdevelop");
-	Error err = GDevelopConverter::convert(p_path, out);
-	if (err == OK) {
-		EditorNode::get_singleton()->show_warning(
-				TTR("GDevelop project imported successfully.\nOutput: ") + out);
-	} else {
-		EditorNode::get_singleton()->show_warning(
-				TTR("GDevelop import failed (error ") + itos(err) + TTR("). Check the Output panel for details."));
-	}
-}
-
-void ProjectConverterPlugin::_on_source_vmf_file_selected(const String &p_path) {
-	String out = _output_dir("source/maps");
-	Error err = SourceConverter::convert_vmf(p_path, out);
-	if (err == OK) {
-		EditorNode::get_singleton()->show_warning(
-				TTR("VMF map imported successfully.\nOutput: ") + out);
-	} else {
-		EditorNode::get_singleton()->show_warning(
-				TTR("VMF import failed (error ") + itos(err) + TTR("). Check the Output panel for details."));
-	}
-}
-
-void ProjectConverterPlugin::_on_source_vmt_file_selected(const String &p_path) {
-	String out = _output_dir("source/materials");
-	Error err = SourceConverter::convert_vmt(p_path, out);
-	if (err == OK) {
-		EditorNode::get_singleton()->show_warning(
-				TTR("VMT/VMAT material imported successfully.\nOutput: ") + out);
-	} else {
-		EditorNode::get_singleton()->show_warning(
-				TTR("VMT import failed (error ") + itos(err) + TTR("). Check the Output panel for details."));
-	}
-}
-
-void ProjectConverterPlugin::_on_source_smd_file_selected(const String &p_path) {
-	String out = _output_dir("source/meshes");
-	Error err = SourceConverter::convert_smd(p_path, out);
-	if (err == OK) {
-		EditorNode::get_singleton()->show_warning(
-				TTR("SMD mesh imported successfully.\nOutput: ") + out);
-	} else {
-		EditorNode::get_singleton()->show_warning(
-				TTR("SMD import failed (error ") + itos(err) + TTR("). Check the Output panel for details."));
-	}
-}
-
-void ProjectConverterPlugin::_on_unreal_t3d_file_selected(const String &p_path) {
-	String out = _output_dir("unreal/levels");
-	Error err = UnrealConverter::convert_t3d(p_path, out);
-	if (err == OK) {
-		EditorNode::get_singleton()->show_warning(
-				TTR("Unreal level imported successfully.\nOutput: ") + out);
-	} else {
-		EditorNode::get_singleton()->show_warning(
-				TTR("Unreal T3D import failed (error ") + itos(err) + TTR("). Check the Output panel for details."));
-	}
-}
-
-void ProjectConverterPlugin::_on_unreal_uproject_file_selected(const String &p_path) {
-	String out = _output_dir("unreal/project");
-	Error err = UnrealConverter::convert_uproject(p_path, out);
-	if (err == OK) {
-		EditorNode::get_singleton()->show_warning(
-				TTR("Unreal project info imported.\nOutput: ") + out);
-	} else {
-		EditorNode::get_singleton()->show_warning(
-				TTR("Unreal project import failed (error ") + itos(err) + TTR("). Check the Output panel for details."));
+				TTR("Import failed (error ") + itos(err) + TTR("). Check the Output panel for details."));
 	}
 }
 
