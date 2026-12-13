@@ -81,6 +81,11 @@ Error UnityProject::_parse_meta(const String &p_meta_path) {
 	}
 
 	const String asset_path = p_meta_path.substr(0, p_meta_path.length() - 5); // Strip ".meta".
+	// Orphaned .meta files (common after partial copies or Unity's deleted
+	// assets) must not become phantom assets: nothing can be read from them.
+	if (!FileAccess::exists(asset_path) && !DirAccess::dir_exists_absolute(asset_path)) {
+		return ERR_FILE_NOT_FOUND;
+	}
 	guid_by_meta[asset_path] = guid;
 	guid_by_path[asset_path] = guid;
 
