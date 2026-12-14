@@ -685,7 +685,9 @@ Error ProjectSettings::_load_foreign_project(const String &p_dir) {
 					enabled = trimmed.substr(10).strip_edges() == "1";
 				} else if (enabled && trimmed.begins_with("path:")) {
 					const String scene_path = trimmed.substr(5).strip_edges();
-					if (!scene_path.is_empty()) {
+					// Build settings often point at scenes that were deleted or
+					// never committed; only pick a scene that really exists.
+					if (!scene_path.is_empty() && FileAccess::exists(resource_path.path_join(scene_path))) {
 						set_setting("application/run/main_scene", "res://" + scene_path);
 						break;
 					}

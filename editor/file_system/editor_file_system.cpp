@@ -922,7 +922,7 @@ bool EditorFileSystem::_update_scan_actions() {
 						// Re-assign the UID to file, just in case it was pulled from cache.
 						ResourceSaver::set_uid(new_file_path, existing_id);
 					}
-				} else if (ResourceLoader::should_create_uid_file(new_file_path)) {
+				} else if (!ProjectSettings::get_singleton()->is_foreign_project() && ResourceLoader::should_create_uid_file(new_file_path)) {
 					Ref<FileAccess> f = FileAccess::open(new_file_path + ".uid", FileAccess::WRITE);
 					if (f.is_valid()) {
 						ia.new_file->uid = ResourceUID::get_singleton()->create_id_for_path(new_file_path);
@@ -1362,7 +1362,7 @@ void EditorFileSystem::_process_file_system(const ScannedDirectory *p_scan_dir, 
 				}
 			}
 
-			if (ResourceLoader::should_create_uid_file(path)) {
+			if (!ProjectSettings::get_singleton()->is_foreign_project() && ResourceLoader::should_create_uid_file(path)) {
 				// Create a UID file and new UID, if it's invalid.
 				Ref<FileAccess> f = FileAccess::open(path + ".uid", FileAccess::WRITE);
 				if (f.is_valid()) {
