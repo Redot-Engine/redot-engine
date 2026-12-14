@@ -37,6 +37,7 @@
 #include "core/io/resource_loader.h"
 #include "core/math/math_defs.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "core/templates/hash_set.h"
 #include "scene/3d/audio_stream_player_3d.h"
 #include "scene/3d/camera_3d.h"
@@ -458,6 +459,10 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 
 		script.instantiate();
 		script->set_path(res_path);
+		const String dump_dir = OS::get_singleton()->get_environment("REDOT_UNITY_DEBUG_SCRIPTS");
+		if (!dump_dir.is_empty()) {
+			ProjectImportUtils::write_text(dump_dir.path_join(file_name), code);
+		}
 		script->set_source_code(code);
 		if (script->reload(true) != OK) {
 			// The C# converter is best-effort. Rather than losing the script

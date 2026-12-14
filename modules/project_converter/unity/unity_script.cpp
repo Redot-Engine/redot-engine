@@ -433,10 +433,21 @@ String _convert_interpolated(const String &p_expr) {
 
 String _convert_expression(const String &p_expr);
 
-// Finds a ternary `?` at any nesting depth. C# ternaries are extremely common
-// inside call arguments (`sb.Append(a ? "x" : "y")`), so a top-level-only scan
-// misses most of them.
-int _find_ternary_question(const String &p_expr) {
+struct ConditionalSpan {
+	int start = 0;
+	int question = 0;
+	int colon = 0;
+	int end = 0;
+};
+
+// Finds a ternary (`? :`) or null-coalescing (`??`) operator at any nesting
+// depth. The condition starts at the beginning of the current call argument,
+// not at the beginning of the whole expression, so `f(a, b ? c : d)` converts
+// into `f(a, (c if b else d))` instead of swallowing the call prefix.
+bool _find_conditional_span(const String &p_expr, ConditionalSpan &r_span, bool p_coalesce) {
+	Vector<int> arg_start;
+	arg_start.push_back(0);
+	int depth = 0;
 	bool in_string = false;
 	bool escaped = false;
 	for (int i = 0; i < p_expr.length(); i++) {
@@ -455,92 +466,201 @@ int _find_ternary_question(const String &p_expr) {
 			in_string = true;
 			continue;
 		}
+		if (c == '(' || c == '[' || c == '{') {
+			depth++;
+			if (arg_start.size() < depth + 1) {
+				arg_start.resize(depth + 1);
+			}
+			arg_start.write[depth] = i + 1;
+			continue;
+		}
+		if (c == ')' || c == ']' || c == '}') {
+			if (depth > 0) {
+				depth--;
+			}
+			if (arg_start.size() > depth + 1) {
+				arg_start.resize(depth + 1);
+			}
+			continue;
+		}
+		if (c == ',') {
+			if (depth < arg_start.size()) {
+				arg_start.write[depth] = i + 1;
+			}
+			continue;
+		}
 		if (c != '?') {
 			continue;
+		}
+		if (p_coalesce) {
+			if (i + 1 >= p_expr.length() || p_expr[i + 1] != '?') {
+				continue;
+			}
+			const int start = depth < arg_start.size() ? arg_start[depth] : 0;
+			int end = p_expr.length();
+			int end_depth = depth;
+			bool s2 = false;
+			bool e2 = false;
+			for (int j = i + 2; j < p_expr.length(); j++) {
+				const char32_t d = p_expr[j];
+				if (s2) {
+					if (e2) {
+						e2 = false;
+					} else if (d == '\\') {
+						e2 = true;
+					} else if (d == '"') {
+						s2 = false;
+					}
+					continue;
+				}
+				if (d == '"') {
+					s2 = true;
+					continue;
+				}
+				if (d == '(' || d == '[' || d == '{') {
+					end_depth++;
+				} else if (d == ')' || d == ']' || d == '}') {
+					if (end_depth == depth) {
+						end = j;
+						break;
+					}
+					end_depth--;
+					if (end_depth < depth) {
+						end = j;
+						break;
+					}
+				} else if (end_depth == depth && d == ',') {
+					end = j;
+					break;
+				}
+			}
+			r_span.start = start;
+			r_span.question = i;
+			r_span.colon = i + 1;
+			r_span.end = end;
+			return true;
 		}
 		if (i + 1 < p_expr.length() && (p_expr[i + 1] == '?' || p_expr[i + 1] == '.' || p_expr[i + 1] == '[')) {
 			continue;
 		}
-		return i;
-	}
-	return -1;
-}
-
-int _find_ternary_colon(const String &p_expr, int p_from) {
-	int paren = 0;
-	int bracket = 0;
-	int brace = 0;
-	int nested = 0;
-	bool in_string = false;
-	bool escaped = false;
-	for (int i = p_from; i < p_expr.length(); i++) {
-		const char32_t c = p_expr[i];
-		if (in_string) {
-			if (escaped) {
-				escaped = false;
-			} else if (c == '\\') {
-				escaped = true;
-			} else if (c == '"') {
-				in_string = false;
+		const int start = depth < arg_start.size() ? arg_start[depth] : 0;
+		int colon = -1;
+		int nested = 0;
+		int scan_depth = depth;
+		bool s2 = false;
+		bool e2 = false;
+		for (int j = i + 1; j < p_expr.length(); j++) {
+			const char32_t d = p_expr[j];
+			if (s2) {
+				if (e2) {
+					e2 = false;
+				} else if (d == '\\') {
+					e2 = true;
+				} else if (d == '"') {
+					s2 = false;
+				}
+				continue;
 			}
+			if (d == '"') {
+				s2 = true;
+				continue;
+			}
+			if (d == '(' || d == '[' || d == '{') {
+				scan_depth++;
+			} else if (d == ')' || d == ']' || d == '}') {
+				if (scan_depth == depth) {
+					break;
+				}
+				scan_depth--;
+				if (scan_depth < depth) {
+					break;
+				}
+			} else if (scan_depth == depth && d == '?') {
+				if (!(j + 1 < p_expr.length() && (p_expr[j + 1] == '?' || p_expr[j + 1] == '.' || p_expr[j + 1] == '['))) {
+					nested++;
+				}
+			} else if (scan_depth == depth && d == ':') {
+				if (nested == 0) {
+					colon = j;
+					break;
+				}
+				nested--;
+			}
+		}
+		if (colon == -1) {
 			continue;
 		}
-		if (c == '"') {
-			in_string = true;
-			continue;
-		}
-		const bool top = paren == 0 && bracket == 0 && brace == 0;
-		if (c == '(') {
-			paren++;
-		} else if (c == ')') {
-			paren--;
-		} else if (c == '[') {
-			bracket++;
-		} else if (c == ']') {
-			bracket--;
-		} else if (c == '{') {
-			brace++;
-		} else if (c == '}') {
-			brace--;
-		} else if (top && c == '?') {
-			if (!(i + 1 < p_expr.length() && (p_expr[i + 1] == '?' || p_expr[i + 1] == '.' || p_expr[i + 1] == '['))) {
-				nested++;
+		int end = p_expr.length();
+		int end_depth = depth;
+		bool s3 = false;
+		bool e3 = false;
+		for (int j = colon + 1; j < p_expr.length(); j++) {
+			const char32_t d = p_expr[j];
+			if (s3) {
+				if (e3) {
+					e3 = false;
+				} else if (d == '\\') {
+					e3 = true;
+				} else if (d == '"') {
+					s3 = false;
+				}
+				continue;
 			}
-		} else if (top && c == ':') {
-			if (nested == 0) {
-				return i;
+			if (d == '"') {
+				s3 = true;
+				continue;
 			}
-			nested--;
+			if (d == '(' || d == '[' || d == '{') {
+				end_depth++;
+			} else if (d == ')' || d == ']' || d == '}') {
+				if (end_depth == depth) {
+					end = j;
+					break;
+				}
+				end_depth--;
+				if (end_depth < depth) {
+					end = j;
+					break;
+				}
+			} else if (end_depth == depth && d == ',') {
+				end = j;
+				break;
+			}
 		}
+		r_span.start = start;
+		r_span.question = i;
+		r_span.colon = colon;
+		r_span.end = end;
+		return true;
 	}
-	return -1;
+	return false;
 }
 
 String _convert_ternary(const String &p_expr) {
-	// Null-coalescing (`a ?? b`) becomes a conditional expression.
-	const int coalesce = p_expr.find("??");
-	if (coalesce != -1) {
-		const String left = p_expr.substr(0, coalesce).strip_edges();
-		const String right = p_expr.substr(coalesce + 2).strip_edges();
+	String expr = p_expr;
+	for (int guard = 0; guard < 64; guard++) {
+		ConditionalSpan span;
+		if (!_find_conditional_span(expr, span, true)) {
+			break;
+		}
+		const String left = expr.substr(span.start, span.question - span.start).strip_edges();
+		const String right = expr.substr(span.question + 2, span.end - span.question - 2).strip_edges();
 		const String converted_left = _convert_expression(left);
-		return vformat("(%s if %s != null else %s)", converted_left, converted_left, _convert_expression(right));
+		const String replacement = vformat("(%s if %s != null else %s)", converted_left, converted_left, _convert_expression(right));
+		expr = expr.substr(0, span.start) + replacement + expr.substr(span.end);
 	}
-	const int question = _find_ternary_question(p_expr);
-	if (question == -1) {
-		return p_expr;
+	for (int guard = 0; guard < 64; guard++) {
+		ConditionalSpan span;
+		if (!_find_conditional_span(expr, span, false)) {
+			break;
+		}
+		const String condition = expr.substr(span.start, span.question - span.start).strip_edges();
+		const String when_true = expr.substr(span.question + 1, span.colon - span.question - 1).strip_edges();
+		const String when_false = expr.substr(span.colon + 1, span.end - span.colon - 1).strip_edges();
+		const String replacement = vformat("(%s if %s else %s)", _convert_expression(when_true), _convert_expression(condition), _convert_expression(when_false));
+		expr = expr.substr(0, span.start) + replacement + expr.substr(span.end);
 	}
-	// Null-conditional access (`a?.b`, `a?[0]`) is not a ternary.
-	if (question + 1 < p_expr.length() && (p_expr[question + 1] == '.' || p_expr[question + 1] == '[')) {
-		return p_expr;
-	}
-	const int colon = _find_ternary_colon(p_expr, question + 1);
-	if (colon == -1) {
-		return p_expr;
-	}
-	const String condition = p_expr.substr(0, question).strip_edges();
-	const String when_true = p_expr.substr(question + 1, colon - question - 1).strip_edges();
-	const String when_false = p_expr.substr(colon + 1).strip_edges();
-	return vformat("(%s if %s else %s)", _convert_expression(when_true), _convert_expression(condition), _convert_expression(when_false));
+	return expr;
 }
 
 String _convert_generic_call(const String &p_expr, const String &p_csharp_name, const String &p_godot_name, bool p_find_child = false) {
@@ -2711,7 +2831,21 @@ String UnityScriptConverter::make_stub(const Result &p_result) {
 		if (line != line.strip_edges() || !trimmed.begins_with("func ")) {
 			continue;
 		}
-		stub += line + "\n";
+		const int open = trimmed.find("(");
+		const String func_name = open != -1 ? trimmed.substr(5, open - 5).strip_edges() : String();
+		// Compatibility helpers are an implementation detail of the full
+		// conversion; a stubbed one would be unused and misleading.
+		if (func_name.begins_with("_redot_")) {
+			continue;
+		}
+		// A stub has an empty body, so a declared return type would make
+		// GDScript report "Not all code paths return a value".
+		String signature = line;
+		const int arrow = signature.find(" -> ");
+		if (arrow != -1) {
+			signature = signature.substr(0, arrow);
+		}
+		stub += signature + "\n";
 		stub += "\tpass\n\n";
 	}
 	return stub;
