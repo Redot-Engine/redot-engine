@@ -423,6 +423,22 @@ MCPTools::ToolResult MCPTools::execute_tool(const String &p_name, const Dictiona
 // Implementation
 // ============================================================================
 
+// Marks every instance root between a target node and the scene root as an
+// editable instance, so that nodes owned by instantiated sub-scenes survive
+// PackedScene::pack() (the pack discards any node whose owner is not the
+// packed root unless that owner is flagged editable). Called on demand when a
+// property is set inside an instance, mirroring what the editor does when the
+// user makes an instance editable in the scene tree dock.
+static void _mark_instance_roots_editable(Node *p_target, Node *p_scene_root) {
+	Node *owner = p_target->get_owner();
+	while (owner && owner != p_scene_root) {
+		if (!owner->get_scene_file_path().is_empty() && !p_scene_root->is_editable_instance(owner)) {
+			p_scene_root->set_editable_instance(owner, true);
+		}
+		owner = owner->get_owner();
+	}
+}
+
 MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 	ToolResult result;
 	String action = p_args.get("action", "");
@@ -603,6 +619,9 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		} else if (!_set_property(target, property, p_args.get("value", Variant()), set_error)) {
 			result.set_error(set_error);
 		} else {
+			// If the target lives inside an instantiated sub-scene, mark its
+			// instance roots editable so the edit survives the re-pack below.
+			_mark_instance_roots_editable(target, root);
 			should_save = true;
 			result.add_text("Set property '" + property + "'");
 		}
