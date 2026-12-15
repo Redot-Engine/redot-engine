@@ -38,6 +38,7 @@
 #include "core/io/resource_saver.h"
 #include "core/version.h"
 
+#include "unity_animation.h"
 #include "unity_material.h"
 #include "unity_project.h"
 #include "unity_scene.h"
@@ -71,7 +72,7 @@ bool _is_unity_only(const String &p_extension) {
 // conversion" summary because they are already handled.
 bool _is_converted_extension(const String &p_extension) {
 	return p_extension == "unity" || p_extension == "prefab" || p_extension == "mat" ||
-			p_extension == "shader" || p_extension == "meta";
+			p_extension == "shader" || p_extension == "anim" || p_extension == "meta";
 }
 
 String _unique_output(HashMap<String, int> &r_used, const String &p_dir, const String &p_name, const String &p_extension) {
@@ -152,6 +153,32 @@ void _convert_shaders(Ref<UnityProject> p_project, const String &p_shaders_dir, 
 			p_report->add_converted();
 		} else {
 			p_report->warning("Could not write converted shader.", asset.absolute_path);
+		}
+	}
+}
+
+// Converts Unity animation clips into standalone `Animation` resources. Clips
+// are self contained, so they are converted even when no scene references them
+// yet; the report points out anything the clip animates that was not mapped.
+void _convert_animations(Ref<UnityProject> p_project, const String &p_animations_dir, Ref<ProjectImportReport> p_report) {
+	const HashMap<String, UnityProject::AssetInfo> &assets = p_project->get_assets();
+	for (const KeyValue<String, UnityProject::AssetInfo> &entry : assets) {
+		const UnityProject::AssetInfo &asset = entry.value;
+		if (asset.absolute_path.get_extension().to_lower() != "anim") {
+			continue;
+		}
+		const UnityAnimationConverter::Result converted = UnityAnimationConverter::convert_clip(asset.absolute_path);
+		for (const String &warning : converted.warnings) {
+			p_report->warning(warning, asset.absolute_path);
+		}
+		if (converted.animation.is_null() || converted.track_count == 0) {
+			continue;
+		}
+		const String file_name = vformat("%s_%s.tres", converted.name.validate_filename().to_lower(), entry.key.substr(0, MIN(8, entry.key.length())));
+		if (ResourceSaver::save(converted.animation, p_animations_dir.path_join(file_name)) == OK) {
+			p_report->add_converted();
+		} else {
+			p_report->warning("Could not write the converted animation clip.", asset.absolute_path);
 		}
 	}
 }
@@ -299,16 +326,19 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	const String shaders_dir = p_target_dir.path_join("Shaders");
 	const String scenes_dir = p_target_dir.path_join("Scenes");
 	const String prefabs_dir = p_target_dir.path_join("Prefabs");
+	const String animations_dir = p_target_dir.path_join("Animations");
 	ProjectImportUtils::ensure_dir(scripts_dir);
 	ProjectImportUtils::ensure_dir(shaders_dir);
 	ProjectImportUtils::ensure_dir(scenes_dir);
 	ProjectImportUtils::ensure_dir(prefabs_dir);
+	ProjectImportUtils::ensure_dir(animations_dir);
 
 	report->info(vformat("Unity %s project with %d scenes and %d prefabs.", project->get_unity_version(), project->get_scenes().size(), project->get_prefabs().size()));
 
 	_copy_assets(project, p_target_dir, report);
 	_convert_scripts(project, scripts_dir, report);
 	_convert_shaders(project, shaders_dir, report);
+	_convert_animations(project, animations_dir, report);
 
 	UnitySceneOptions options;
 	options.target_prefix = "res://";

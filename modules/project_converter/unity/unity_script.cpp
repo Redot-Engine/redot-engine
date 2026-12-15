@@ -50,6 +50,10 @@ bool _is_identifier_char(char32_t p_char) {
 	return (p_char >= 'a' && p_char <= 'z') || (p_char >= 'A' && p_char <= 'Z') || (p_char >= '0' && p_char <= '9') || p_char == '_';
 }
 
+bool _is_identifier_start(char32_t p_char) {
+	return (p_char >= 'a' && p_char <= 'z') || (p_char >= 'A' && p_char <= 'Z') || p_char == '_';
+}
+
 int _find_top_level(const String &p_text, char32_t p_char, int p_start = 0) {
 	int depth = 0;
 	bool in_single = false;
@@ -1680,6 +1684,34 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 		return String();
 	}
 
+	// `int gx, gz;` declares several variables of the same type.
+	{
+		const Vector<String> bits = statement.split(" ", false);
+		if (bits.size() >= 2 && statement.contains(",") && !statement.contains("=") &&
+				!statement.contains("(") && !statement.contains("[") && !statement.begins_with("return ") &&
+				!statement.begins_with("throw ")) {
+			const String rest = statement.substr(bits[0].length()).strip_edges();
+			const Array names = _split_top_level(rest, ',');
+			bool all_names = names.size() > 1;
+			for (int i = 0; i < names.size() && all_names; i++) {
+				const String name = String(names[i]).strip_edges();
+				all_names = !name.is_empty() && name.find(" ") == -1 && name.find(".") == -1;
+			}
+			if (all_names) {
+				const String mapped = _map_type(bits[0]);
+				for (int i = 0; i < names.size(); i++) {
+					const String name = String(names[i]).strip_edges();
+					if (mapped.is_empty()) {
+						r_out.push_back(_tabs(p_indent) + vformat("var %s = null", name));
+					} else {
+						r_out.push_back(_tabs(p_indent) + vformat("var %s: %s", name, mapped));
+					}
+				}
+				return String();
+			}
+		}
+	}
+
 	// A declaration without initializer (`MoveResult reply;`).
 	{
 		// `Renderer[] renderers;` declares an empty array.
@@ -1922,6 +1954,34 @@ bool _next_code_line_opens_brace(const Vector<String> &p_lines, int p_index) {
 	return false;
 }
 
+// C# lets a single statement span several lines. A continuation line either
+// starts with an operator/member access or follows a line that ends with one.
+bool _line_continues_statement(const String &p_line, const String &p_next) {
+	const String line = p_line.strip_edges();
+	const String next = p_next.strip_edges();
+	if (line.is_empty() || next.is_empty() || next.begins_with("//") || next.begins_with("/*")) {
+		return false;
+	}
+	// A finished statement, a block or a `case` label never continues.
+	const char32_t last = line[line.length() - 1];
+	if (last == ';' || last == '{' || last == '}' || last == ':') {
+		return false;
+	}
+	static const char *const leading[] = { "?", ":", ".", "&&", "||", "=>", "+", "-", "*", "/", "%", "==", "!=", "=", ",", "&", "|" };
+	for (const char *prefix : leading) {
+		if (next.begins_with(prefix)) {
+			return true;
+		}
+	}
+	static const char *const trailing[] = { "?", "&&", "||", "=>", "+", "-", "*", "/", "%", "=", ",", "==", "!=", "&", "|" };
+	for (const char *suffix : trailing) {
+		if (line.ends_with(suffix)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 String _convert_body(const String &p_body, int p_base_indent) {
 	Vector<String> out;
 	const Vector<String> lines = p_body.replace("\r\n", "\n").split("\n");
@@ -2103,8 +2163,10 @@ String _convert_body(const String &p_body, int p_base_indent) {
 			}
 			continue;
 		}
-		// Join continuation lines until the statement is complete.
-		while (line.count("(") > line.count(")") && i + 1 < lines.size()) {
+		// Join continuation lines until the statement is complete. C# wraps
+		// long expressions freely, so this must cover both unbalanced calls and
+		// operator-led or operator-terminated lines (`? ... : ...`, `&&`, `+`).
+		while (i + 1 < lines.size() && (line.count("(") > line.count(")") || _line_continues_statement(line, lines[i + 1]))) {
 			i++;
 			line += " " + lines[i].strip_edges();
 		}
@@ -2512,6 +2574,89 @@ String _normalize_numeric_literals(const String &p_code) {
 
 } // namespace
 
+// GDScript reserves words that are ordinary identifiers in C# (`pass`,
+// `match`, `self`, ...). Renaming them keeps converted code valid without
+// touching string literals or comments.
+String _rename_reserved_identifiers(const String &p_source) {
+	static const char *const reserved[] = { "pass", "elif", "self", "preload", "match", "when", "breakpoint", "func", "signal" };
+	String result;
+	bool in_string = false;
+	bool in_char = false;
+	bool in_line_comment = false;
+	bool in_block_comment = false;
+	bool escaped = false;
+	for (int i = 0; i < p_source.length(); i++) {
+		const char32_t c = p_source[i];
+		if (in_line_comment) {
+			result += c;
+			if (c == '\n') {
+				in_line_comment = false;
+			}
+			continue;
+		}
+		if (in_block_comment) {
+			result += c;
+			if (c == '*' && i + 1 < p_source.length() && p_source[i + 1] == '/') {
+				result += '/';
+				i++;
+				in_block_comment = false;
+			}
+			continue;
+		}
+		if (in_string || in_char) {
+			result += c;
+			if (escaped) {
+				escaped = false;
+			} else if (c == '\\') {
+				escaped = true;
+			} else if ((in_string && c == '"') || (in_char && c == '\'')) {
+				in_string = false;
+				in_char = false;
+			}
+			continue;
+		}
+		if (c == '/' && i + 1 < p_source.length() && p_source[i + 1] == '/') {
+			in_line_comment = true;
+			result += c;
+			continue;
+		}
+		if (c == '/' && i + 1 < p_source.length() && p_source[i + 1] == '*') {
+			in_block_comment = true;
+			result += c;
+			continue;
+		}
+		if (c == '"') {
+			in_string = true;
+			result += c;
+			continue;
+		}
+		if (c == '\'') {
+			in_char = true;
+			result += c;
+			continue;
+		}
+		if (_is_identifier_start(c)) {
+			int end = i;
+			while (end < p_source.length() && _is_identifier_char(p_source[end])) {
+				end++;
+			}
+			const String identifier = p_source.substr(i, end - i);
+			bool rename = false;
+			for (const char *keyword : reserved) {
+				if (identifier == keyword) {
+					rename = true;
+					break;
+				}
+			}
+			result += rename ? identifier + "_" : identifier;
+			i = end - 1;
+			continue;
+		}
+		result += c;
+	}
+	return result;
+}
+
 UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_csharp, const String &p_expected_class) {
 	Result result;
 	String source = p_csharp.replace("\r\n", "\n").replace("\r", "\n");
@@ -2519,6 +2664,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		source = source.substr(3);
 	}
 	source = _strip_object_initializers(source);
+	source = _rename_reserved_identifiers(source);
 
 	// Find the class declaration. Comments are stripped first so doc text such
 	// as "an entire class of bugs" is not mistaken for the declaration.
