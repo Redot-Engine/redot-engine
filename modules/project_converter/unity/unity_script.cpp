@@ -319,7 +319,9 @@ String _map_type(const String &p_type) {
 		return "Camera3D";
 	}
 	if (type == "Light") {
-		return "Light3D";
+		// Light3D is abstract; a script that creates a light usually wants a
+		// plain point light.
+		return "OmniLight3D";
 	}
 	if (type == "Collider" || type == "BoxCollider" || type == "SphereCollider" || type == "CapsuleCollider" || type == "MeshCollider" || type == "Collision") {
 		return "CollisionShape3D";
@@ -1006,6 +1008,81 @@ String _convert_generic_new(const String &p_expr) {
 	return expr;
 }
 
+// `Quaternion.Euler(x, y, z)` builds a rotation from degrees, while Redot's
+// `Quaternion.from_euler` wants a Vector3 (in radians). Degrees are converted
+// so authored rotations keep their meaning.
+String _convert_euler_calls(const String &p_expr) {
+	String expr = p_expr;
+	int search = 0;
+	while (true) {
+		const int pos = expr.find("Quaternion.Euler(", search);
+		if (pos == -1) {
+			break;
+		}
+		const int open = pos + String("Quaternion.Euler").length();
+		const int close = _find_matching_paren(expr, open);
+		if (close == -1) {
+			break;
+		}
+		const Array parts = _split_top_level(expr.substr(open + 1, close - open - 1), ',');
+		String replacement;
+		if (parts.size() == 3) {
+			replacement = vformat("Quaternion.from_euler(Vector3(deg_to_rad(%s), deg_to_rad(%s), deg_to_rad(%s)))",
+					String(parts[0]).strip_edges(), String(parts[1]).strip_edges(), String(parts[2]).strip_edges());
+		} else if (parts.size() == 1) {
+			replacement = vformat("Quaternion.from_euler(%s)", String(parts[0]).strip_edges());
+		} else {
+			search = close + 1;
+			continue;
+		}
+		expr = expr.substr(0, pos) + replacement + expr.substr(close + 1);
+		search = pos + replacement.length();
+	}
+	return expr;
+}
+
+// Replaces a bare identifier without touching longer names or string literals
+// (`transform` must not rewrite `localTransform`).
+String _replace_identifier(const String &p_expr, const String &p_from, const String &p_to) {
+	String result;
+	bool in_string = false;
+	bool escaped = false;
+	for (int i = 0; i < p_expr.length();) {
+		const char32_t c = p_expr[i];
+		if (in_string) {
+			result += c;
+			if (escaped) {
+				escaped = false;
+			} else if (c == '\\') {
+				escaped = true;
+			} else if (c == '"') {
+				in_string = false;
+			}
+			i++;
+			continue;
+		}
+		if (c == '"') {
+			in_string = true;
+			result += c;
+			i++;
+			continue;
+		}
+		if (_is_identifier_start(c)) {
+			int end = i;
+			while (end < p_expr.length() && _is_identifier_char(p_expr[end])) {
+				end++;
+			}
+			const String identifier = p_expr.substr(i, end - i);
+			result += identifier == p_from ? p_to : identifier;
+			i = end;
+			continue;
+		}
+		result += c;
+		i++;
+	}
+	return result;
+}
+
 String _convert_expression(const String &p_expr) {
 	String expr = _normalize_call_spacing(p_expr);
 
@@ -1094,9 +1171,13 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("Time.deltaTime", "delta");
 	expr = expr.replace("Time.fixedDeltaTime", "delta");
 	expr = expr.replace("Time.unscaledDeltaTime", "delta");
-	expr = expr.replace("Time.time", "(Time.get_ticks_msec() / 1000.0)");
+	// Longer names first: `Time.timeScale` must not be cut by `Time.time`.
 	expr = expr.replace("Time.timeScale", "Engine.time_scale");
 	expr = expr.replace("Time.fixedTime", "(Time.get_ticks_msec() / 1000.0)");
+	expr = expr.replace("Time.unscaledTime", "(Time.get_ticks_msec() / 1000.0)");
+	expr = expr.replace("Time.realtimeSinceStartup", "(Time.get_ticks_msec() / 1000.0)");
+	expr = expr.replace("Time.frameCount", "Engine.get_frames_drawn()");
+	expr = expr.replace("Time.time", "(Time.get_ticks_msec() / 1000.0)");
 
 	expr = expr.replace("Mathf.Abs(", "abs(");
 	expr = expr.replace("Mathf.Clamp01(", "clampf(");
@@ -1138,7 +1219,7 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("Vector2.left", "Vector2.LEFT");
 	expr = expr.replace("Vector2.right", "Vector2.RIGHT");
 	expr = expr.replace("Quaternion.identity", "Quaternion.IDENTITY");
-	expr = expr.replace("Quaternion.Euler(", "Quaternion.from_euler(");
+	expr = _convert_euler_calls(expr);
 	expr = expr.replace("Quaternion.LookRotation(", "Basis.looking_at(");
 	expr = expr.replace("Quaternion.Slerp(", "Quaternion.IDENTITY.slerp(");
 
@@ -1157,6 +1238,16 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("string.Empty", "\"\"");
 	expr = expr.replace("String.Empty", "\"\"");
 
+	// Unity code often qualifies names with its own namespaces; Redot has no
+	// equivalent, so the prefix is dropped and the type mapping comes after.
+	expr = expr.replace("UnityEngine.UI.", "");
+	expr = expr.replace("UnityEngine.", "");
+
+	// Unity component references to a node's transform are the node itself in
+	// Redot (`gameObject.transform.position` is just `position`).
+	expr = expr.replace("this.transform.", "");
+	expr = expr.replace(".transform.", ".");
+
 	expr = expr.replace("transform.localPosition", "position");
 	expr = expr.replace("transform.localRotation", "quaternion");
 	expr = expr.replace("transform.localScale", "scale");
@@ -1170,6 +1261,13 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("transform.LookAt(", "look_at(");
 	expr = expr.replace("transform.localEulerAngles", "rotation");
 	expr = expr.replace("transform.eulerAngles", "global_rotation");
+	expr = expr.replace("transform.gameObject", "");
+	// Anything left is the node itself.
+	expr = expr.replace("transform.", "");
+	// A node's transform and its GameObject are both the node in Redot.
+	expr = _replace_identifier(expr, "transform", "self");
+	expr = _replace_identifier(expr, "gameObject", "self");
+	expr = expr.replace("Rendering.", "");
 	// A bare `.transform` is just the node in Redot.
 	expr = expr.replace(".transform", "");
 
@@ -1180,8 +1278,8 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace(".activeSelf", ".visible");
 	expr = expr.replace(".enabled", ".visible");
 
-	expr = expr.replace("DestroyImmediate(", "queue_free(");
-	expr = expr.replace("Destroy(", "queue_free(");
+	expr = expr.replace("DestroyImmediate(", "_redot_destroy(");
+	expr = expr.replace("Destroy(", "_redot_destroy(");
 	expr = expr.replace("Instantiate(", "_redot_instantiate(");
 	expr = expr.replace("FindObjectOfType<", "find_object_of_type<");
 	expr = expr.replace("Application.Quit()", "get_tree().quit()");
@@ -1235,6 +1333,8 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("GameObject.FindWithTag(", "get_tree().get_first_node_in_group(");
 	expr = expr.replace("FindWithTag(", "get_tree().get_first_node_in_group(");
 	expr = expr.replace("GameObject.Find(", "get_node_or_null(");
+	expr = expr.replace("Shader.Find(", "_redot_find_shader(");
+	expr = expr.replace("Material.new(", "_redot_material(");
 	expr = expr.replace("FindObjectsOfType(", "_redot_find_objects(");
 	expr = expr.replace("HashSet.new()", "[]");
 	expr = expr.replace("Dictionary.new()", "{}");
@@ -1313,6 +1413,8 @@ bool _compound_assignment_op(const String &p_statement, int p_equals, String &r_
 	return false;
 }
 
+String _convert_loop_increment(const String &p_increment);
+
 String _convert_statement(const String &p_statement, int p_indent, Vector<String> &r_out, bool p_in_method) {
 	String line = p_statement.strip_edges();
 	if (line.is_empty()) {
@@ -1329,6 +1431,11 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 	}
 	// Normalize C# control keywords written without a space (`if(x)`, `for(;;)`).
 	line = line.replace("if(", "if (").replace("for(", "for (").replace("foreach(", "foreach (").replace("while(", "while (").replace("switch(", "switch (");
+	// A bare `transform.Something(...)` statement is a call on the node itself.
+	line = line.replace("this.transform.", "");
+	if (line.begins_with("transform.")) {
+		line = line.substr(10);
+	}
 	if (line.begins_with("[")) {
 		return String();
 	}
@@ -1408,9 +1515,11 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 	}
 	if (line.begins_with("for ")) {
 		const int open = line.find("(");
-		const int close = line.rfind(")");
+		const int close = open != -1 ? _find_matching_paren(line, open) : -1;
 		if (open != -1 && close > open) {
 			const String header = line.substr(open + 1, close - open - 1);
+			// `for (...) DoThing();` keeps the body on the header line.
+			const String body = line.substr(close + 1).strip_edges().trim_prefix("{").trim_suffix("}").strip_edges();
 			const Array parts = _split_top_level(header, ';');
 			if (parts.size() == 3) {
 				String init = String(parts[0]).strip_edges();
@@ -1459,6 +1568,9 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 							}
 							r_out.push_back(_tabs(p_indent) + vformat("for %s in range(%s, %s, -1):", var_name, start_value, limit));
 						}
+						if (!body.is_empty()) {
+							(void)_convert_statement(body, p_indent + 1, r_out, p_in_method);
+						}
 						return String();
 					}
 				}
@@ -1469,6 +1581,13 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 				}
 				const String converted_cond = _convert_condition(cond);
 				r_out.push_back(_tabs(p_indent) + "while " + (converted_cond.is_empty() ? "true" : converted_cond) + ":");
+				if (!body.is_empty()) {
+					(void)_convert_statement(body, p_indent + 1, r_out, p_in_method);
+					const String increment = _convert_loop_increment(incr);
+					if (!increment.is_empty()) {
+						r_out.push_back(_tabs(p_indent + 1) + increment);
+					}
+				}
 				return String();
 			}
 		}
@@ -2139,7 +2258,7 @@ String _convert_body(const String &p_body, int p_base_indent) {
 			(void)_convert_statement(line, stmt_indent, out, true);
 			if (line.begins_with("for ")) {
 				const int open = line.find("(");
-				const int close = line.rfind(")");
+				const int close = open != -1 ? _find_matching_paren(line, open) : -1;
 				if (open != -1 && close > open) {
 					const Array parts = _split_top_level(line.substr(open + 1, close - open - 1), ';');
 					if (parts.size() == 3) {
@@ -2194,7 +2313,7 @@ String _convert_body(const String &p_body, int p_base_indent) {
 		(void)_convert_statement(line, stmt_indent, out, true);
 		if (line.begins_with("for ")) {
 			const int open = line.find("(");
-			const int close = line.rfind(")");
+			const int close = open != -1 ? _find_matching_paren(line, open) : -1;
 			if (open != -1 && close > open) {
 				const Array parts = _split_top_level(line.substr(open + 1, close - open - 1), ';');
 				if (parts.size() == 3) {
@@ -2874,13 +2993,26 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 
 	code = _normalize_numeric_literals(code);
 
-	if (code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_gameobject")) {
+	if (code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_gameobject") || code.contains("_redot_destroy") || code.contains("_redot_find_shader") || code.contains("_redot_material") || code.contains("RenderSettings") || code.contains("QualitySettings") || code.contains("LightType") || code.contains("FogMode") || code.contains("LightShadows")) {
 		code += "# Compatibility helpers used by converted Unity calls.\n";
 		if (code.contains("_redot_instantiate")) {
 			code += "func _redot_instantiate(prefab):\n";
 			code += "\tif prefab is PackedScene:\n\t\treturn prefab.instantiate()\n";
 			code += "\tif prefab is Node:\n\t\treturn prefab.duplicate()\n";
 			code += "\treturn prefab\n\n";
+		}
+		if (code.contains("_redot_destroy")) {
+			code += "func _redot_destroy(node, _delay = 0.0):\n";
+			code += "\tif node == null:\n\t\treturn\n";
+			code += "\tif node is Node and node.has_method(\"queue_free\"):\n\t\tnode.queue_free()\n";
+			code += "\telif node is Object:\n\t\tnode.free()\n\n";
+		}
+		if (code.contains("_redot_find_shader")) {
+			code += "# Unity shader names have no Redot equivalent; callers should use StandardMaterial3D.\n";
+			code += "func _redot_find_shader(_shader_name):\n\treturn null\n\n";
+		}
+		if (code.contains("_redot_material")) {
+			code += "func _redot_material(_shader = null):\n\treturn StandardMaterial3D.new()\n\n";
 		}
 		if (code.contains("_redot_is_empty")) {
 			code += "func _redot_is_empty(value) -> bool:\n";
@@ -2897,6 +3029,33 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 			code += "\tif go_name is String or go_name is StringName:\n";
 			code += "\t\tnode.name = str(go_name)\n";
 			code += "\treturn node\n\n";
+		}
+		if (code.contains("RenderSettings") || code.contains("LightType") || code.contains("LightShadows") || code.contains("FogMode") || code.contains("AmbientMode")) {
+			code += "# Unity global stand-ins: render settings and their enums.\n";
+			code += "enum LightType { Spot, Directional, Point, Area }\n";
+			code += "enum LightShadows { None, Hard, Soft }\n";
+			code += "enum FogMode { Linear, Exponential, ExponentialSquared }\n";
+			code += "enum AmbientMode { Skybox, Trilight, Flat, Custom }\n";
+			code += "class _RedotRenderSettings:\n";
+			code += "\tvar ambientLight = Color(0.3, 0.3, 0.3)\n";
+			code += "\tvar ambientIntensity = 1.0\n";
+			code += "\tvar ambientMode = 2\n";
+			code += "\tvar fog = false\n";
+			code += "\tvar fogColor = Color(0.1, 0.1, 0.1)\n";
+			code += "\tvar fogMode = 0\n";
+			code += "\tvar fogStartDistance = 30.0\n";
+			code += "\tvar fogEndDistance = 100.0\n";
+			code += "\tvar skybox = null\n";
+			code += "\tvar sun = null\n";
+			code += "var RenderSettings = _RedotRenderSettings.new()\n\n";
+		}
+		if (code.contains("QualitySettings")) {
+			code += "class _RedotQualitySettings:\n";
+			code += "\tvar vSyncCount = 1\n";
+			code += "\tvar antiAliasing = 0\n";
+			code += "\tvar shadowDistance = 150.0\n";
+			code += "\tvar pixelLightCount = 4\n";
+			code += "var QualitySettings = _RedotQualitySettings.new()\n\n";
 		}
 	}
 
