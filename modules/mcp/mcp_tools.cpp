@@ -476,6 +476,7 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		Ref<PackedScene> new_scene;
 		new_scene.instantiate();
 		new_scene->pack(root_node);
+		MCPServer::capture_resource_header_uid(normalized_scene);
 		Error err = ResourceSaver::save(new_scene, normalized_scene);
 		memdelete(root_node);
 		if (err != OK) {
@@ -497,8 +498,7 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 	// this is what makes the re-pack below diff against the base scene instead
 	// of flattening instances or dropping edits made inside them. Without it,
 	// GEN_EDIT_STATE_DISABLED leaves no baseline and SceneState::pack() loses
-	// data (see issue/FIX_SESSION_BRIEF.md). Non-tools builds reject edit
-	// states, so they keep the bare instantiate.
+	// data. Non-tools builds reject edit states, so they keep the bare instantiate.
 	Node *root = scene->instantiate(PackedScene::GEN_EDIT_STATE_MAIN);
 #else
 	Node *root = scene->instantiate();
@@ -591,7 +591,7 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 #ifdef TOOLS_ENABLED
 				// INSTANCE edit state attaches scene_instance_state to the instance
 				// root, so the re-pack diffs it against its base instead of pinning
-				// every non-default property as an override (see FIX_SESSION_BRIEF.md).
+				// every non-default property as an override
 				instance = sub->instantiate(PackedScene::GEN_EDIT_STATE_INSTANCE);
 #else
 				instance = sub->instantiate();
@@ -695,6 +695,7 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		if (new_scene.is_valid()) {
 			Error err = new_scene->pack(root);
 			if (err == OK) {
+				MCPServer::capture_resource_header_uid(normalized_scene);
 				err = ResourceSaver::save(new_scene, normalized_scene);
 			}
 			if (err != OK) {
@@ -748,6 +749,7 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			}
 			result.set_error("Invalid resource type");
 		} else {
+			MCPServer::capture_resource_header_uid(normalized);
 			Error err = ResourceSaver::save(res, normalized);
 			if (err != OK) {
 				result.set_error("Failed to save resource: " + itos(err));
@@ -781,6 +783,7 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			result.set_error(set_error);
 			return result;
 		}
+		MCPServer::capture_resource_header_uid(normalized);
 		Error err = ResourceSaver::save(res, normalized);
 		if (err != OK) {
 			result.set_error("Failed to save modified resource: " + itos(err));
@@ -795,7 +798,9 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			result.set_error("Invalid new_path: " + np);
 		} else {
 			Ref<Resource> copy = res->duplicate();
-			Error err = ResourceSaver::save(copy, normalize_path(np));
+			String normalized_np = normalize_path(np);
+			MCPServer::capture_resource_header_uid(normalized_np);
+			Error err = ResourceSaver::save(copy, normalized_np);
 			if (err != OK) {
 				result.set_error("Failed to save duplicated resource: " + itos(err));
 			} else {
