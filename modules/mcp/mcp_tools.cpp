@@ -476,7 +476,17 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		return result;
 	}
 
+#ifdef TOOLS_ENABLED
+	// Instantiate with an edit state so instance/inherited state is attached:
+	// this is what makes the re-pack below diff against the base scene instead
+	// of flattening instances or dropping edits made inside them. Without it,
+	// GEN_EDIT_STATE_DISABLED leaves no baseline and SceneState::pack() loses
+	// data (see issue/FIX_SESSION_BRIEF.md). Non-tools builds reject edit
+	// states, so they keep the bare instantiate.
+	Node *root = scene->instantiate(PackedScene::GEN_EDIT_STATE_MAIN);
+#else
 	Node *root = scene->instantiate();
+#endif
 	if (!root) {
 		result.set_error("Failed to instantiate scene");
 		return result;
@@ -561,7 +571,15 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 			if (!parent || sub.is_null()) {
 				result.set_error("Parent or instance scene not found");
 			} else {
-				Node *instance = sub->instantiate();
+				Node *instance = nullptr;
+#ifdef TOOLS_ENABLED
+				// INSTANCE edit state attaches scene_instance_state to the instance
+				// root, so the re-pack diffs it against its base instead of pinning
+				// every non-default property as an override (see FIX_SESSION_BRIEF.md).
+				instance = sub->instantiate(PackedScene::GEN_EDIT_STATE_INSTANCE);
+#else
+				instance = sub->instantiate();
+#endif
 				if (!instance) {
 					result.set_error("Failed to instantiate scene: " + instance_path);
 				} else {
