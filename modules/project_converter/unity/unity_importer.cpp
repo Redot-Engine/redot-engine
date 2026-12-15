@@ -43,6 +43,13 @@
 #include "unity_project.h"
 #include "unity_scene.h"
 #include "unity_script.h"
+#include "unity_yaml.h"
+
+#include "modules/modules_enabled.gen.h" // For MODULE_GDSCRIPT_ENABLED.
+
+#ifdef MODULE_GDSCRIPT_ENABLED
+#include "modules/gdscript/gdscript.h"
+#endif
 
 namespace {
 
@@ -182,6 +189,110 @@ void _convert_animations(Ref<UnityProject> p_project, const String &p_animations
 		}
 	}
 }
+
+#ifdef MODULE_GDSCRIPT_ENABLED
+// Unity ScriptableObjects are a C# class plus serialized field values. The
+// script pass always maps ScriptableObject subclasses to `Resource`, so the
+// asset itself only needs to become a `.tres` that carries those values.
+void _convert_scriptable_objects(Ref<UnityProject> p_project, const String &p_scripts_dir, const String &p_scripts_res_dir, const String &p_resources_dir, Ref<ProjectImportReport> p_report) {
+	const HashMap<String, UnityProject::AssetInfo> &assets = p_project->get_assets();
+	for (const KeyValue<String, UnityProject::AssetInfo> &entry : assets) {
+		const UnityProject::AssetInfo &asset = entry.value;
+		if (asset.absolute_path.get_extension().to_lower() != "asset") {
+			continue;
+		}
+		Vector<UnityYamlDocument> documents;
+		if (p_project->load_documents(asset.absolute_path, documents) != OK) {
+			continue;
+		}
+		const UnityYamlDocument *object_doc = nullptr;
+		for (const UnityYamlDocument &document : documents) {
+			if (document.class_id == 114) {
+				object_doc = &document;
+				break;
+			}
+		}
+		if (!object_doc) {
+			continue;
+		}
+		const String script_guid = UnityYaml::ref_guid(object_doc->body.get("m_Script", Variant()));
+		const UnityProject::AssetInfo script_asset = script_guid.is_empty() ? UnityProject::AssetInfo() : p_project->get_asset(script_guid);
+		if (script_asset.absolute_path.get_extension().to_lower() != "cs") {
+			p_report->warning("ScriptableObject has no convertible C# script; the asset was skipped.", asset.absolute_path);
+			continue;
+		}
+		Error read_error = OK;
+		const String source = FileAccess::get_file_as_string(script_asset.absolute_path, &read_error);
+		if (read_error != OK) {
+			p_report->warning("Could not read the C# script backing a ScriptableObject.", script_asset.absolute_path);
+			continue;
+		}
+		UnityScriptConverter::Result converted = UnityScriptConverter::convert(source, script_asset.absolute_path.get_file().get_basename());
+		(void)UnityScriptConverter::sanitize(converted, false);
+		const String file_name = vformat("%s_%s.gd", converted.class_name, script_guid.substr(0, MIN(8, script_guid.length())));
+		const String script_path = p_scripts_dir.path_join(file_name);
+		if (!FileAccess::exists(script_path)) {
+			(void)ProjectImportUtils::write_text(script_path, converted.code);
+		}
+		const String script_res_path = p_scripts_res_dir.path_join(file_name);
+		Ref<GDScript> script;
+		if (ResourceCache::has(script_res_path)) {
+			script = ResourceCache::get_ref(script_res_path);
+		} else {
+			script.instantiate();
+			script->set_path(script_res_path);
+			script->set_source_code(converted.code);
+			if (script->reload(true) != OK) {
+				p_report->warning(vformat("ScriptableObject script '%s' did not compile; the asset was skipped.", script_res_path), asset.absolute_path);
+				continue;
+			}
+		}
+		if (script.is_null()) {
+			continue;
+		}
+		Ref<Resource> resource;
+		resource.instantiate();
+		resource->set_script(script);
+
+		HashMap<String, int> property_types;
+		List<PropertyInfo> properties;
+		script->get_script_property_list(&properties);
+		for (const PropertyInfo &info : properties) {
+			property_types[String(info.name)] = info.type;
+		}
+
+		const Dictionary body = object_doc->body;
+		const Array keys = body.keys();
+		for (int i = 0; i < keys.size(); i++) {
+			const String key = keys[i];
+			// Unity metadata fields (`m_ObjectHideFlags`, `m_Script`, ...) are
+			// engine bookkeeping, not authored data.
+			if (key.is_empty() || key.begins_with("m_")) {
+				continue;
+			}
+			Variant value = body[key];
+			if (property_types.has(key)) {
+				const int type = property_types[key];
+				if (type == Variant::BOOL && value.get_type() == Variant::INT) {
+					value = (int)value != 0;
+				} else if (type == Variant::FLOAT && value.get_type() == Variant::INT) {
+					value = double((int)value);
+				} else if (type == Variant::INT && value.get_type() == Variant::FLOAT) {
+					value = int64_t((double)value);
+				}
+			}
+			resource->set(key, value);
+		}
+
+		const String resource_name = vformat("%s_%s.tres", String(object_doc->body.get("m_Name", asset.absolute_path.get_file().get_basename())).validate_filename().to_lower(), entry.key.substr(0, MIN(8, entry.key.length())));
+		if (ResourceSaver::save(resource, p_resources_dir.path_join(resource_name)) == OK) {
+			p_report->add_converted();
+		} else {
+			p_report->warning("Could not write the converted ScriptableObject.", asset.absolute_path);
+		}
+	}
+}
+#endif // MODULE_GDSCRIPT_ENABLED
 
 String _project_file_text(const String &p_name, const String &p_main_scene) {
 	String text;
@@ -327,11 +438,13 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	const String scenes_dir = p_target_dir.path_join("Scenes");
 	const String prefabs_dir = p_target_dir.path_join("Prefabs");
 	const String animations_dir = p_target_dir.path_join("Animations");
+	const String resources_dir = p_target_dir.path_join("Resources");
 	ProjectImportUtils::ensure_dir(scripts_dir);
 	ProjectImportUtils::ensure_dir(shaders_dir);
 	ProjectImportUtils::ensure_dir(scenes_dir);
 	ProjectImportUtils::ensure_dir(prefabs_dir);
 	ProjectImportUtils::ensure_dir(animations_dir);
+	ProjectImportUtils::ensure_dir(resources_dir);
 
 	report->info(vformat("Unity %s project with %d scenes and %d prefabs.", project->get_unity_version(), project->get_scenes().size(), project->get_prefabs().size()));
 
@@ -339,6 +452,9 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	_convert_scripts(project, scripts_dir, report);
 	_convert_shaders(project, shaders_dir, report);
 	_convert_animations(project, animations_dir, report);
+#ifdef MODULE_GDSCRIPT_ENABLED
+	_convert_scriptable_objects(project, scripts_dir, "res://Scripts", resources_dir, report);
+#endif
 
 	UnitySceneOptions options;
 	options.target_prefix = "res://";
