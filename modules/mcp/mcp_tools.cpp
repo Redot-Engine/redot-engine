@@ -423,6 +423,22 @@ MCPTools::ToolResult MCPTools::execute_tool(const String &p_name, const Dictiona
 // Implementation
 // ============================================================================
 
+// Marks every instance root between a target node and the scene root as an
+// editable instance, so that nodes owned by instantiated sub-scenes survive
+// PackedScene::pack() (the pack discards any node whose owner is not the
+// packed root unless that owner is flagged editable). Called on demand when a
+// property is set inside an instance, mirroring what the editor does when the
+// user makes an instance editable in the scene tree dock.
+static void _mark_instance_roots_editable(Node *p_target, Node *p_scene_root) {
+	Node *owner = p_target->get_owner();
+	while (owner && owner != p_scene_root) {
+		if (!owner->get_scene_file_path().is_empty() && !p_scene_root->is_editable_instance(owner)) {
+			p_scene_root->set_editable_instance(owner, true);
+		}
+		owner = owner->get_owner();
+	}
+}
+
 MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 	ToolResult result;
 	String action = p_args.get("action", "");
@@ -460,6 +476,7 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		Ref<PackedScene> new_scene;
 		new_scene.instantiate();
 		new_scene->pack(root_node);
+		MCPServer::capture_resource_header_uid(normalized_scene);
 		Error err = ResourceSaver::save(new_scene, normalized_scene);
 		memdelete(root_node);
 		if (err != OK) {
@@ -476,7 +493,16 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		return result;
 	}
 
+#ifdef TOOLS_ENABLED
+	// Instantiate with an edit state so instance/inherited state is attached:
+	// this is what makes the re-pack below diff against the base scene instead
+	// of flattening instances or dropping edits made inside them. Without it,
+	// GEN_EDIT_STATE_DISABLED leaves no baseline and SceneState::pack() loses
+	// data. Non-tools builds reject edit states, so they keep the bare instantiate.
+	Node *root = scene->instantiate(PackedScene::GEN_EDIT_STATE_MAIN);
+#else
 	Node *root = scene->instantiate();
+#endif
 	if (!root) {
 		result.set_error("Failed to instantiate scene");
 		return result;
@@ -561,7 +587,15 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 			if (!parent || sub.is_null()) {
 				result.set_error("Parent or instance scene not found");
 			} else {
-				Node *instance = sub->instantiate();
+				Node *instance = nullptr;
+#ifdef TOOLS_ENABLED
+				// INSTANCE edit state attaches scene_instance_state to the instance
+				// root, so the re-pack diffs it against its base instead of pinning
+				// every non-default property as an override
+				instance = sub->instantiate(PackedScene::GEN_EDIT_STATE_INSTANCE);
+#else
+				instance = sub->instantiate();
+#endif
 				if (!instance) {
 					result.set_error("Failed to instantiate scene: " + instance_path);
 				} else {
@@ -585,6 +619,9 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		} else if (!_set_property(target, property, p_args.get("value", Variant()), set_error)) {
 			result.set_error(set_error);
 		} else {
+			// If the target lives inside an instantiated sub-scene, mark its
+			// instance roots editable so the edit survives the re-pack below.
+			_mark_instance_roots_editable(target, root);
 			should_save = true;
 			result.add_text("Set property '" + property + "'");
 		}
@@ -658,6 +695,7 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		if (new_scene.is_valid()) {
 			Error err = new_scene->pack(root);
 			if (err == OK) {
+				MCPServer::capture_resource_header_uid(normalized_scene);
 				err = ResourceSaver::save(new_scene, normalized_scene);
 			}
 			if (err != OK) {
@@ -711,6 +749,7 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			}
 			result.set_error("Invalid resource type");
 		} else {
+			MCPServer::capture_resource_header_uid(normalized);
 			Error err = ResourceSaver::save(res, normalized);
 			if (err != OK) {
 				result.set_error("Failed to save resource: " + itos(err));
@@ -744,6 +783,7 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			result.set_error(set_error);
 			return result;
 		}
+		MCPServer::capture_resource_header_uid(normalized);
 		Error err = ResourceSaver::save(res, normalized);
 		if (err != OK) {
 			result.set_error("Failed to save modified resource: " + itos(err));
@@ -758,7 +798,9 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			result.set_error("Invalid new_path: " + np);
 		} else {
 			Ref<Resource> copy = res->duplicate();
-			Error err = ResourceSaver::save(copy, normalize_path(np));
+			String normalized_np = normalize_path(np);
+			MCPServer::capture_resource_header_uid(normalized_np);
+			Error err = ResourceSaver::save(copy, normalized_np);
 			if (err != OK) {
 				result.set_error("Failed to save duplicated resource: " + itos(err));
 			} else {

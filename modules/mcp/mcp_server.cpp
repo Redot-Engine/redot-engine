@@ -38,8 +38,11 @@
 
 #include "mcp_server.h"
 
+#include "core/config/project_settings.h"
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
+#include "core/io/resource_saver.h"
+#include "core/io/resource_uid.h"
 #include "core/object/script_language.h"
 #include "core/os/os.h"
 #include "core/os/thread.h"
@@ -57,6 +60,60 @@
 #endif
 
 MCPServer *MCPServer::singleton = nullptr;
+
+// The text scene saver truncates the target file before querying the uid
+// callback for its header uid (ResourceFormatSaverTextInstance::save opens
+// with FileAccess::WRITE first), so the original uid cannot be recovered at
+// that point — and headless mode has no EditorFileSystem scan to remember it.
+// capture_resource_header_uid() stashes the existing uid before saving; the
+// callback below returns it for the matching path instead of generating one.
+static Mutex _mcp_captured_uid_mutex;
+static String _mcp_captured_uid_path; ///< Localized absolute path, same form the saver passes to the callback.
+static ResourceUID::ID _mcp_captured_uid = ResourceUID::INVALID_ID;
+
+// Resource saver uid callback for MCP server mode, mirroring the editor's
+// EditorFileSystem callback (minus its _find_file branch, since headless
+// MCP mode has no EditorFileSystem). Without a registered callback,
+// ResourceSaver::get_resource_id_for_path() returns INVALID_ID and saved
+// .tscn files lose their uid= attributes on gd_scene headers and
+// ext_resources. The fallback reads the uid straight from the file header
+// via ResourceLoader::get_resource_uid(), which works without an editor.
+static ResourceUID::ID _mcp_resource_saver_get_resource_id_for_path(const String &p_path, bool p_generate) {
+	if (!p_path.is_resource_file() || p_path.begins_with(ProjectSettings::get_singleton()->get_project_data_path())) {
+		return ResourceUID::INVALID_ID;
+	}
+
+	// The file being saved was truncated by the saver before this query, so
+	// its header uid cannot be read back; return the uid captured just before
+	// the save instead (see capture_resource_header_uid()). Dependencies that
+	// are not themselves being saved fall through to the header read below.
+	{
+		MutexLock lock(_mcp_captured_uid_mutex);
+		if (_mcp_captured_uid != ResourceUID::INVALID_ID && _mcp_captured_uid_path == p_path) {
+			return _mcp_captured_uid;
+		}
+	}
+
+	ResourceUID::ID fallback = ResourceLoader::get_resource_uid(p_path);
+	if (fallback != ResourceUID::INVALID_ID) {
+		return fallback;
+	}
+
+	if (p_generate) {
+		return ResourceUID::get_singleton()->create_id_for_path(p_path);
+	}
+
+	return ResourceUID::INVALID_ID;
+}
+
+void MCPServer::capture_resource_header_uid(const String &p_res_path) {
+	ResourceUID::ID uid = ResourceLoader::get_resource_uid(p_res_path);
+	String local_path = ProjectSettings::get_singleton()->localize_path(p_res_path);
+
+	MutexLock lock(_mcp_captured_uid_mutex);
+	_mcp_captured_uid_path = local_path;
+	_mcp_captured_uid = uid; // INVALID_ID when the file is missing or carries no uid header.
+}
 
 MCPServer::MCPServer() {
 	singleton = this;
@@ -370,8 +427,14 @@ void MCPServer::start() {
 	if (!running.compare_exchange_strong(expected, true)) {
 		return;
 	}
+
+	// Preserve uid= attributes when scene tools save .tscn files.
+	ResourceSaver::set_get_resource_id_for_path(_mcp_resource_saver_get_resource_id_for_path);
+
 	_server_loop();
 	running = false;
+
+	ResourceSaver::set_get_resource_id_for_path(nullptr);
 }
 
 void MCPServer::stop() {

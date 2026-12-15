@@ -88,6 +88,14 @@ public:
 	/// Run unit tests headlessly
 	static void run_tests(const String &p_script_path);
 
+	/// Capture the uid= header of an existing resource file before saving it.
+	/// The text saver truncates the target file before querying the uid
+	/// callback, so the original uid cannot be recovered at that point; the
+	/// saver's uid callback returns this capture for the matching path
+	/// instead of generating a new one. No-op (stores INVALID_ID) when the
+	/// file does not exist or carries no uid header.
+	static void capture_resource_header_uid(const String &p_res_path);
+
 	/// Check if server is running
 	bool is_running() const { return running; }
 
