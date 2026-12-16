@@ -37,6 +37,7 @@
 #include "core/io/file_access.h"
 #include "scene/resources/shader.h"
 
+#include "unity_animation.h"
 #include "unity_material.h"
 #include "unity_scene.h"
 
@@ -96,7 +97,7 @@ Ref<Resource> UnityFormatLoader::load(const String &p_path, const String &p_orig
 	}
 
 	const String extension = p_path.get_extension().to_lower();
-	if (extension != "unity" && extension != "prefab" && extension != "mat" && extension != "shader") {
+	if (extension != "unity" && extension != "prefab" && extension != "mat" && extension != "shader" && extension != "anim") {
 		return Ref<Resource>();
 	}
 
@@ -135,6 +136,21 @@ Ref<Resource> UnityFormatLoader::load(const String &p_path, const String &p_orig
 				*r_error = OK;
 			}
 			return material;
+		}
+		if (r_error) {
+			*r_error = ERR_FILE_CORRUPT;
+		}
+		return Ref<Resource>();
+	}
+
+	if (extension == "anim") {
+		const UnityAnimationConverter::Result clip = UnityAnimationConverter::convert_clip(absolute);
+		if (clip.animation.is_valid() && clip.track_count > 0) {
+			clip.animation->set_path(p_path);
+			if (r_error) {
+				*r_error = OK;
+			}
+			return clip.animation;
 		}
 		if (r_error) {
 			*r_error = ERR_FILE_CORRUPT;
@@ -190,6 +206,7 @@ void UnityFormatLoader::get_recognized_extensions(List<String> *p_extensions) co
 	if (settings && settings->is_foreign_project()) {
 		p_extensions->push_back("mat");
 		p_extensions->push_back("shader");
+		p_extensions->push_back("anim");
 	}
 }
 
@@ -201,7 +218,7 @@ bool UnityFormatLoader::handles_type(const String &p_type) const {
 	if (!settings || !settings->is_foreign_project()) {
 		return false;
 	}
-	return p_type == "Material" || p_type == "Shader";
+	return p_type == "Material" || p_type == "Shader" || p_type == "Animation";
 }
 
 String UnityFormatLoader::get_resource_type(const String &p_path) const {
@@ -218,6 +235,9 @@ String UnityFormatLoader::get_resource_type(const String &p_path) const {
 	}
 	if (extension == "shader") {
 		return "Shader";
+	}
+	if (extension == "anim") {
+		return "Animation";
 	}
 	return String();
 }

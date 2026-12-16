@@ -53,6 +53,17 @@
 //#define print_bl(m_what) print_line(m_what)
 #define print_bl(m_what) (void)(m_what)
 
+// Other engines reuse Redot's resource extensions for their own text assets
+// (Unity `.anim` clips, for example), so binary-only entry points must look at
+// the file magic instead of trusting the extension.
+static bool _has_binary_resource_magic(Ref<FileAccess> p_f) {
+	uint8_t header[4] = { 0, 0, 0, 0 };
+	p_f->get_buffer(header, 4);
+	p_f->seek(0);
+	return header[0] == 'R' && header[1] == 'S' &&
+			((header[2] == 'C' && header[3] == 'C') || (header[2] == 'R' && header[3] == 'C'));
+}
+
 // Numbering must be different from variant, in case new variant types are added (variant must be always contiguous for jumptable optimization)
 enum {
 	VARIANT_NIL = 1,
@@ -993,6 +1004,9 @@ String ResourceLoaderBinary::get_unicode_string() {
 }
 
 void ResourceLoaderBinary::get_classes_used(Ref<FileAccess> p_f, HashSet<StringName> *p_classes) {
+	if (!_has_binary_resource_magic(p_f)) {
+		return;
+	}
 	open(p_f, false, true);
 	if (error) {
 		return;
@@ -1008,6 +1022,9 @@ void ResourceLoaderBinary::get_classes_used(Ref<FileAccess> p_f, HashSet<StringN
 }
 
 void ResourceLoaderBinary::get_dependencies(Ref<FileAccess> p_f, List<String> *p_dependencies, bool p_add_types) {
+	if (!_has_binary_resource_magic(p_f)) {
+		return;
+	}
 	open(p_f, false, true);
 	if (error) {
 		return;
@@ -1645,6 +1662,9 @@ ResourceUID::ID ResourceFormatLoaderBinary::get_resource_uid(const String &p_pat
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
 	if (f.is_null()) {
 		return ResourceUID::INVALID_ID; //could not read
+	}
+	if (!_has_binary_resource_magic(f)) {
+		return ResourceUID::INVALID_ID;
 	}
 
 	ResourceLoaderBinary loader;
