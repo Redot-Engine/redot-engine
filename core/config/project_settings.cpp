@@ -661,6 +661,10 @@ Error ProjectSettings::_load_foreign_project(const String &p_dir) {
 	set_setting("application/config/use_hidden_project_data_directory", true);
 	set_setting("application/run/main_scene", "");
 	set_setting("application/config/icon", "");
+	// Blender source files cannot be imported without the Blender executable,
+	// and the import support query would otherwise block every other asset in
+	// the foreign project from being imported.
+	set_setting("filesystem/import/blender/enabled", false);
 #ifdef TOOLS_ENABLED
 	set_setting("application/config/features", get_required_features());
 #endif

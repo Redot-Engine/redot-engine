@@ -30,8 +30,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#ifndef UNITY_ANIMATION_H
-#define UNITY_ANIMATION_H
+#pragma once
 
 #include "core/io/resource.h"
 #include "core/templates/hash_map.h"
@@ -75,4 +74,3 @@ public:
 	static String animation_name_for_clip(const String &p_clip_guid);
 };
 
-#endif // UNITY_ANIMATION_H

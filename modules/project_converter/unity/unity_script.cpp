@@ -1095,7 +1095,29 @@ String _convert_expression(const String &p_expr) {
 			if (params.begins_with("(") && params.ends_with(")")) {
 				params = params.substr(1, params.length() - 2);
 			}
-			return "func(" + params + "): return " + _convert_expression(lambda_body);
+			if (params.is_valid_identifier() || params.contains(",")) {
+				return "func(" + params + "): return " + _convert_expression(lambda_body);
+			}
+			// A lambda passed as a call argument, e.g. `items.Any(x => x > 0)`.
+			// Keep the call intact and turn just the lambda into a callable.
+			int name_end = arrow;
+			while (name_end > 0 && (expr[name_end - 1] == ' ' || expr[name_end - 1] == '\t')) {
+				name_end--;
+			}
+			int name_start = name_end;
+			while (name_start > 0 && _is_identifier_char(expr[name_start - 1])) {
+				name_start--;
+			}
+			if (name_start < name_end) {
+				const String param = expr.substr(name_start, name_end - name_start);
+				int before = name_start - 1;
+				while (before >= 0 && (expr[before] == ' ' || expr[before] == '\t')) {
+					before--;
+				}
+				if (before >= 0 && (expr[before] == '(' || expr[before] == ',')) {
+					expr = expr.substr(0, name_start) + "func(" + param + "): return " + _convert_expression(lambda_body);
+				}
+			}
 		}
 	}
 
@@ -1630,7 +1652,23 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 		return String();
 	}
 	if (line.begins_with("try") || line.begins_with("catch") || line.begins_with("finally")) {
-		r_out.push_back(_tabs(p_indent) + "# " + line);
+		// GDScript has no exceptions, so the blocks are kept for review but
+		// cannot be reproduced faithfully. Wrapping them keeps the body
+		// indented under a real block instead of leaving invalid indentation.
+		if (line.begins_with("catch") && line.contains("(")) {
+			const int open = line.find("(");
+			const int close = line.find(")", open + 1);
+			if (close > open) {
+				const String declaration = line.substr(open + 1, close - open - 1).strip_edges();
+				const Vector<String> bits = declaration.split(" ", false);
+				if (!bits.is_empty()) {
+					r_out.push_back(_tabs(p_indent) + "var " + bits[bits.size() - 1].strip_edges() + " = null # " + line);
+				}
+			}
+			r_out.push_back(_tabs(p_indent) + "if false: # catch blocks cannot run without exceptions");
+		} else {
+			r_out.push_back(_tabs(p_indent) + "if " + (line.begins_with("catch") ? "false" : "true") + ": # " + line);
+		}
 		return String();
 	}
 	if (line.begins_with("return")) {
