@@ -79,7 +79,8 @@ bool _is_unity_only(const String &p_extension) {
 // conversion" summary because they are already handled.
 bool _is_converted_extension(const String &p_extension) {
 	return p_extension == "unity" || p_extension == "prefab" || p_extension == "mat" ||
-			p_extension == "shader" || p_extension == "anim" || p_extension == "meta";
+			p_extension == "shader" || p_extension == "anim" || p_extension == "meta" ||
+			p_extension == "controller" || p_extension == "asset";
 }
 
 String _unique_output(HashMap<String, int> &r_used, const String &p_dir, const String &p_name, const String &p_extension) {
@@ -344,7 +345,7 @@ String _unhandled_extension_name(const String &p_extension) {
 	return "runtime-only assets";
 }
 
-// Summarises source formats this converter intentionally leaves untouched so
+// Summarizes source formats this converter intentionally leaves untouched so
 // the report explains what still needs manual attention instead of silently
 // dropping data.
 void _report_unhandled_assets(Ref<UnityProject> p_project, const String &p_source_dir, Ref<ProjectImportReport> p_report) {

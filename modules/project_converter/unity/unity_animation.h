@@ -34,7 +34,9 @@
 #define UNITY_ANIMATION_H
 
 #include "core/io/resource.h"
+#include "core/templates/hash_map.h"
 #include "core/variant/array.h"
+#include "scene/animation/animation_node_state_machine.h"
 #include "scene/resources/animation.h"
 
 /// Converts Unity animation clips into Godot `Animation` resources.
@@ -55,6 +57,22 @@ public:
 
 	/// Reads a `.anim` file and returns the equivalent Godot animation.
 	static Result convert_clip(const String &p_path);
+
+	struct ControllerResult {
+		String name;
+		Ref<AnimationNodeStateMachine> state_machine;
+		/// Animation name (stable, derived from the clip GUID) -> clip GUID.
+		HashMap<String, String> clips;
+		Vector<String> warnings;
+		int state_count = 0;
+	};
+
+	/// Reads an AnimatorController `.controller` file and returns a state machine
+	/// whose states reference animation names produced by animation_name_for_clip().
+	static ControllerResult convert_controller(const String &p_path);
+
+	/// The name a converted clip is registered under in an AnimationPlayer.
+	static String animation_name_for_clip(const String &p_clip_guid);
 };
 
 #endif // UNITY_ANIMATION_H

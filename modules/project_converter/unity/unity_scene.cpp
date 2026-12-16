@@ -49,6 +49,7 @@
 #include "scene/3d/physics/rigid_body_3d.h"
 #include "scene/3d/sprite_3d.h"
 #include "scene/animation/animation_player.h"
+#include "scene/animation/animation_tree.h"
 #include "scene/audio/audio_stream_player.h"
 #include "scene/gui/control.h"
 #include "scene/gui/label.h"
@@ -59,6 +60,7 @@
 #include "scene/resources/3d/convex_polygon_shape_3d.h"
 #include "scene/resources/3d/primitive_meshes.h"
 #include "scene/resources/3d/sphere_shape_3d.h"
+#include "scene/resources/animation_library.h"
 #include "scene/resources/audio_stream_wav.h"
 #include "scene/resources/font.h"
 #include "scene/resources/image_texture.h"
@@ -67,6 +69,7 @@
 #include "scene/resources/particle_process_material.h"
 
 #include "../import/engine_importer.h"
+#include "unity_animation.h"
 #include "unity_material.h"
 #include "unity_script.h"
 
@@ -446,7 +449,7 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 
 	// Several scenes often use the same script. Reuse the already compiled
 	// resource so packing/saving does not register a second GDScript at the
-	// same path (and so shared behaviour stays shared).
+	// same path (and so shared behavior stays shared).
 	if (ResourceCache::has(res_path)) {
 		script = ResourceCache::get_ref(res_path);
 	}
@@ -1396,14 +1399,73 @@ private:
 	}
 
 	void add_animator(BuildContext &p_ctx, Node *p_parent, const UnityYamlDocument *p_component) {
-		const String guid = UnityYaml::ref_guid(p_component->body.get("m_Controller", Variant()));
-		if (!guid.is_empty()) {
-			ctx.warn("Unity Animator controllers are not converted; add an AnimationPlayer and clips manually.");
-		}
 		AnimationPlayer *player = memnew(AnimationPlayer);
 		player->set_name(_unique_name(p_parent, "AnimationPlayer"));
 		p_parent->add_child(player);
 		player->set_owner(ctx.root);
+		ctx.result->node_count++;
+
+		const String guid = UnityYaml::ref_guid(p_component->body.get("m_Controller", Variant()));
+		if (guid.is_empty() || ctx.project.is_null()) {
+			return;
+		}
+		const String controller_path = ctx.project->get_path_for_guid(guid);
+		if (controller_path.is_empty()) {
+			ctx.warn("The Animator references a controller that is not in the project; an empty AnimationPlayer was added.");
+			return;
+		}
+		const String extension = controller_path.get_extension().to_lower();
+		if (extension == "overridecontroller") {
+			ctx.warn("Unity Animator override controllers are not converted; an empty AnimationPlayer was added.", controller_path);
+			return;
+		}
+		if (extension != "controller") {
+			ctx.warn("The Animator controller format is not recognized; an empty AnimationPlayer was added.", controller_path);
+			return;
+		}
+
+		const UnityAnimationConverter::ControllerResult controller = UnityAnimationConverter::convert_controller(controller_path);
+		for (const String &warning : controller.warnings) {
+			ctx.warn(warning, controller_path);
+		}
+
+		if (!controller.clips.is_empty()) {
+			Ref<AnimationLibrary> library;
+			if (player->has_animation_library(StringName(""))) {
+				library = player->get_animation_library(StringName(""));
+			}
+			if (library.is_null()) {
+				library.instantiate();
+				player->add_animation_library(StringName(""), library);
+			}
+			for (const KeyValue<String, String> &entry : controller.clips) {
+				const String clip_path = ctx.project->get_path_for_guid(entry.value);
+				if (clip_path.is_empty()) {
+					ctx.warn(vformat("Animation clip '%s' is referenced by the controller but missing from the project.", entry.key), controller_path);
+					continue;
+				}
+				const UnityAnimationConverter::Result clip = UnityAnimationConverter::convert_clip(clip_path);
+				for (const String &warning : clip.warnings) {
+					ctx.warn(warning, clip_path);
+				}
+				if (clip.animation.is_valid() && clip.track_count > 0) {
+					library->add_animation(entry.key, clip.animation);
+				}
+			}
+		}
+
+		if (controller.state_machine.is_null()) {
+			ctx.warn("The Unity Animator controller could not be converted; an empty AnimationPlayer was added.", controller_path);
+			return;
+		}
+
+		AnimationTree *tree = memnew(AnimationTree);
+		tree->set_name(_unique_name(p_parent, "AnimationTree"));
+		p_parent->add_child(tree);
+		tree->set_owner(ctx.root);
+		tree->set_animation_player(NodePath("../" + String(player->get_name())));
+		tree->set_root_animation_node(controller.state_machine);
+		tree->set_active(true);
 		ctx.result->node_count++;
 	}
 

@@ -33,6 +33,7 @@
 #include "unity_animation.h"
 
 #include "core/io/file_access.h"
+#include "scene/animation/animation_blend_tree.h"
 #include "scene/resources/animation.h"
 #include "unity_yaml.h"
 
@@ -407,8 +408,8 @@ UnityAnimationConverter::Result UnityAnimationConverter::convert_clip(const Stri
 		details.push_back(attribute);
 	}
 	if (!details.is_empty()) {
-		result.warnings.push_back(vformat("Animation clip '%s' animates %d propert%s that are not converted (transform curves are kept): %s.",
-				result.name, details.size(), details.size() == 1 ? "y" : "ies", String(", ").join(details)));
+		result.warnings.push_back(vformat("Animation clip '%s' animates %d unsupported %s that are not converted (transform curves are kept): %s.",
+				result.name, details.size(), details.size() == 1 ? "property" : "properties", String(", ").join(details)));
 	}
 
 	const Variant events_value = clip->body.get("m_Events", Variant());
@@ -420,5 +421,416 @@ UnityAnimationConverter::Result UnityAnimationConverter::convert_clip(const Stri
 	result.animation = animation;
 	result.length = animation->get_length();
 	result.track_count = track_count;
+	return result;
+}
+
+namespace {
+
+constexpr int UNITY_CLASS_ANIMATOR_CONTROLLER = 91;
+constexpr int UNITY_CLASS_ANIMATOR_STATE_TRANSITION = 1101;
+constexpr int UNITY_CLASS_ANIMATOR_STATE = 1102;
+constexpr int UNITY_CLASS_ANIMATOR_STATE_MACHINE = 1107;
+constexpr int UNITY_CLASS_ANIMATOR_BLEND_TREE = 206;
+
+// Unity parameter types, used to tell bools and triggers from numbers.
+enum UnityAnimatorParameterType {
+	UNITY_ANIMATOR_PARAMETER_FLOAT = 1,
+	UNITY_ANIMATOR_PARAMETER_INT = 3,
+	UNITY_ANIMATOR_PARAMETER_BOOL = 4,
+	UNITY_ANIMATOR_PARAMETER_TRIGGER = 9,
+};
+
+String _sanitize_state_name(const String &p_name) {
+	String name = p_name.strip_edges();
+	if (name.is_empty()) {
+		name = "State";
+	}
+	// `/` separates grouped state machines, so it cannot appear in a name.
+	name = name.replace("/", "_").replace("\\", "_");
+	return name;
+}
+
+String _number_literal(double p_value) {
+	if (Math::is_equal_approx(p_value, Math::round(p_value))) {
+		return itos((int64_t)Math::round(p_value));
+	}
+	return String::num(p_value, 4);
+}
+
+struct ControllerBuilder {
+	HashMap<int64_t, const UnityYamlDocument *> documents;
+	HashMap<String, int> parameter_types;
+	HashSet<String> used_names;
+	HashSet<String> warnings;
+	Vector<String> warning_list;
+	HashSet<String> numeric_parameter_set;
+	Vector<String> numeric_parameter_list;
+	HashMap<String, String> clips;
+	int state_count = 0;
+	String path;
+
+	void warn(const String &p_message) {
+		if (warnings.has(p_message)) {
+			return;
+		}
+		warnings.insert(p_message);
+		warning_list.push_back(p_message);
+	}
+
+	void note_numeric_parameter(const String &p_name) {
+		if (!numeric_parameter_set.has(p_name)) {
+			numeric_parameter_set.insert(p_name);
+			numeric_parameter_list.push_back(p_name);
+		}
+	}
+
+	const UnityYamlDocument *_document(int64_t p_id) const {
+		const UnityYamlDocument *const *found = documents.getptr(p_id);
+		return found ? *found : nullptr;
+	}
+
+	String _unique_name(const String &p_name) {
+		const String base = _sanitize_state_name(p_name);
+		String name = base;
+		int suffix = 2;
+		while (used_names.has(name)) {
+			name = vformat("%s_%d", base, suffix++);
+		}
+		used_names.insert(name);
+		return name;
+	}
+
+	// Unity conditions describe when a transition may be taken. Redot state
+	// machines have the same idea through advance conditions/expressions.
+	String _condition_expression(const String &p_name, int p_mode, double p_threshold) {
+		const int type = parameter_types.has(p_name) ? parameter_types[p_name] : UNITY_ANIMATOR_PARAMETER_FLOAT;
+		const bool is_bool = type == UNITY_ANIMATOR_PARAMETER_BOOL || type == UNITY_ANIMATOR_PARAMETER_TRIGGER;
+		if (!is_bool || (p_mode != 1 && p_mode != 2)) {
+			note_numeric_parameter(p_name);
+		}
+		const String parameter = vformat("get_parameter(\"parameters/%s\")", p_name);
+		switch (p_mode) {
+			case 1: // If
+				return is_bool ? p_name : vformat("bool(%s)", parameter);
+			case 2: // If Not
+				return vformat("not %s", p_name);
+			case 3: // Greater
+				return vformat("%s > %s", parameter, _number_literal(p_threshold));
+			case 4: // Less
+				return vformat("%s < %s", parameter, _number_literal(p_threshold));
+			case 6: // Equals
+				return vformat("int(%s) == %s", parameter, _number_literal(p_threshold));
+			case 7: // Not Equal
+				return vformat("int(%s) != %s", parameter, _number_literal(p_threshold));
+			default:
+				return String();
+		}
+	}
+
+	Ref<AnimationNodeStateMachineTransition> _make_transition(const Dictionary &p_body) {
+		Ref<AnimationNodeStateMachineTransition> transition;
+		transition.instantiate();
+
+		const double duration = UnityYaml::get_number(p_body, "m_TransitionDuration", 0.0);
+		transition->set_xfade_time((float)MAX(0.0, duration));
+
+		const bool has_exit_time = UnityYaml::get_bool(p_body, "m_HasExitTime", false);
+		const double exit_time = UnityYaml::get_number(p_body, "m_ExitTime", 1.0);
+		if (has_exit_time) {
+			transition->set_switch_mode(AnimationNodeStateMachineTransition::SWITCH_MODE_AT_END);
+			if (exit_time < 0.999) {
+				warn(vformat("Animation transitions with an exit time below the clip end (%.2f) become end-of-animation transitions.", exit_time));
+			}
+		} else {
+			transition->set_switch_mode(AnimationNodeStateMachineTransition::SWITCH_MODE_IMMEDIATE);
+		}
+
+		Vector<String> conditions;
+		const Variant conditions_value = p_body.get("m_Conditions", Variant());
+		if (conditions_value.get_type() == Variant::ARRAY) {
+			const Array condition_array = conditions_value;
+			for (int i = 0; i < condition_array.size(); i++) {
+				if (condition_array[i].get_type() != Variant::DICTIONARY) {
+					continue;
+				}
+				const Dictionary condition = condition_array[i];
+				const String name = condition.get("m_ConditionEvent", String());
+				if (name.is_empty()) {
+					continue;
+				}
+				const int mode = (int)UnityYaml::get_int(condition, "m_ConditionMode", 1);
+				const double threshold = UnityYaml::get_number(condition, "m_EventTreshold",
+						UnityYaml::get_number(condition, "m_EventThreshold", 0.0));
+				const String expression = _condition_expression(name, mode, threshold);
+				if (!expression.is_empty()) {
+					conditions.push_back(expression);
+				}
+				if (mode == 1 && parameter_types.get(name) == UNITY_ANIMATOR_PARAMETER_TRIGGER) {
+					warn(vformat("Animator trigger '%s' becomes a bool parameter; reset `parameters/%s` after the transition fires.", name, name));
+				}
+			}
+		} else {
+			// Older Unity versions store a single condition directly on the transition.
+			const String name = p_body.get("m_ConditionEvent", String());
+			if (!name.is_empty()) {
+				const int mode = (int)UnityYaml::get_int(p_body, "m_ConditionMode", 1);
+				const double threshold = UnityYaml::get_number(p_body, "m_EventTreshold",
+						UnityYaml::get_number(p_body, "m_EventThreshold", 0.0));
+				const String expression = _condition_expression(name, mode, threshold);
+				if (!expression.is_empty()) {
+					conditions.push_back(expression);
+				}
+			}
+		}
+
+		if (conditions.size() == 1 && !conditions[0].contains("get_parameter")) {
+			// A plain bool is exactly what advance_condition expects, and it
+			// also makes the parameter show up in the AnimationTree.
+			transition->set_advance_condition(conditions[0]);
+			transition->set_advance_mode(AnimationNodeStateMachineTransition::ADVANCE_MODE_AUTO);
+		} else if (!conditions.is_empty()) {
+			transition->set_advance_expression(String(" and ").join(conditions));
+			transition->set_advance_mode(AnimationNodeStateMachineTransition::ADVANCE_MODE_AUTO);
+		} else if (has_exit_time) {
+			transition->set_advance_mode(AnimationNodeStateMachineTransition::ADVANCE_MODE_AUTO);
+		} else {
+			// Unconditional transitions without an exit time would fire
+			// immediately, so they stay disabled until something travels.
+			transition->set_advance_mode(AnimationNodeStateMachineTransition::ADVANCE_MODE_DISABLED);
+			warn("An animation transition has no condition and no exit time; it is kept but will not trigger automatically.");
+		}
+		return transition;
+	}
+
+	Ref<AnimationNodeStateMachine> _build_state_machine(int64_t p_id, const String &p_prefix, String &r_name) {
+		const UnityYamlDocument *document = _document(p_id);
+		if (!document || document->class_id != UNITY_CLASS_ANIMATOR_STATE_MACHINE) {
+			return Ref<AnimationNodeStateMachine>();
+		}
+		const Dictionary body = document->body;
+		const String machine_name = body.get("m_Name", String("State Machine"));
+		r_name = _unique_name(machine_name);
+
+		Ref<AnimationNodeStateMachine> machine;
+		machine.instantiate();
+
+		Vector<String> local_states;
+		HashMap<int64_t, String> state_names;
+
+		Array states;
+		const Variant child_states = body.get("m_ChildStates", Variant());
+		if (child_states.get_type() == Variant::ARRAY) {
+			states = child_states;
+		} else {
+			states = Array(body.get("m_States", Array()));
+		}
+		for (int i = 0; i < states.size(); i++) {
+			if (states[i].get_type() != Variant::DICTIONARY) {
+				continue;
+			}
+			const Dictionary entry = states[i];
+			int64_t state_id = UnityYaml::ref_file_id(entry.get("m_State", Variant()));
+			const UnityYamlDocument *state_document = state_id != 0 ? _document(state_id) : nullptr;
+			Dictionary state_body = state_document ? state_document->body : entry;
+			if (state_document && state_document->class_id != UNITY_CLASS_ANIMATOR_STATE) {
+				continue;
+			}
+
+			const String state_name = _unique_name(p_prefix + String(state_body.get("m_Name", vformat("State %d", i + 1))));
+			const Vector3 state_position = UnityYaml::get_vector3(entry, "m_Position", Vector3());
+			const Vector2 position(state_position.x, state_position.y);
+
+			const Variant motion = state_body.get("m_Motion", Variant());
+			const String clip_guid = UnityYaml::ref_guid(motion);
+			const String clip_name = UnityAnimationConverter::animation_name_for_clip(clip_guid);
+			if (!clip_name.is_empty()) {
+				clips[clip_name] = clip_guid;
+			} else {
+				const int64_t motion_id = UnityYaml::ref_file_id(motion);
+				if (motion_id != 0 && _document(motion_id) && _document(motion_id)->class_id == UNITY_CLASS_ANIMATOR_BLEND_TREE) {
+					warn("Unity blend tree states are not converted; the state has no motion.");
+				} else if (motion_id == 0 && clip_guid.is_empty()) {
+					warn(vformat("Animator state '%s' has no motion; it is kept as an empty state.", String(state_body.get("m_Name", String()))));
+				}
+			}
+
+			Ref<AnimationNodeAnimation> animation_node;
+			animation_node.instantiate();
+			if (!clip_name.is_empty()) {
+				animation_node->set_animation(clip_name);
+			}
+			machine->add_node(state_name, animation_node, position);
+			state_count++;
+			local_states.push_back(state_name);
+			if (state_id != 0) {
+				state_names[state_id] = state_name;
+			}
+		}
+
+		Array child_machines = body.get("m_ChildStateMachines", Array());
+		for (int i = 0; i < child_machines.size(); i++) {
+			if (child_machines[i].get_type() != Variant::DICTIONARY) {
+				continue;
+			}
+			const Dictionary entry = child_machines[i];
+			const int64_t child_id = UnityYaml::ref_file_id(entry.get("m_StateMachine", Variant()));
+			const UnityYamlDocument *child_document = _document(child_id);
+			if (!child_document) {
+				continue;
+			}
+			const String child_machine_name = child_document->body.get("m_Name", String("State Machine"));
+			String child_name;
+			const String child_prefix = p_prefix + _sanitize_state_name(child_machine_name) + "_";
+			Ref<AnimationNodeStateMachine> child = _build_state_machine(child_id, child_prefix, child_name);
+			if (child.is_valid()) {
+				const Vector3 child_position = UnityYaml::get_vector3(entry, "m_Position", Vector3());
+				const Vector2 position(child_position.x, child_position.y);
+				machine->add_node(child_name, child, position);
+			}
+		}
+
+		// Redot state machines enter through a Start node, Unity through its
+		// default state, so the two are connected explicitly.
+		const int64_t default_id = UnityYaml::ref_file_id(body.get("m_DefaultState", Variant()));
+		String default_name;
+		if (default_id != 0 && state_names.has(default_id)) {
+			default_name = state_names[default_id];
+		} else if (!local_states.is_empty()) {
+			default_name = local_states[0];
+		}
+		if (!default_name.is_empty()) {
+			Ref<AnimationNodeStateMachineTransition> start_transition;
+			start_transition.instantiate();
+			start_transition->set_advance_mode(AnimationNodeStateMachineTransition::ADVANCE_MODE_AUTO);
+			machine->add_transition("Start", default_name, start_transition);
+		}
+
+		// Transitions are stored on the state they leave.
+		for (const KeyValue<int64_t, String> &entry : state_names) {
+			const UnityYamlDocument *state_document = _document(entry.key);
+			if (!state_document) {
+				continue;
+			}
+			const Array transitions = state_document->body.get("m_Transitions", Array());
+			for (int i = 0; i < transitions.size(); i++) {
+				const int64_t transition_id = UnityYaml::ref_file_id(transitions[i]);
+				const UnityYamlDocument *transition_document = _document(transition_id);
+				if (!transition_document || transition_document->class_id != UNITY_CLASS_ANIMATOR_STATE_TRANSITION) {
+					continue;
+				}
+				const Dictionary transition_body = transition_document->body;
+				const int64_t destination_id = UnityYaml::ref_file_id(transition_body.get("m_DstState", Variant()));
+				if (destination_id == 0 || !state_names.has(destination_id)) {
+					// Exit/state-machine transitions have no plain destination.
+					if (UnityYaml::ref_file_id(transition_body.get("m_DstStateMachine", Variant())) != 0) {
+						warn("Animation transitions into sub-state machines are not converted.");
+					}
+					continue;
+				}
+				machine->add_transition(entry.value, state_names[destination_id], _make_transition(transition_body));
+			}
+		}
+
+		// Unity's Any State transitions apply to every state in the machine.
+		const Array any_transitions = body.get("m_AnyStateTransitions", Array());
+		for (int i = 0; i < any_transitions.size(); i++) {
+			const int64_t transition_id = UnityYaml::ref_file_id(any_transitions[i]);
+			const UnityYamlDocument *transition_document = _document(transition_id);
+			if (!transition_document || transition_document->class_id != UNITY_CLASS_ANIMATOR_STATE_TRANSITION) {
+				continue;
+			}
+			const Dictionary transition_body = transition_document->body;
+			const int64_t destination_id = UnityYaml::ref_file_id(transition_body.get("m_DstState", Variant()));
+			if (destination_id == 0 || !state_names.has(destination_id)) {
+				continue;
+			}
+			for (const String &state_name : local_states) {
+				if (state_name == state_names[destination_id]) {
+					continue;
+				}
+				machine->add_transition(state_name, state_names[destination_id], _make_transition(transition_body));
+			}
+		}
+
+		return machine;
+	}
+};
+
+} // namespace
+
+String UnityAnimationConverter::animation_name_for_clip(const String &p_clip_guid) {
+	if (p_clip_guid.is_empty()) {
+		return String();
+	}
+	return "clip_" + p_clip_guid.substr(0, MIN(8, p_clip_guid.length())).to_lower();
+}
+
+UnityAnimationConverter::ControllerResult UnityAnimationConverter::convert_controller(const String &p_path) {
+	ControllerResult result;
+
+	Vector<UnityYamlDocument> documents;
+	if (UnityYaml::parse_file(p_path, documents) != OK) {
+		result.warnings.push_back(vformat("Could not parse animation controller '%s'.", p_path.get_file()));
+		return result;
+	}
+
+	ControllerBuilder builder;
+	builder.path = p_path;
+	const UnityYamlDocument *controller = nullptr;
+	for (const UnityYamlDocument &document : documents) {
+		builder.documents[document.file_id] = &document;
+		if (document.class_id == UNITY_CLASS_ANIMATOR_CONTROLLER) {
+			controller = &document;
+		}
+	}
+	if (!controller) {
+		result.warnings.push_back(vformat("'%s' does not contain an AnimatorController.", p_path.get_file()));
+		return result;
+	}
+
+	result.name = controller->body.get("m_Name", p_path.get_file().get_basename());
+
+	const Array parameters = controller->body.get("m_AnimatorParameters", Array());
+	for (int i = 0; i < parameters.size(); i++) {
+		if (parameters[i].get_type() != Variant::DICTIONARY) {
+			continue;
+		}
+		const Dictionary parameter = parameters[i];
+		const String name = parameter.get("m_Name", String());
+		if (!name.is_empty()) {
+			builder.parameter_types[name] = (int)UnityYaml::get_int(parameter, "m_Type", UNITY_ANIMATOR_PARAMETER_FLOAT);
+		}
+	}
+
+	const Array layers = controller->body.get("m_AnimatorLayers", Array());
+	if (layers.is_empty()) {
+		result.warnings.push_back(vformat("Animation controller '%s' has no layers.", result.name));
+		return result;
+	}
+	if (layers.size() > 1) {
+		result.warnings.push_back(vformat("Animation controller '%s' has %d layers; only the base layer is converted.", result.name, layers.size()));
+	}
+	const Dictionary base_layer = layers[0];
+	const int64_t state_machine_id = UnityYaml::ref_file_id(base_layer.get("m_StateMachine", Variant()));
+	if (state_machine_id == 0) {
+		result.warnings.push_back(vformat("Animation controller '%s' has no base state machine.", result.name));
+		return result;
+	}
+
+	String root_name;
+	Ref<AnimationNodeStateMachine> machine = builder._build_state_machine(state_machine_id, String(), root_name);
+	if (machine.is_null()) {
+		result.warnings.push_back(vformat("Animation controller '%s' has an unreadable base state machine.", result.name));
+		return result;
+	}
+
+	result.state_machine = machine;
+	result.clips = builder.clips;
+	result.warnings.append_array(builder.warning_list);
+	if (!builder.numeric_parameter_list.is_empty()) {
+		result.warnings.push_back(vformat("Animator conditions on %s use advance expressions; point AnimationTree.advance_expression_base_node at a script that provides get_parameter(), or drive the tree from code.",
+				String(", ").join(builder.numeric_parameter_list)));
+	}
+	result.state_count = builder.state_count;
 	return result;
 }
