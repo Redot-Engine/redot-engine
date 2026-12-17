@@ -177,8 +177,9 @@ Array _split_top_level(const String &p_text, char32_t p_separator) {
 
 String _strip_attributes(const String &p_line) {
 	String line = p_line;
+	int search = 0;
 	while (true) {
-		const int start = line.find("[");
+		const int start = line.find("[", search);
 		if (start == -1) {
 			break;
 		}
@@ -186,7 +187,25 @@ String _strip_attributes(const String &p_line) {
 		if (end == -1) {
 			break;
 		}
+		// Array types (`string[]`) and indexers (`items[0]`) also contain
+		// brackets. Attributes only appear at the start of a declaration (or
+		// after another attribute), so require a boundary before `[` and
+		// non-empty contents.
+		const bool at_boundary = start == 0 || line[start - 1] == ' ' || line[start - 1] == '\t' ||
+				line[start - 1] == ']' || line[start - 1] == ';';
+		if (!at_boundary || end == start + 1) {
+			search = start + 1;
+			continue;
+		}
+		const String inside = line.substr(start + 1, end - start - 1);
+		// Index expressions such as `foo[bar]` appear mid-line; attribute
+		// arguments start with an identifier, string or `]`.
+		if (inside[0] >= '0' && inside[0] <= '9') {
+			search = start + 1;
+			continue;
+		}
 		line = line.substr(0, start) + line.substr(end + 1);
+		search = start;
 	}
 	return line.strip_edges();
 }
@@ -263,7 +282,7 @@ String _strip_code_comments(const String &p_source) {
 }
 
 String _map_type(const String &p_type) {
-	String type = p_type.strip_edges();
+	String type = p_type.strip_edges().replace("System.Collections.Generic.", "");
 	if (type.ends_with("?")) {
 		type = type.substr(0, type.length() - 1);
 	}
@@ -983,6 +1002,130 @@ String _strip_generic_arguments(const String &p_expr) {
 	return expr;
 }
 
+// Returns true when the inside of a parenthesised group looks like a C# type
+// rather than an ordinary expression, so `(SteamId)lobbyId` can be reduced to
+// `lobbyId`. Qualified names (`Foo.Bar`) and primitives are both accepted.
+bool _looks_like_cast_type(const String &p_inner) {
+	String inner = p_inner.strip_edges();
+	if (inner.is_empty()) {
+		return false;
+	}
+	while (inner.ends_with("?") || inner.ends_with("[]")) {
+		inner = inner.substr(0, inner.length() - (inner.ends_with("?") ? 1 : 2)).strip_edges();
+	}
+	if (inner.is_empty()) {
+		return false;
+	}
+	static const char *const primitives[] = {
+		"bool", "byte", "char", "decimal", "double", "float", "int", "long",
+		"object", "sbyte", "short", "string", "uint", "ulong", "ushort"
+	};
+	for (const char *primitive : primitives) {
+		if (inner == primitive) {
+			return true;
+		}
+	}
+	const Vector<String> parts = inner.split(".", false);
+	if (parts.is_empty()) {
+		return false;
+	}
+	for (const String &part : parts) {
+		if (!part.is_valid_identifier() || part.is_empty() || !(part[0] >= 'A' && part[0] <= 'Z')) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// Drops C# casts (`(Type)value`). GDScript is dynamically typed, so the value
+// itself is all that is needed and the cast would otherwise break parsing.
+String _strip_casts(const String &p_expr) {
+	String expr = p_expr;
+	int i = 0;
+	while (i < expr.length()) {
+		if (expr[i] != '(') {
+			i++;
+			continue;
+		}
+		int depth = 0;
+		int close = -1;
+		for (int j = i; j < expr.length(); j++) {
+			if (expr[j] == '(') {
+				depth++;
+			} else if (expr[j] == ')') {
+				depth--;
+				if (depth == 0) {
+					close = j;
+					break;
+				}
+			}
+		}
+		if (close == -1) {
+			break;
+		}
+		const String inner = expr.substr(i + 1, close - i - 1);
+		int next = close + 1;
+		while (next < expr.length() && (expr[next] == ' ' || expr[next] == '\t')) {
+			next++;
+		}
+		const bool followed = next < expr.length() &&
+				(_is_identifier_start(expr[next]) || expr[next] == '"' || expr[next] == '\'' ||
+						expr[next] == '(' || (expr[next] >= '0' && expr[next] <= '9'));
+		if (followed && _looks_like_cast_type(inner)) {
+			expr = expr.substr(0, i) + expr.substr(close + 1);
+			continue;
+		}
+		i++;
+	}
+	return expr;
+}
+
+// Reduces `out <Type> <name>` / `ref <Type> <name>` to `<name>`. C# callers
+// declare the variable inline; GDScript callers just pass an existing one.
+String _strip_out_type_keyword(const String &p_expr, const String &p_keyword) {
+	String expr = p_expr;
+	int pos = 0;
+	while (pos < expr.length()) {
+		const int found = expr.find(p_keyword, pos);
+		if (found == -1) {
+			break;
+		}
+		const bool boundary_before = found == 0 || !_is_identifier_char(expr[found - 1]);
+		const bool boundary_after = found + p_keyword.length() >= expr.length() ||
+				!_is_identifier_char(expr[found + p_keyword.length()]);
+		if (!boundary_before || !boundary_after) {
+			pos = found + p_keyword.length();
+			continue;
+		}
+		int type_start = found + p_keyword.length();
+		while (type_start < expr.length() && (expr[type_start] == ' ' || expr[type_start] == '\t')) {
+			type_start++;
+		}
+		int type_end = type_start;
+		while (type_end < expr.length() &&
+				(_is_identifier_char(expr[type_end]) || expr[type_end] == '.' || expr[type_end] == '<' ||
+						expr[type_end] == '>' || expr[type_end] == '[' || expr[type_end] == ']' ||
+						expr[type_end] == '?')) {
+			type_end++;
+		}
+		int name_start = type_end;
+		while (name_start < expr.length() && (expr[name_start] == ' ' || expr[name_start] == '\t')) {
+			name_start++;
+		}
+		int name_end = name_start;
+		while (name_end < expr.length() && _is_identifier_char(expr[name_end])) {
+			name_end++;
+		}
+		if (type_end == type_start || name_end == name_start) {
+			pos = found + p_keyword.length();
+			continue;
+		}
+		expr = expr.substr(0, found) + expr.substr(name_start);
+		pos = found + (name_end - name_start);
+	}
+	return expr;
+}
+
 // `new MyType(...)` -> `MyType.new(...)` so user-defined classes are
 // instantiated the GDScript way.
 String _convert_generic_new(const String &p_expr) {
@@ -1083,8 +1226,201 @@ String _replace_identifier(const String &p_expr, const String &p_from, const Str
 	return result;
 }
 
+// Normalises one lambda parameter. C# allows `_` as a discarded parameter name
+// and inline type annotations; GDScript needs a real identifier.
+String _sanitize_lambda_param(const String &p_param) {
+	String param = p_param.strip_edges();
+	if (param.is_empty()) {
+		return param;
+	}
+	const int space = param.rfind(" ");
+	if (space != -1) {
+		param = param.substr(space + 1).strip_edges();
+	}
+	if (param == "_") {
+		return "_unused";
+	}
+	return param;
+}
+
+String _sanitize_lambda_params(const String &p_params) {
+	const Array parts = _split_top_level(p_params, ',');
+	String result;
+	for (int i = 0; i < parts.size(); i++) {
+		const String param = _sanitize_lambda_param(parts[i]);
+		if (param.is_empty()) {
+			continue;
+		}
+		if (!result.is_empty()) {
+			result += ", ";
+		}
+		result += param;
+	}
+	return result;
+}
+
+// Finds the start of a simple receiver chain (`foo`, `a.b.c`) immediately before
+// the dot at p_dot. Returns -1 for complex expressions that are left alone.
+int _receiver_start(const String &p_expr, int p_dot) {
+	int i = p_dot;
+	while (i > 0 && (_is_identifier_char(p_expr[i - 1]) || p_expr[i - 1] == '.' || p_expr[i - 1] == ']' || p_expr[i - 1] == '[')) {
+		if (p_expr[i - 1] == ']') {
+			int depth = 0;
+			int j = i - 1;
+			for (; j >= 0; j--) {
+				if (p_expr[j] == ']') {
+					depth++;
+				} else if (p_expr[j] == '[') {
+					depth--;
+					if (depth == 0) {
+						break;
+					}
+				}
+			}
+			if (j < 0) {
+				return -1;
+			}
+			i = j;
+			continue;
+		}
+		i--;
+	}
+	if (i < p_expr.length() && p_expr[i] == '.') {
+		return -1;
+	}
+	return i;
+}
+
+// Rewrites C# string comparison helpers into equivalent GDScript:
+// `string.Equals(a, b, StringComparison.OrdinalIgnoreCase)` and
+// `a.Equals(b)` / `a.Equals(b, ...)`, plus `EndsWith`/`StartsWith` with a
+// comparison argument.
+String _rewrite_string_comparison(const String &p_expr) {
+	String expr = p_expr;
+
+	// Static `string.Equals(...)`.
+	while (true) {
+		const int pos = expr.find("string.Equals(");
+		if (pos == -1) {
+			break;
+		}
+		const int open = pos + String("string.Equals").length();
+		const int close = _find_matching_paren(expr, open);
+		if (close == -1) {
+			break;
+		}
+		const Array args = _split_top_level(expr.substr(open + 1, close - open - 1), ',');
+		if (args.size() < 2) {
+			break;
+		}
+		const bool ignore_case = args.size() >= 3 && String(args[2]).to_lower().contains("ignorecase");
+		const String left = _convert_expression(String(args[0]));
+		const String right = _convert_expression(String(args[1]));
+		const String replacement = ignore_case
+				? "(str(" + left + ").to_lower() == str(" + right + ").to_lower())"
+				: "(str(" + left + ") == str(" + right + "))";
+		expr = expr.substr(0, pos) + replacement + expr.substr(close + 1);
+	}
+
+	// Instance `receiver.Equals(...)`, `receiver.EndsWith(...)`, `receiver.StartsWith(...)`.
+	for (int i = 0; i < expr.length(); i++) {
+		if (expr[i] != '.') {
+			continue;
+		}
+		String method;
+		int after = -1;
+		if (expr.substr(i, 8) == ".Equals(") {
+			method = "Equals";
+			after = i + 7;
+		} else if (expr.substr(i, 10) == ".EndsWith(") {
+			method = "EndsWith";
+			after = i + 9;
+		} else if (expr.substr(i, 12) == ".StartsWith(") {
+			method = "StartsWith";
+			after = i + 11;
+		} else {
+			continue;
+		}
+		if (after < 0 || expr[after] != '(') {
+			continue;
+		}
+		const int close = _find_matching_paren(expr, after);
+		if (close == -1) {
+			continue;
+		}
+		const Array args = _split_top_level(expr.substr(after + 1, close - after - 1), ',');
+		const int recv_start = _receiver_start(expr, i);
+		if (recv_start == -1 || args.is_empty()) {
+			continue;
+		}
+		const String receiver = expr.substr(recv_start, i - recv_start);
+		const bool has_comparison = args.size() >= 2;
+		const bool ignore_case = has_comparison && String(args[1]).to_lower().contains("ignorecase");
+		const String arg0 = _convert_expression(String(args[0]));
+		String replacement;
+		if (method == "Equals") {
+			replacement = ignore_case
+					? "(str(" + receiver + ").to_lower() == str(" + arg0 + ").to_lower())"
+					: "(str(" + receiver + ") == str(" + arg0 + "))";
+		} else if (ignore_case) {
+			replacement = "str(" + receiver + ").to_lower()." + (method == "EndsWith" ? "ends_with" : "begins_with") + "(str(" + arg0 + ").to_lower())";
+		} else {
+			replacement = receiver + "." + (method == "EndsWith" ? "ends_with" : "begins_with") + "(" + arg0 + ")";
+		}
+		expr = expr.substr(0, recv_start) + replacement + expr.substr(close + 1);
+		i = recv_start + replacement.length() - 1;
+	}
+	return expr;
+}
+
+// Rewrites `int.TryParse(text, out value)` and friends into a GDScript validity
+// check. The parsed value is not extracted because GDScript has no `out`
+// parameters; callers typically only branch on success.
+String _rewrite_try_parse(const String &p_expr) {
+	static const char *const numeric_types[] = {
+		"int", "long", "short", "byte", "uint", "ulong", "ushort", "sbyte",
+		"float", "double", "decimal", "bool", "Int32", "Int64", "UInt32", "UInt64", "Single", "Double", "Boolean"
+	};
+	String expr = p_expr;
+	for (const char *type_name : numeric_types) {
+		const String needle = String(type_name) + ".TryParse(";
+		int pos = 0;
+		while (true) {
+			pos = expr.find(needle, pos);
+			if (pos == -1) {
+				break;
+			}
+			const int open = pos + String(type_name).length() + String(".TryParse").length();
+			const int close = _find_matching_paren(expr, open);
+			if (close == -1) {
+				break;
+			}
+			const Array args = _split_top_level(expr.substr(open + 1, close - open - 1), ',');
+			if (args.is_empty()) {
+				pos = close + 1;
+				continue;
+			}
+			const String arg = _convert_expression(String(args[0]));
+			const String lowered = String(type_name).to_lower();
+			String replacement;
+			if (lowered == "bool" || lowered == "boolean") {
+				replacement = "(str(" + arg + ").strip_edges().to_lower() in [\"true\", \"false\"])";
+			} else if (lowered == "float" || lowered == "double" || lowered == "decimal" || lowered == "single") {
+				replacement = "str(" + arg + ").strip_edges().is_valid_float()";
+			} else {
+				replacement = "str(" + arg + ").strip_edges().is_valid_int()";
+			}
+			expr = expr.substr(0, pos) + replacement + expr.substr(close + 1);
+			pos += replacement.length();
+		}
+	}
+	return expr;
+}
+
 String _convert_expression(const String &p_expr) {
 	String expr = _normalize_call_spacing(p_expr);
+	expr = _rewrite_string_comparison(expr);
+	expr = _rewrite_try_parse(expr);
 
 	// One-line lambdas: `(x) => value` -> `func(x): return value`.
 	const int arrow = expr.find("=>");
@@ -1096,7 +1432,7 @@ String _convert_expression(const String &p_expr) {
 				params = params.substr(1, params.length() - 2);
 			}
 			if (params.is_valid_identifier() || params.contains(",")) {
-				return "func(" + params + "): return " + _convert_expression(lambda_body);
+				return "func(" + _sanitize_lambda_params(params) + "): return " + _convert_expression(lambda_body);
 			}
 			// A lambda passed as a call argument, e.g. `items.Any(x => x > 0)`.
 			// Keep the call intact and turn just the lambda into a callable.
@@ -1115,7 +1451,7 @@ String _convert_expression(const String &p_expr) {
 					before--;
 				}
 				if (before >= 0 && (expr[before] == '(' || expr[before] == ',')) {
-					expr = expr.substr(0, name_start) + "func(" + param + "): return " + _convert_expression(lambda_body);
+					expr = expr.substr(0, name_start) + "func(" + _sanitize_lambda_param(param) + "): return " + _convert_expression(lambda_body);
 				}
 			}
 		}
@@ -1128,11 +1464,17 @@ String _convert_expression(const String &p_expr) {
 	expr = _convert_generic_call(expr, "GetComponent", "get_node_or_null");
 	expr = _convert_generic_call(expr, "FindObjectOfType", "get_tree().get_first_node_in_group");
 	expr = _strip_generic_arguments(expr);
+	expr = _strip_casts(expr);
 	// C# out/ref parameters have no GDScript equivalent; pass the variable and
-	// let the generated method mutate it directly.
+	// let the generated method mutate it directly. The declaration (`out ulong
+	// lobbyId`, `out var lobbyId`) is reduced to just the variable name so the
+	// call parses as ordinary GDScript.
+	expr = _strip_out_type_keyword(expr, "out");
+	expr = _strip_out_type_keyword(expr, "ref");
 	expr = expr.replace("out ", "").replace("ref ", "");
 
 	// Constructors and object creation.
+	expr = expr.replace("System.Collections.Generic.", "");
 	expr = expr.replace("new Vector2(", "Vector2(");
 	expr = expr.replace("new Vector3(", "Vector3(");
 	expr = expr.replace("new Vector4(", "Vector4(");
@@ -1305,7 +1647,11 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("Instantiate(", "_redot_instantiate(");
 	expr = expr.replace("FindObjectOfType<", "find_object_of_type<");
 	expr = expr.replace("Application.Quit()", "get_tree().quit()");
-	expr = expr.replace("SceneManager.LoadScene(", "get_tree().change_scene_to_file(");
+	expr = expr.replace("DontDestroyOnLoad(", "_redot_dont_destroy_on_load(");
+	expr = expr.replace("SceneManager.LoadScene(", "_redot_load_scene(");
+	expr = expr.replace("SceneUtility.GetBuildIndexByScenePath(", "_redot_build_index(");
+	expr = expr.replace("System.IO.Path.GetFileNameWithoutExtension(", "_redot_file_stem(");
+	expr = expr.replace("Path.GetFileNameWithoutExtension(", "_redot_file_stem(");
 
 	expr = expr.replace("Input.GetAxisRaw(\"Horizontal\")", "Input.get_axis(\"ui_left\", \"ui_right\")");
 	expr = expr.replace("Input.GetAxis(\"Horizontal\")", "Input.get_axis(\"ui_left\", \"ui_right\")");
@@ -1339,6 +1685,8 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace(".RemoveAt(", ".remove_at(");
 	expr = expr.replace(".Remove(", ".erase(");
 	expr = expr.replace(".ToArray()", ".duplicate()");
+	expr = expr.replace(".EndsWith(", ".ends_with(");
+	expr = expr.replace(".StartsWith(", ".begins_with(");
 	expr = expr.replace(".ToString()", ".to_string()");
 	expr = expr.replace(".ToLower()", ".to_lower()");
 	expr = expr.replace(".ToUpper()", ".to_upper()");
@@ -1460,6 +1808,48 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 	}
 	if (line.begins_with("[")) {
 		return String();
+	}
+
+	// C# inline `out`/`ref` declarations (`int.TryParse(s, out int id)`)
+	// introduce a variable. Emit it as a local first; GDScript has no `out`
+	// parameters, so `_convert_expression` strips the declaration to the name.
+	{
+		static const char *const out_keywords[] = { "out ", "ref " };
+		for (const char *keyword : out_keywords) {
+			int pos = 0;
+			while ((pos = line.find(keyword, pos)) != -1) {
+				const bool boundary = pos == 0 || !_is_identifier_char(line[pos - 1]);
+				if (!boundary) {
+					pos += String(keyword).length();
+					continue;
+				}
+				int type_start = pos + String(keyword).length();
+				while (type_start < line.length() && (line[type_start] == ' ' || line[type_start] == '\t')) {
+					type_start++;
+				}
+				int type_end = type_start;
+				while (type_end < line.length() && (_is_identifier_char(line[type_end]) || line[type_end] == '.' || line[type_end] == '<' || line[type_end] == '>' || line[type_end] == '[' || line[type_end] == ']')) {
+					type_end++;
+				}
+				int name_start = type_end;
+				while (name_start < line.length() && (line[name_start] == ' ' || line[name_start] == '\t')) {
+					name_start++;
+				}
+				int name_end = name_start;
+				while (name_end < line.length() && _is_identifier_char(line[name_end])) {
+					name_end++;
+				}
+				const bool has_type = type_end > type_start;
+				const bool has_name = name_end > name_start && name_start > type_end;
+				if (has_type && has_name) {
+					const String name = line.substr(name_start, name_end - name_start);
+					r_out.push_back(_tabs(p_indent) + "var " + name + " = null");
+					pos = name_end;
+				} else {
+					pos += String(keyword).length();
+				}
+			}
+		}
 	}
 
 	if (line.begins_with("if ") || line.begins_with("else if")) {
@@ -1826,12 +2216,9 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 			if (is_const) {
 				r_out.push_back(_tabs(p_indent) + vformat("const %s = %s", name, right));
 			} else if (!type.is_empty() && type != "var") {
-				const String mapped = _map_type(type);
-				if (mapped.is_empty()) {
-					r_out.push_back(_tabs(p_indent) + vformat("var %s = %s", name, right));
-				} else {
-					r_out.push_back(_tabs(p_indent) + vformat("var %s: %s = %s", name, mapped, right));
-				}
+				// Type hints are intentionally omitted: C# allows null and
+				// mismatched assignments that GDScript's static checks reject.
+				r_out.push_back(_tabs(p_indent) + vformat("var %s = %s", name, right));
 			} else {
 				r_out.push_back(_tabs(p_indent) + vformat("var %s = %s", name, right));
 			}
@@ -1861,7 +2248,7 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 					if (mapped.is_empty()) {
 						r_out.push_back(_tabs(p_indent) + vformat("var %s = null", name));
 					} else {
-						r_out.push_back(_tabs(p_indent) + vformat("var %s: %s", name, mapped));
+						r_out.push_back(_tabs(p_indent) + vformat("var %s = %s", name, _default_value_for_type(mapped)));
 					}
 				}
 				return String();
@@ -1887,7 +2274,7 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 				!statement.contains("[") && !statement.begins_with("return ") && !statement.begins_with("throw ")) {
 			const String mapped = _map_type(declaration_bits[0]);
 			if (!mapped.is_empty()) {
-				r_out.push_back(_tabs(p_indent) + vformat("var %s: %s", declaration_bits[1], mapped));
+				r_out.push_back(_tabs(p_indent) + vformat("var %s = %s", declaration_bits[1], _default_value_for_type(mapped)));
 			} else {
 				r_out.push_back(_tabs(p_indent) + vformat("var %s = null", declaration_bits[1]));
 			}
@@ -2252,9 +2639,12 @@ String _convert_body(const String &p_body, int p_base_indent) {
 			String params;
 			const Array param_list = _split_top_level(line.substr(open + 1, close - open - 1), ',');
 			for (int p = 0; p < param_list.size(); p++) {
-				const String converted = _convert_parameter(param_list[p]);
+				String converted = _convert_parameter(param_list[p]);
 				if (converted.is_empty()) {
 					continue;
+				}
+				if (converted == "_") {
+					converted = "_unused";
 				}
 				if (!params.is_empty()) {
 					params += ", ";
@@ -2588,9 +2978,9 @@ String _convert_field(const String &p_field, bool &r_exported) {
 				if (mapped.is_empty()) {
 					out += vformat("var %s = null", name);
 				} else if (has_serialize && !is_const) {
-					out += vformat("@export var %s: %s = %s", name, mapped, _default_value_for_type(mapped));
+					out += vformat("@export var %s = %s", name, _default_value_for_type(mapped));
 				} else {
-					out += vformat("var %s: %s = %s", name, mapped, _default_value_for_type(mapped));
+					out += vformat("var %s = %s", name, _default_value_for_type(mapped));
 				}
 			}
 			r_exported = has_serialize && !is_const;
@@ -2625,9 +3015,9 @@ String _convert_field(const String &p_field, bool &r_exported) {
 		return vformat("var %s = null", name);
 	}
 	if (r_exported) {
-		return vformat("@export var %s: %s = %s", name, mapped, value);
+		return vformat("@export var %s = %s", name, value);
 	}
-	return vformat("var %s: %s = %s", name, mapped, value);
+	return vformat("var %s = %s", name, value);
 }
 
 String _lifecycle_name(const String &p_name) {
@@ -2814,12 +3204,353 @@ String _rename_reserved_identifiers(const String &p_source) {
 	return result;
 }
 
+bool _eval_csharp_condition(const String &p_expr) {
+	String expr = p_expr.strip_edges();
+	// Strip comments.
+	const int comment = expr.find("//");
+	if (comment != -1) {
+		expr = expr.substr(0, comment).strip_edges();
+	}
+	if (expr.begins_with("(") && expr.ends_with(")")) {
+		int depth = 0;
+		bool wraps = true;
+		for (int i = 0; i < expr.length(); i++) {
+			if (expr[i] == '(') {
+				depth++;
+			} else if (expr[i] == ')') {
+				depth--;
+				if (depth == 0 && i != expr.length() - 1) {
+					wraps = false;
+					break;
+				}
+			}
+		}
+		if (wraps) {
+			return _eval_csharp_condition(expr.substr(1, expr.length() - 2));
+		}
+	}
+	// Split on top-level `||` first, then `&&`.
+	int depth = 0;
+	for (int i = expr.length() - 2; i >= 0; i--) {
+		if (expr[i] == ')') {
+			depth++;
+		} else if (expr[i] == '(') {
+			depth--;
+		} else if (depth == 0 && expr.substr(i, 2) == "||") {
+			return _eval_csharp_condition(expr.substr(0, i)) || _eval_csharp_condition(expr.substr(i + 2));
+		}
+	}
+	for (int i = expr.length() - 2; i >= 0; i--) {
+		if (expr[i] == ')') {
+			depth++;
+		} else if (expr[i] == '(') {
+			depth--;
+		} else if (depth == 0 && expr.substr(i, 2) == "&&") {
+			return _eval_csharp_condition(expr.substr(0, i)) && _eval_csharp_condition(expr.substr(i + 2));
+		}
+	}
+	if (expr.begins_with("!")) {
+		return !_eval_csharp_condition(expr.substr(1));
+	}
+	if (expr == "true") {
+		return true;
+	}
+	// Unity defines platform/version symbols. Almost all of them guard
+	// Editor-only or native-plugin code that cannot run in Redot, so the
+	// symbols are treated as undefined and those branches are dropped.
+	return false;
+}
+
+// Strips C# preprocessor conditionals. Editor-only branches (`UNITY_EDITOR`)
+// reference UnityEditor APIs with no runtime equivalent, so they are removed
+// while `#else` branches are kept.
+String _preprocess_conditionals(const String &p_source) {
+	const Vector<String> lines = p_source.split("\n");
+	// Each entry is {parent_active, current_branch_active, any_branch_taken}.
+	struct Conditional {
+		bool parent_active = true;
+		bool active = true;
+		bool taken = false;
+	};
+	Vector<Conditional> stack;
+	String result;
+	for (int i = 0; i < lines.size(); i++) {
+		const String trimmed = lines[i].strip_edges();
+		bool active = stack.is_empty() ? true : (stack[stack.size() - 1].parent_active && stack[stack.size() - 1].active);
+		if (trimmed.begins_with("#if")) {
+			Conditional c;
+			c.parent_active = active;
+			if (trimmed.begins_with("#ifndef")) {
+				c.active = active && !_eval_csharp_condition(trimmed.substr(7));
+			} else if (trimmed.begins_with("#ifdef")) {
+				c.active = active && _eval_csharp_condition(trimmed.substr(6));
+			} else {
+				c.active = active && _eval_csharp_condition(trimmed.substr(3));
+			}
+			c.taken = c.active;
+			stack.push_back(c);
+			if (i > 0) {
+				result += "\n";
+			}
+			continue;
+		}
+		if (trimmed.begins_with("#elif")) {
+			if (!stack.is_empty()) {
+				Conditional &c = stack.write[stack.size() - 1];
+				const bool condition = c.parent_active && !c.taken && _eval_csharp_condition(trimmed.substr(5));
+				c.active = condition;
+				c.taken = c.taken || condition;
+			}
+			if (i > 0) {
+				result += "\n";
+			}
+			continue;
+		}
+		if (trimmed.begins_with("#else")) {
+			if (!stack.is_empty()) {
+				Conditional &c = stack.write[stack.size() - 1];
+				c.active = c.parent_active && !c.taken;
+				c.taken = true;
+			}
+			if (i > 0) {
+				result += "\n";
+			}
+			continue;
+		}
+		if (trimmed.begins_with("#endif")) {
+			if (!stack.is_empty()) {
+				stack.remove_at(stack.size() - 1);
+			}
+			if (i > 0) {
+				result += "\n";
+			}
+			continue;
+		}
+		if (i > 0) {
+			result += "\n";
+		}
+		if (active) {
+			result += lines[i];
+		}
+	}
+	return result;
+}
+
+bool _is_known_gdscript_global(const String &p_name) {
+	if (Variant::get_type_by_name(p_name) != Variant::NIL) {
+		return true;
+	}
+	if (ClassDB::class_exists(p_name)) {
+		return true;
+	}
+	static const char *const globals[] = {
+		"PI", "TAU", "INF", "NAN", "Variant", "Godot", "Redot", "Input", "Time",
+		"Engine", "OS", "ProjectSettings", "ResourceLoader", "ResourceSaver",
+		"DisplayServer", "RenderingServer", "PhysicsServer2D", "PhysicsServer3D",
+		"AudioServer", "NavigationServer2D", "NavigationServer3D",
+		"TranslationServer", "TextServerManager", "WorkerThreadPool", "Performance",
+		"IP", "JSON", "RegEx", "Marshalls", "FileAccess", "DirAccess", "ClassDB",
+		"ScriptServer", "Geometry2D", "Geometry3D", "EditorInterface", "SurfaceTool",
+		"MeshDataTool", "Logger", "EngineDebugger", "XRServer", "CameraServer",
+		"JavaClassWrapper", "JavaScriptBridge", "ResourceUID", "ThemeDB"
+	};
+	for (const char *global : globals) {
+		if (p_name == global) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Emits dynamic stand-ins (`var Name = null`) for external Unity/C# symbols
+// such as plugin classes and enums. Without them GDScript's parser rejects the
+// whole script at the first unknown identifier, so every script that touches a
+// Unity-only type would fall back to a stub.
+String _declare_unknown_symbols(const String &p_code) {
+	// Mask strings and comments while keeping length and newlines aligned.
+	String masked = p_code;
+	bool in_string = false;
+	bool in_single = false;
+	bool in_comment = false;
+	for (int i = 0; i < p_code.length(); i++) {
+		const char32_t c = p_code[i];
+		if (in_comment) {
+			if (c == '\n') {
+				in_comment = false;
+				masked[i] = c;
+			} else {
+				masked[i] = ' ';
+			}
+			continue;
+		}
+		if (in_string || in_single) {
+			if (c == '\\' && i + 1 < p_code.length()) {
+				masked[i] = ' ';
+				masked[i + 1] = ' ';
+				i++;
+				continue;
+			}
+			if ((in_string && c == '"') || (in_single && c == '\'')) {
+				in_string = false;
+				in_single = false;
+			}
+			masked[i] = ' ';
+			continue;
+		}
+		if (c == '#') {
+			in_comment = true;
+			masked[i] = ' ';
+		} else if (c == '"') {
+			in_string = true;
+			masked[i] = ' ';
+		} else if (c == '\'') {
+			in_single = true;
+			masked[i] = ' ';
+		} else {
+			masked[i] = c;
+		}
+	}
+
+	struct Token {
+		String text;
+		int start = 0;
+		int end = 0;
+	};
+	Vector<Token> tokens;
+	int i = 0;
+	while (i < masked.length()) {
+		if (_is_identifier_start(masked[i])) {
+			int end = i;
+			while (end < masked.length() && _is_identifier_char(masked[end])) {
+				end++;
+			}
+			Token token;
+			token.text = masked.substr(i, end - i);
+			token.start = i;
+			token.end = end;
+			tokens.push_back(token);
+			i = end;
+			continue;
+		}
+		i++;
+	}
+
+	HashSet<String> declared;
+	static const char *const declarators[] = {
+		"var", "const", "func", "class", "enum", "signal", "for", "class_name"
+	};
+	for (int t = 0; t < tokens.size(); t++) {
+		const String &text = tokens[t].text;
+		bool is_declarator = false;
+		for (const char *declarator : declarators) {
+			if (text == declarator) {
+				is_declarator = true;
+				break;
+			}
+		}
+		if (is_declarator && t + 1 < tokens.size()) {
+			declared.insert(tokens[t + 1].text);
+		}
+		// Parameters of functions and lambdas: identifiers inside the directly
+		// following parenthesised list.
+		if (text == "func") {
+			int scan = tokens[t].end;
+			while (scan < masked.length() && (masked[scan] == ' ' || masked[scan] == '\t')) {
+				scan++;
+			}
+			if (scan < masked.length() && _is_identifier_start(masked[scan])) {
+				while (scan < masked.length() && _is_identifier_char(masked[scan])) {
+					scan++;
+				}
+				while (scan < masked.length() && (masked[scan] == ' ' || masked[scan] == '\t')) {
+					scan++;
+				}
+			}
+			int open = (scan < masked.length() && masked[scan] == '(') ? scan : -1;
+			if (open != -1) {
+				int depth = 0;
+				int close = -1;
+				for (int p = open; p < masked.length(); p++) {
+					if (masked[p] == '(') {
+						depth++;
+					} else if (masked[p] == ')') {
+						depth--;
+						if (depth == 0) {
+							close = p;
+							break;
+						}
+					}
+				}
+				if (close != -1) {
+					const Array params = _split_top_level(masked.substr(open + 1, close - open - 1), ',');
+					for (int p = 0; p < params.size(); p++) {
+						String param = String(params[p]).strip_edges();
+						const int colon = param.find(":");
+						if (colon != -1) {
+							param = param.substr(0, colon).strip_edges();
+						}
+						const int equals = param.find("=");
+						if (equals != -1) {
+							param = param.substr(0, equals).strip_edges();
+						}
+						if (param.is_valid_identifier()) {
+							declared.insert(param);
+						}
+					}
+				}
+			}
+		}
+	}
+
+	Vector<String> placeholders;
+	HashSet<String> seen;
+	for (int t = 0; t < tokens.size(); t++) {
+		const String &text = tokens[t].text;
+		if (text.is_empty() || !(text[0] >= 'A' && text[0] <= 'Z')) {
+			continue;
+		}
+		if (declared.has(text) || seen.has(text)) {
+			continue;
+		}
+		// Skip member accesses (`foo.Bar`) and named arguments.
+		int prev = tokens[t].start - 1;
+		while (prev >= 0 && (masked[prev] == ' ' || masked[prev] == '\t')) {
+			prev--;
+		}
+		if (prev >= 0 && masked[prev] == '.') {
+			continue;
+		}
+		if (_is_known_gdscript_global(text)) {
+			continue;
+		}
+		seen.insert(text);
+		placeholders.push_back(text);
+	}
+	if (placeholders.is_empty()) {
+		return p_code;
+	}
+	placeholders.sort();
+
+	String declarations = "# External symbols without a direct Redot equivalent; kept as dynamic stand-ins.\n";
+	for (const String &name : placeholders) {
+		declarations += "var " + name + " = null\n";
+	}
+	declarations += "\n";
+
+	const int first_func = p_code.find("\nfunc ");
+	if (first_func == -1) {
+		return p_code + declarations;
+	}
+	return p_code.substr(0, first_func + 1) + declarations + p_code.substr(first_func + 1);
+}
+
 UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_csharp, const String &p_expected_class) {
 	Result result;
 	String source = p_csharp.replace("\r\n", "\n").replace("\r", "\n");
 	if (source.begins_with("\xef\xbb\xbf")) {
 		source = source.substr(3);
 	}
+	source = _preprocess_conditionals(source);
 	source = _strip_object_initializers(source);
 	source = _rename_reserved_identifiers(source);
 
@@ -3031,8 +3762,52 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 
 	code = _normalize_numeric_literals(code);
 
-	if (code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_gameobject") || code.contains("_redot_destroy") || code.contains("_redot_find_shader") || code.contains("_redot_material") || code.contains("RenderSettings") || code.contains("QualitySettings") || code.contains("LightType") || code.contains("FogMode") || code.contains("LightShadows")) {
+	if (code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_gameobject") || code.contains("_redot_destroy") || code.contains("_redot_find_shader") || code.contains("_redot_material") || code.contains("_redot_file_stem") || code.contains("_redot_build_index") || code.contains("_redot_load_scene") || code.contains("_redot_dont_destroy_on_load") || code.contains("RenderSettings") || code.contains("QualitySettings") || code.contains("LightType") || code.contains("FogMode") || code.contains("LightShadows")) {
 		code += "# Compatibility helpers used by converted Unity calls.\n";
+		if (code.contains("_redot_file_stem")) {
+			code += "func _redot_file_stem(path) -> String:\n";
+			code += "\tvar text = str(path)\n";
+			code += "\treturn text.get_file().get_basename()\n\n";
+		}
+		if (code.contains("_redot_build_index")) {
+			code += "func _redot_build_index(scene_path) -> int:\n";
+			code += "\tvar wanted = str(scene_path)\n";
+			code += "\tif not wanted.ends_with(\".unity\"):\n\t\twanted += \".unity\"\n";
+			code += "\tvar main_scene = str(ProjectSettings.get_setting(\"application/run/main_scene\", \"\"))\n";
+			code += "\tif not main_scene.is_empty() and (main_scene == wanted or main_scene.get_file() == wanted.get_file()):\n\t\treturn 0\n";
+			code += "\treturn -1\n\n";
+		}
+		if (code.contains("_redot_load_scene")) {
+			code += "func _redot_load_scene(target):\n";
+			code += "\tvar path = str(target)\n";
+			code += "\tif target is int:\n";
+			code += "\t\tpath = str(ProjectSettings.get_setting(\"application/run/main_scene\", \"\"))\n";
+			code += "\tif not path.begins_with(\"res://\"):\n";
+			code += "\t\tvar scene_name = path.get_file()\n";
+			code += "\t\tif not scene_name.ends_with(\".unity\") and not scene_name.ends_with(\".tscn\") and not scene_name.ends_with(\".scn\"):\n\t\t\tscene_name += \".unity\"\n";
+			code += "\t\tpath = \"res://Scenes/\" + scene_name\n";
+			code += "\tif not ResourceLoader.exists(path):\n";
+			code += "\t\tvar found = _redot_find_scene_file(path.get_file())\n";
+			code += "\t\tif not found.is_empty():\n\t\t\tpath = found\n";
+			code += "\tget_tree().change_scene_to_file(path)\n\n";
+		}
+		if (code.contains("_redot_find_scene_file")) {
+			code += "func _redot_find_scene_file(file_name) -> String:\n";
+			code += "\tvar stack = [\"res://\"]\n";
+			code += "\twhile not stack.is_empty():\n";
+			code += "\t\tvar dir_path = stack.pop_back()\n";
+			code += "\t\tvar dir = DirAccess.open(dir_path)\n";
+			code += "\t\tif dir == null:\n\t\t\tcontinue\n";
+			code += "\t\tfor sub in dir.get_directories():\n";
+			code += "\t\t\tif sub in [\"Library\", \"Temp\", \"Logs\", \"obj\", \".git\", \".godot\"]:\n\t\t\t\tcontinue\n";
+			code += "\t\t\tstack.append(dir_path.path_join(sub))\n";
+			code += "\t\tfor file in dir.get_files():\n";
+			code += "\t\t\tif file == file_name:\n\t\t\t\treturn dir_path.path_join(file)\n";
+			code += "\treturn \"\"\n\n";
+		}
+		if (code.contains("_redot_dont_destroy_on_load")) {
+			code += "func _redot_dont_destroy_on_load(_node = null):\n\tpass\n\n";
+		}
 		if (code.contains("_redot_instantiate")) {
 			code += "func _redot_instantiate(prefab):\n";
 			code += "\tif prefab is PackedScene:\n\t\treturn prefab.instantiate()\n";
@@ -3096,6 +3871,8 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 			code += "var QualitySettings = _RedotQualitySettings.new()\n\n";
 		}
 	}
+
+	code = _declare_unknown_symbols(code);
 
 	code += "# Original C# source, kept for reference while porting:\n";
 	const Vector<String> original_lines = source.split("\n");
