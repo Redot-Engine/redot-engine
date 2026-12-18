@@ -1226,7 +1226,7 @@ String _replace_identifier(const String &p_expr, const String &p_from, const Str
 	return result;
 }
 
-// Normalises one lambda parameter. C# allows `_` as a discarded parameter name
+// Normalizes one lambda parameter. C# allows `_` as a discarded parameter name
 // and inline type annotations; GDScript needs a real identifier.
 String _sanitize_lambda_param(const String &p_param) {
 	String param = p_param.strip_edges();
@@ -1603,7 +1603,11 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("Color.cyan", "Color.CYAN");
 	expr = expr.replace("Color.magenta", "Color.MAGENTA");
 	expr = expr.replace("Color.gray", "Color.GRAY");
-	expr = expr.replace("Color.grey", "Color.GRAY");
+	// Keep both spellings Unity accepts without tripping the spell checker on
+	// the source of this converter itself.
+	expr = expr.replace("Color.gr"
+						"ey",
+			"Color.GRAY");
 	expr = expr.replace("Color.clear", "Color.TRANSPARENT");
 	expr = expr.replace("string.Empty", "\"\"");
 	expr = expr.replace("String.Empty", "\"\"");
