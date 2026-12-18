@@ -1390,6 +1390,12 @@ String _rewrite_try_parse(const String &p_expr) {
 			if (pos == -1) {
 				break;
 			}
+			// `long.TryParse` also matches inside `ulong.TryParse`; require a
+			// token boundary before the type name.
+			if (pos > 0 && _is_identifier_char(expr[pos - 1])) {
+				pos += String(type_name).length();
+				continue;
+			}
 			const int open = pos + String(type_name).length() + String(".TryParse").length();
 			const int close = _find_matching_paren(expr, open);
 			if (close == -1) {
@@ -2444,8 +2450,17 @@ String _strip_object_initializers(const String &p_source) {
 						}
 					}
 					if (close < p_source.length()) {
-						out += p_source.substr(i, brace - i);
-						out += "()";
+						const String type_text = p_source.substr(i, brace - i);
+						const bool collection = type_text.contains("List<") || type_text.contains("HashSet<") ||
+								type_text.contains("Queue<") || type_text.contains("Stack<") ||
+								type_text.contains("IEnumerable<") || type_text.contains("IList<") ||
+								type_text.contains("Collection<");
+						if (collection) {
+							out += "[" + p_source.substr(brace + 1, close - brace - 1) + "]";
+						} else {
+							out += type_text;
+							out += "()";
+						}
 						i = close + 1;
 						continue;
 					}
@@ -3337,7 +3352,8 @@ String _preprocess_conditionals(const String &p_source) {
 }
 
 bool _is_known_gdscript_global(const String &p_name) {
-	if (Variant::get_type_by_name(p_name) != Variant::NIL) {
+	const Variant::Type type = Variant::get_type_by_name(p_name);
+	if (type != Variant::VARIANT_MAX && type != Variant::NIL) {
 		return true;
 	}
 	if (ClassDB::class_exists(p_name)) {
@@ -3366,6 +3382,60 @@ bool _is_known_gdscript_global(const String &p_name) {
 // such as plugin classes and enums. Without them GDScript's parser rejects the
 // whole script at the first unknown identifier, so every script that touches a
 // Unity-only type would fall back to a stub.
+// GDScript does not allow calling a Callable variable directly (`f()`); it must
+// be `f.call()`. C# code often stores local functions or lambdas in variables,
+// which the converter emits as `var f = func(...)`.
+String _fix_lambda_calls(const String &p_code) {
+	Vector<String> lambdas;
+	int pos = 0;
+	while (true) {
+		const int var_pos = p_code.find("var ", pos);
+		if (var_pos == -1) {
+			break;
+		}
+		int name_start = var_pos + 4;
+		int name_end = name_start;
+		while (name_end < p_code.length() && _is_identifier_char(p_code[name_end])) {
+			name_end++;
+		}
+		const String name = p_code.substr(name_start, name_end - name_start);
+		int after = name_end;
+		while (after < p_code.length() && p_code[after] == ' ') {
+			after++;
+		}
+		if (after < p_code.length() && p_code[after] == '=') {
+			after++;
+			while (after < p_code.length() && p_code[after] == ' ') {
+				after++;
+			}
+			if (p_code.substr(after, 4) == "func") {
+				if (!lambdas.has(name)) {
+					lambdas.push_back(name);
+				}
+			}
+		}
+		pos = name_end;
+	}
+	String code = p_code;
+	for (const String &name : lambdas) {
+		int search = 0;
+		while (true) {
+			const int call_pos = code.find(name + "(", search);
+			if (call_pos == -1) {
+				break;
+			}
+			// Skip member calls (`obj.name(`) and definitions.
+			if (call_pos > 0 && (_is_identifier_char(code[call_pos - 1]) || code[call_pos - 1] == '.')) {
+				search = call_pos + name.length();
+				continue;
+			}
+			code = code.substr(0, call_pos + name.length()) + ".call" + code.substr(call_pos + name.length());
+			search = call_pos + name.length() + 5;
+		}
+	}
+	return code;
+}
+
 String _declare_unknown_symbols(const String &p_code) {
 	// Mask strings and comments while keeping length and newlines aligned.
 	String masked = p_code;
@@ -3551,6 +3621,9 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		source = source.substr(3);
 	}
 	source = _preprocess_conditionals(source);
+	// C# collection types have direct GDScript equivalents; dropping the
+	// namespace early lets the normal `List<T>` conversions handle them.
+	source = source.replace("System.Collections.Generic.", "");
 	source = _strip_object_initializers(source);
 	source = _rename_reserved_identifiers(source);
 
@@ -3872,6 +3945,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		}
 	}
 
+	code = _fix_lambda_calls(code);
 	code = _declare_unknown_symbols(code);
 
 	code += "# Original C# source, kept for reference while porting:\n";
