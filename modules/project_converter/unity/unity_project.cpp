@@ -165,6 +165,28 @@ Error UnityProject::_read_project_version() {
 	return OK;
 }
 
+Error UnityProject::_read_project_name() {
+	const String path = root.path_join("ProjectSettings/ProjectSettings.asset");
+	if (!FileAccess::exists(path)) {
+		project_name = root.get_file();
+		return ERR_FILE_NOT_FOUND;
+	}
+	const String text = FileAccess::get_file_as_string(path);
+	const Vector<String> lines = text.replace("\r\n", "\n").split("\n");
+	for (const String &line : lines) {
+		const String trimmed = line.strip_edges();
+		if (trimmed.begins_with("productName:")) {
+			const String product = trimmed.substr(12).strip_edges().trim_prefix("\"").trim_suffix("\"");
+			if (!product.is_empty()) {
+				project_name = product;
+				return OK;
+			}
+		}
+	}
+	project_name = root.get_file();
+	return ERR_FILE_NOT_FOUND;
+}
+
 Error UnityProject::_read_build_settings() {
 	const String path = root.path_join("ProjectSettings/EditorBuildSettings.asset");
 	if (!FileAccess::exists(path)) {
@@ -216,6 +238,7 @@ Error UnityProject::scan(const String &p_root) {
 	build_scenes.clear();
 
 	_read_project_version();
+	_read_project_name();
 	_read_build_settings();
 
 	const String assets_dir = root.path_join("Assets");
@@ -223,6 +246,13 @@ Error UnityProject::scan(const String &p_root) {
 	if (err != OK) {
 		// A project without an Assets folder is not usable.
 		return err;
+	}
+	// Local (embedded) packages under `Packages/<name>/` are project-owned
+	// sources with `.meta` files and GUIDs just like `Assets/`. Registry
+	// packages live in `Library/PackageCache` and are intentionally skipped.
+	const String packages_dir = root.path_join("Packages");
+	if (DirAccess::dir_exists_absolute(packages_dir)) {
+		_scan_dir(packages_dir);
 	}
 
 	// Unity 6 folder `.meta` files no longer always contain `folderAsset: yes`,

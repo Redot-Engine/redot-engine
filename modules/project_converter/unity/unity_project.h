@@ -78,6 +78,7 @@ private:
 	Error _scan_dir(const String &p_dir);
 	Error _parse_meta(const String &p_meta_path);
 	Error _read_project_version();
+	Error _read_project_name();
 	Error _read_build_settings();
 
 protected:
