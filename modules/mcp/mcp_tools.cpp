@@ -441,16 +441,12 @@ static void _mark_instance_roots_editable(Node *p_target, Node *p_scene_root) {
 	}
 }
 
-// Returns true when p_target's presence in the scene is provided by an
-// inherited or instantiated base scene rather than added locally. Uses the
-// engine's own baseline discriminator - PropertyUtils::get_node_states_stack,
-// the same call PackedScene::_parse_node makes when packing: a non-empty
-// stack means the node resolves inside a base state at its current path, so
-// removing or moving it locally cannot remove it from the packed scene (the
-// format has no deletion directive) - the base reference re-provides it on
-// reload. Instance roots are excluded: their presence IS the local instance
-// reference, and removing/moving/renaming it operates on that reference and
-// persists.
+// Returns true when p_target is provided by an inherited or instantiated base
+// scene rather than added locally, using the engine's own baseline
+// discriminator: PropertyUtils::get_node_states_stack, the same call
+// PackedScene::_parse_node makes when packing. Nodes carrying their own
+// scene_file_path are instance roots and are excluded: operations on them act
+// on this scene's local instance reference.
 static bool _is_inherited_node(Node *p_target, Node *p_scene_root) {
 	if (!p_target->get_scene_file_path().is_empty()) {
 		return false;
@@ -639,9 +635,8 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		if (!target) {
 			result.set_error("Node not found");
 		} else if (property == "name" && _is_inherited_node(target, root)) {
-			// Renaming a base-provided node breaks the baseline lookup at pack
-			// time: the writer can no longer match it to its base entry, so the
-			// rename is saved as a second node instead of an override.
+			// The name is the identity key for baseline lookup; renaming a
+			// base-provided node cannot be expressed as an override.
 			result.set_error("Cannot rename node provided by base scene: " + node_path);
 		} else if (!_set_property(target, property, p_args.get("value", Variant()), set_error)) {
 			result.set_error(set_error);
@@ -708,10 +703,8 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		if (!node || !new_parent || node == root) {
 			result.set_error("Node not found or root");
 		} else if (_is_inherited_node(node, root)) {
-			// Moving a base-provided node out of its instance breaks the
-			// owner-chain baseline walk: pack then saves it as a new typed node
-			// while the base reference still provides the original, so reload
-			// yields a duplicate.
+			// A base-provided node's place in the tree is defined by its base
+			// scene; moving it cannot be expressed as an override.
 			result.set_error("Cannot reparent node provided by base scene: " + node_path);
 		} else {
 			node->get_parent()->remove_child(node);

@@ -90,11 +90,9 @@ public:
 	static void run_tests(const String &p_script_path);
 
 	/// Capture the uid= header of an existing resource file before saving it.
-	/// The text saver truncates the target file before querying the uid
-	/// callback, so the original uid cannot be recovered at that point; the
-	/// saver's uid callback returns this capture for the matching path
-	/// instead of generating a new one. Returns INVALID_ID when the file does
-	/// not exist or carries no uid header.
+	/// The saver's uid callback returns this capture for the matching path so
+	/// the saved file keeps its original uid. Returns INVALID_ID when the file
+	/// does not exist or carries no uid header.
 	static ResourceUID::ID capture_resource_header_uid(const String &p_res_path);
 
 	/// Register a uid generated during a save that just succeeded, so later
