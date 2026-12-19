@@ -474,6 +474,54 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Sync delta compression survives los
 	CHECK(_same_state(server, client));
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Ranged precision works with sync delta compression") {
+	for (int compress = 0; compress < 2; compress++) {
+		LoopbackWorld world(1);
+		world.endpoints[0].mp->set_sync_delta_compression(compress == 1);
+		Ref<SceneReplicationConfig> cfg = _make_wide_config();
+		const NodePath pos(".:position");
+		const NodePath rot(".:rotation");
+		cfg->property_set_precision(pos, SceneReplicationConfig::PRECISION_RANGED);
+		cfg->property_set_quantization_range(pos, Vector2(-64, 64));
+		cfg->property_set_quantization_bits(pos, 16);
+		cfg->property_set_precision(rot, SceneReplicationConfig::PRECISION_RANGED);
+		cfg->property_set_quantization_range(rot, Vector2(-Math::PI, Math::PI));
+		cfg->property_set_quantization_bits(rot, 12);
+		Node3D *server = world.add_synced(0, "Thing", cfg);
+		Node3D *client = world.add_synced(1, "Thing", cfg);
+		world.poll();
+
+		const real_t pos_err = 128.0 / 65535 + 1e-4;
+		const real_t rot_err = Math::TAU / 4095 + 1e-4;
+		uint32_t rng = 999;
+		auto next = [&rng]() {
+			rng = rng * 1664525u + 1013904223u;
+			return rng >> 8;
+		};
+		for (int t = 0; t < 200; t++) {
+			const uint32_t r = next();
+			server->set_position(Vector3((next() % 1000) * 0.1 - 50, 0.37 * (t % 9), 0));
+			if (r % 3 == 0) {
+				server->set_rotation(Vector3(0, (next() % 100) * 0.05 - 2.5, 0));
+			}
+			if (r % 7 == 0) {
+				server->set_scale(Vector3(1 + next() % 3, 1, 1));
+			}
+			world.endpoints[0].peer->drop_unreliable = next() % 4 == 0;
+			world.endpoints[1].peer->drop_unreliable = next() % 4 == 0;
+			world.poll(1);
+			if (!world.endpoints[0].peer->drop_unreliable) {
+				const Vector3 dp = (server->get_position() - client->get_position()).abs();
+				const Vector3 dr = (server->get_rotation() - client->get_rotation()).abs();
+				CHECK_MESSAGE(dp[dp.max_axis_index()] <= pos_err, vformat("Position off by %s at tick %d.", dp, t));
+				CHECK_MESSAGE(dr[dr.max_axis_index()] <= rot_err, vformat("Rotation off by %s at tick %d.", dr, t));
+				CHECK(server->get_scale() == client->get_scale());
+				CHECK(server->is_visible() == client->is_visible());
+			}
+		}
+	}
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Ping measures RTT and syncs network time") {
 	LoopbackWorld world(2);
 	world.poll(4);

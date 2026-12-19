@@ -56,6 +56,13 @@ public:
 	enum ReplicationPrecision {
 		PRECISION_FULL,
 		PRECISION_HALF,
+		PRECISION_RANGED,
+	};
+
+	struct QuantizeRange {
+		float min = -1024.0f;
+		float max = 1024.0f;
+		int bits = 16;
 	};
 
 	enum ReplicationInterpolation {
@@ -71,6 +78,7 @@ private:
 		ReplicationMode mode = REPLICATION_MODE_ALWAYS;
 		ReplicationPrecision precision = PRECISION_FULL;
 		ReplicationInterpolation interpolation = INTERPOLATION_NONE;
+		QuantizeRange range;
 
 		bool operator==(const ReplicationProperty &p_to) {
 			return name == p_to.name;
@@ -90,6 +98,9 @@ private:
 	Vector<int> spawn_precisions;
 	Vector<int> sync_precisions;
 	Vector<int> watch_precisions;
+	Vector<QuantizeRange> spawn_ranges;
+	Vector<QuantizeRange> sync_ranges;
+	Vector<QuantizeRange> watch_ranges;
 	Vector<int> sync_interpolations;
 	bool dirty = false;
 	bool sync_interpolated = false;
@@ -132,6 +143,11 @@ public:
 	ReplicationPrecision property_get_precision(const NodePath &p_path);
 	void property_set_precision(const NodePath &p_path, ReplicationPrecision p_precision);
 
+	Vector2 property_get_quantization_range(const NodePath &p_path);
+	void property_set_quantization_range(const NodePath &p_path, const Vector2 &p_range);
+	int property_get_quantization_bits(const NodePath &p_path);
+	void property_set_quantization_bits(const NodePath &p_path, int p_bits);
+
 	ReplicationInterpolation property_get_interpolation(const NodePath &p_path);
 	void property_set_interpolation(const NodePath &p_path, ReplicationInterpolation p_interpolation);
 
@@ -150,6 +166,10 @@ public:
 	const Vector<int> &get_spawn_precisions();
 	const Vector<int> &get_sync_precisions();
 	const Vector<int> &get_watch_precisions();
+
+	const Vector<QuantizeRange> &get_spawn_ranges();
+	const Vector<QuantizeRange> &get_sync_ranges();
+	const Vector<QuantizeRange> &get_watch_ranges();
 
 	SceneReplicationConfig() {}
 };

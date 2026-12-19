@@ -289,7 +289,7 @@ Error SceneReplicationInterface::on_replication_start(Object *p_obj, Variant p_c
 			Vector<Variant> vars;
 			vars.resize(props.size());
 			Error err = scfg->is_spawn_reduced_precision()
-					? MultiplayerSynchronizer::decode_state_quantized(vars, scfg->get_spawn_precisions().ptr(), pending_buffer, pending_buffer_size, consumed, false)
+					? MultiplayerSynchronizer::decode_state_quantized(vars, scfg->get_spawn_precisions().ptr(), pending_buffer, pending_buffer_size, consumed, false, nullptr, scfg->get_spawn_ranges().ptr())
 					: MultiplayerAPI::decode_and_decompress_variants(vars, pending_buffer, pending_buffer_size, consumed);
 			ERR_FAIL_COND_V(err, err);
 			if (consumed > 0) {
@@ -544,6 +544,7 @@ Error SceneReplicationInterface::_make_spawn_packet(Node *p_node, MultiplayerSpa
 	// Prepare spawn state.
 	List<NodePath> state_props;
 	Vector<int> state_precisions;
+	Vector<SceneReplicationConfig::QuantizeRange> state_ranges;
 	bool spawn_reduced = false;
 	List<uint32_t> sync_ids;
 	const HashSet<ObjectID> synchronizers = tnode->synchronizers;
@@ -559,8 +560,10 @@ Error SceneReplicationInterface::_make_spawn_packet(Node *p_node, MultiplayerSpa
 			state_props.push_back(prop);
 		}
 		const Vector<int> &sprec = scfg->get_spawn_precisions();
+		const Vector<SceneReplicationConfig::QuantizeRange> &sranges = scfg->get_spawn_ranges();
 		for (int i = 0; i < sprec.size(); i++) {
 			state_precisions.push_back(sprec[i]);
+			state_ranges.push_back(sranges[i]);
 		}
 		spawn_reduced |= scfg->is_spawn_reduced_precision();
 		// Ensure the synchronizer has an ID.
@@ -576,7 +579,7 @@ Error SceneReplicationInterface::_make_spawn_packet(Node *p_node, MultiplayerSpa
 		Error err = MultiplayerSynchronizer::get_state(state_props, p_node, state_vars, state_varp);
 		ERR_FAIL_COND_V_MSG(err != OK, err, "Unable to retrieve spawn state.");
 		err = spawn_reduced
-				? MultiplayerSynchronizer::encode_state_quantized(state_varp.ptrw(), state_precisions.ptr(), state_varp.size(), nullptr, state_size, false)
+				? MultiplayerSynchronizer::encode_state_quantized(state_varp.ptrw(), state_precisions.ptr(), state_varp.size(), nullptr, state_size, false, nullptr, state_ranges.ptr())
 				: MultiplayerAPI::encode_and_compress_variants(state_varp.ptrw(), state_varp.size(), nullptr, state_size);
 		ERR_FAIL_COND_V_MSG(err != OK, err, "Unable to encode spawn state.");
 	}
@@ -608,7 +611,7 @@ Error SceneReplicationInterface::_make_spawn_packet(Node *p_node, MultiplayerSpa
 	// Write state.
 	if (state_size) {
 		Error err = spawn_reduced
-				? MultiplayerSynchronizer::encode_state_quantized(state_varp.ptrw(), state_precisions.ptr(), state_varp.size(), &ptr[ofs], state_size, false)
+				? MultiplayerSynchronizer::encode_state_quantized(state_varp.ptrw(), state_precisions.ptr(), state_varp.size(), &ptr[ofs], state_size, false, nullptr, state_ranges.ptr())
 				: MultiplayerAPI::encode_and_compress_variants(state_varp.ptrw(), state_varp.size(), &ptr[ofs], state_size);
 		ERR_FAIL_COND_V(err, err);
 		ofs += state_size;
@@ -772,14 +775,17 @@ MultiplayerSynchronizer *SceneReplicationInterface::_find_synchronizer(int p_pee
 	return sync;
 }
 
-static bool _delta_precisions(SceneReplicationConfig *p_config, uint64_t p_indexes, Vector<int> &r_precisions) {
+static bool _delta_precisions(SceneReplicationConfig *p_config, uint64_t p_indexes, Vector<int> &r_precisions, Vector<SceneReplicationConfig::QuantizeRange> &r_ranges) {
 	const Vector<int> &watch = p_config->get_watch_precisions();
+	const Vector<SceneReplicationConfig::QuantizeRange> &ranges = p_config->get_watch_ranges();
 	r_precisions.clear();
+	r_ranges.clear();
 	bool reduced = false;
 	const int count = MIN(watch.size(), 64);
 	for (int i = 0; i < count; i++) {
 		if ((p_indexes & (1ULL << i)) != 0) {
 			r_precisions.push_back(watch[i]);
+			r_ranges.push_back(ranges[i]);
 			reduced |= watch[i] != SceneReplicationConfig::PRECISION_FULL;
 		}
 	}
@@ -803,20 +809,21 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_d
 	}
 	const Variant **vptr = varp.ptrw();
 	Vector<int> precisions;
+	Vector<SceneReplicationConfig::QuantizeRange> ranges;
 	bool reduced = false;
 	SceneReplicationConfig *cfg = p_sync->get_replication_config_ptr();
 	if (cfg->is_watch_reduced_precision()) {
-		reduced = _delta_precisions(cfg, p_indexes, precisions);
+		reduced = _delta_precisions(cfg, p_indexes, precisions, ranges);
 	}
 	int size = 0;
 	Error err = reduced
-			? MultiplayerSynchronizer::encode_state_quantized(vptr, precisions.ptr(), varp.size(), nullptr, size, false)
+			? MultiplayerSynchronizer::encode_state_quantized(vptr, precisions.ptr(), varp.size(), nullptr, size, false, nullptr, ranges.ptr())
 			: MultiplayerAPI::encode_and_compress_variants(vptr, varp.size(), nullptr, size);
 	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to encode delta state.");
 	es.data.resize(size);
 	if (size) {
 		err = reduced
-				? MultiplayerSynchronizer::encode_state_quantized(vptr, precisions.ptr(), varp.size(), es.data.ptrw(), size, false)
+				? MultiplayerSynchronizer::encode_state_quantized(vptr, precisions.ptr(), varp.size(), es.data.ptrw(), size, false, nullptr, ranges.ptr())
 				: MultiplayerAPI::encode_and_compress_variants(vptr, varp.size(), es.data.ptrw(), size);
 		ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to encode delta state.");
 	}
@@ -898,12 +905,13 @@ Error SceneReplicationInterface::on_delta_receive(int p_from, const uint8_t *p_b
 		int consumed = 0;
 		Error err;
 		Vector<int> precisions;
+		Vector<SceneReplicationConfig::QuantizeRange> ranges;
 		bool reduced = false;
 		if (sync->get_replication_config_ptr()->is_watch_reduced_precision()) {
-			reduced = _delta_precisions(sync->get_replication_config_ptr(), indexes, precisions);
+			reduced = _delta_precisions(sync->get_replication_config_ptr(), indexes, precisions, ranges);
 		}
 		if (reduced) {
-			err = MultiplayerSynchronizer::decode_state_quantized(vars, precisions.ptr(), p_buffer + ofs, size, consumed, false);
+			err = MultiplayerSynchronizer::decode_state_quantized(vars, precisions.ptr(), p_buffer + ofs, size, consumed, false, nullptr, ranges.ptr());
 		} else {
 			err = MultiplayerAPI::decode_and_decompress_variants(vars, p_buffer + ofs, size, consumed);
 		}
@@ -934,12 +942,13 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_s
 	Error err = MultiplayerSynchronizer::get_state(cfg->get_sync_properties(), p_node, vars, varp);
 	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to retrieve sync state.");
 	const int *precisions = cfg->is_sync_reduced_precision() ? cfg->get_sync_precisions().ptr() : nullptr;
+	const SceneReplicationConfig::QuantizeRange *ranges = cfg->get_sync_ranges().ptr();
 	int size = 0;
-	err = MultiplayerSynchronizer::encode_state_quantized(varp.ptrw(), precisions, varp.size(), nullptr, size, false);
+	err = MultiplayerSynchronizer::encode_state_quantized(varp.ptrw(), precisions, varp.size(), nullptr, size, false, nullptr, ranges);
 	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to encode sync state.");
 	es.data.resize(size);
 	es.offsets.resize(varp.size() + 1);
-	err = MultiplayerSynchronizer::encode_state_quantized(varp.ptrw(), precisions, varp.size(), es.data.ptrw(), size, false, es.offsets.ptr());
+	err = MultiplayerSynchronizer::encode_state_quantized(varp.ptrw(), precisions, varp.size(), es.data.ptrw(), size, false, es.offsets.ptr(), ranges);
 	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to encode sync state.");
 	es.valid = true;
 	es.history = nullptr;
@@ -1315,6 +1324,7 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 		}
 		const List<NodePath> &props = cfg->get_sync_properties();
 		const int *precisions = cfg->is_sync_reduced_precision() ? cfg->get_sync_precisions().ptr() : nullptr;
+		const SceneReplicationConfig::QuantizeRange *ranges = cfg->get_sync_ranges().ptr();
 		const uint8_t *state = &p_buffer[ofs];
 		int state_len = size;
 		if (is_delta_entry) {
@@ -1337,7 +1347,7 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 				int len;
 				if (mask[i / 8] & (1 << (i % 8))) {
 					ERR_FAIL_COND_V(pos >= int(size), ERR_INVALID_DATA);
-					Error derr = MultiplayerSynchronizer::decode_state_quantized(one, precisions ? &precisions[i] : nullptr, &state[pos], size - pos, len, false);
+					Error derr = MultiplayerSynchronizer::decode_state_quantized(one, precisions ? &precisions[i] : nullptr, &state[pos], size - pos, len, false, nullptr, &ranges[i]);
 					ERR_FAIL_COND_V(derr != OK, derr);
 					from = &state[pos];
 					pos += len;
@@ -1358,7 +1368,7 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 		LocalVector<int> offsets;
 		offsets.resize(props.size() + 1);
 		int consumed = 0;
-		Error err = MultiplayerSynchronizer::decode_state_quantized(vars, precisions, state, state_len, consumed, false, offsets.ptr());
+		Error err = MultiplayerSynchronizer::decode_state_quantized(vars, precisions, state, state_len, consumed, false, offsets.ptr(), ranges);
 		ERR_FAIL_COND_V(err, err);
 		ERR_FAIL_COND_V(consumed != state_len, ERR_INVALID_DATA);
 		if (has_seq) {

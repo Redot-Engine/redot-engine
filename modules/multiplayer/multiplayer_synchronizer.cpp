@@ -127,6 +127,100 @@ static Variant _floats_to_variant(Variant::Type p_type, const float *p_component
 	}
 }
 
+static int _ranged_bit_count(Variant::Type p_type, int p_bits) {
+	if (p_type == Variant::QUATERNION) {
+		return 2 + 3 * p_bits;
+	}
+	return _half_float_component_count(p_type) * p_bits;
+}
+
+static void _pack_bits(uint8_t *p_dst, int &r_bitpos, uint32_t p_value, int p_bits) {
+	for (int b = 0; b < p_bits; b++, r_bitpos++) {
+		if (p_value & (1u << b)) {
+			p_dst[r_bitpos >> 3] |= 1 << (r_bitpos & 7);
+		}
+	}
+}
+
+static uint32_t _unpack_bits(const uint8_t *p_src, int &r_bitpos, int p_bits) {
+	uint32_t v = 0;
+	for (int b = 0; b < p_bits; b++, r_bitpos++) {
+		if (p_src[r_bitpos >> 3] & (1 << (r_bitpos & 7))) {
+			v |= 1u << b;
+		}
+	}
+	return v;
+}
+
+static uint32_t _quantize(double p_value, double p_min, double p_max, int p_bits) {
+	const uint32_t steps = (1u << p_bits) - 1;
+	if (!(p_value > p_min)) {
+		return 0;
+	}
+	if (p_value >= p_max) {
+		return steps;
+	}
+	return (uint32_t)Math::round((p_value - p_min) / (p_max - p_min) * steps);
+}
+
+static double _dequantize(uint32_t p_q, double p_min, double p_max, int p_bits) {
+	const uint32_t steps = (1u << p_bits) - 1;
+	return p_min + (p_max - p_min) * ((double)p_q / steps);
+}
+
+static void _encode_ranged(const Variant &p_v, Variant::Type p_type, const SceneReplicationConfig::QuantizeRange &p_range, uint8_t *p_dst) {
+	int bitpos = 0;
+	if (p_type == Variant::QUATERNION) {
+		Quaternion q = p_v;
+		const real_t len = q.length();
+		q = len > 0 ? q / len : Quaternion();
+		real_t c[4] = { q.x, q.y, q.z, q.w };
+		int largest = 0;
+		for (int i = 1; i < 4; i++) {
+			if (Math::abs(c[i]) > Math::abs(c[largest])) {
+				largest = i;
+			}
+		}
+		const real_t sign = c[largest] < 0 ? -1 : 1;
+		_pack_bits(p_dst, bitpos, largest, 2);
+		for (int i = 0; i < 4; i++) {
+			if (i != largest) {
+				_pack_bits(p_dst, bitpos, _quantize(c[i] * sign, -Math::SQRT12, Math::SQRT12, p_range.bits), p_range.bits);
+			}
+		}
+		return;
+	}
+	float components[4];
+	_variant_to_floats(p_v, p_type, components);
+	const int nc = _half_float_component_count(p_type);
+	for (int i = 0; i < nc; i++) {
+		_pack_bits(p_dst, bitpos, _quantize(components[i], p_range.min, p_range.max, p_range.bits), p_range.bits);
+	}
+}
+
+static Variant _decode_ranged(Variant::Type p_type, const SceneReplicationConfig::QuantizeRange &p_range, const uint8_t *p_src) {
+	int bitpos = 0;
+	if (p_type == Variant::QUATERNION) {
+		const int largest = _unpack_bits(p_src, bitpos, 2);
+		real_t c[4];
+		real_t sum = 0;
+		for (int i = 0; i < 4; i++) {
+			if (i != largest) {
+				c[i] = _dequantize(_unpack_bits(p_src, bitpos, p_range.bits), -Math::SQRT12, Math::SQRT12, p_range.bits);
+				sum += c[i] * c[i];
+			}
+		}
+		c[largest] = Math::sqrt(MAX((real_t)0, 1 - sum));
+		return Quaternion(c[0], c[1], c[2], c[3]).normalized();
+	}
+	float components[4] = { 0, 0, 0, 0 };
+	const int nc = _half_float_component_count(p_type);
+	for (int i = 0; i < nc; i++) {
+		components[i] = _dequantize(_unpack_bits(p_src, bitpos, p_range.bits), p_range.min, p_range.max, p_range.bits);
+	}
+	return _floats_to_variant(p_type, components);
+}
+
 Object *MultiplayerSynchronizer::_get_prop_target(Object *p_obj, const NodePath &p_path) {
 	if (p_path.get_name_count() == 0) {
 		return p_obj;
@@ -495,13 +589,27 @@ Error MultiplayerSynchronizer::set_state(const List<NodePath> &p_properties, Obj
 	return OK;
 }
 
-Error MultiplayerSynchronizer::encode_state_quantized(const Variant **p_variants, const int *p_precisions, int p_count, uint8_t *p_buffer, int &r_len, bool p_allow_object_decoding, int *r_offsets) {
+Error MultiplayerSynchronizer::encode_state_quantized(const Variant **p_variants, const int *p_precisions, int p_count, uint8_t *p_buffer, int &r_len, bool p_allow_object_decoding, int *r_offsets, const SceneReplicationConfig::QuantizeRange *p_ranges) {
 	r_len = 0;
 	for (int i = 0; i < p_count; i++) {
 		if (r_offsets) {
 			r_offsets[i] = r_len;
 		}
 		const Variant &v = *p_variants[i];
+		if (p_precisions && p_ranges && p_precisions[i] == SceneReplicationConfig::PRECISION_RANGED) {
+			const Variant::Type type = v.get_type();
+			const int nbits = _ranged_bit_count(type, p_ranges[i].bits);
+			if (nbits > 0) {
+				const int nbytes = (nbits + 7) >> 3;
+				if (p_buffer) {
+					p_buffer[r_len] = (uint8_t)type;
+					memset(&p_buffer[r_len + 1], 0, nbytes);
+					_encode_ranged(v, type, p_ranges[i], &p_buffer[r_len + 1]);
+				}
+				r_len += 1 + nbytes;
+				continue;
+			}
+		}
 		if (p_precisions && p_precisions[i] == SceneReplicationConfig::PRECISION_HALF) {
 			const Variant::Type type = v.get_type();
 			const int nc = _half_float_component_count(type);
@@ -533,13 +641,24 @@ Error MultiplayerSynchronizer::encode_state_quantized(const Variant **p_variants
 	return OK;
 }
 
-Error MultiplayerSynchronizer::decode_state_quantized(Vector<Variant> &r_variants, const int *p_precisions, const uint8_t *p_buffer, int p_len, int &r_len, bool p_allow_object_decoding, int *r_offsets) {
+Error MultiplayerSynchronizer::decode_state_quantized(Vector<Variant> &r_variants, const int *p_precisions, const uint8_t *p_buffer, int p_len, int &r_len, bool p_allow_object_decoding, int *r_offsets, const SceneReplicationConfig::QuantizeRange *p_ranges) {
 	r_len = 0;
 	const int count = r_variants.size();
 	for (int i = 0; i < count; i++) {
 		ERR_FAIL_COND_V(r_len >= p_len, ERR_INVALID_DATA);
 		if (r_offsets) {
 			r_offsets[i] = r_len;
+		}
+		if (p_precisions && p_ranges && p_precisions[i] == SceneReplicationConfig::PRECISION_RANGED) {
+			const Variant::Type type = (Variant::Type)(p_buffer[r_len] & 0x3F);
+			const int nbits = _ranged_bit_count(type, p_ranges[i].bits);
+			if (nbits > 0) {
+				const int nbytes = (nbits + 7) >> 3;
+				ERR_FAIL_COND_V(r_len + 1 + nbytes > p_len, ERR_INVALID_DATA);
+				r_variants.write[i] = _decode_ranged(type, p_ranges[i], &p_buffer[r_len + 1]);
+				r_len += 1 + nbytes;
+				continue;
+			}
 		}
 		if (p_precisions && p_precisions[i] == SceneReplicationConfig::PRECISION_HALF) {
 			const Variant::Type type = (Variant::Type)(p_buffer[r_len] & 0x3F);

@@ -491,6 +491,8 @@ void ReplicationEditor::_dialog_closed(bool p_confirmed) {
 		SceneReplicationConfig::ReplicationMode mode = config->property_get_replication_mode(prop);
 		SceneReplicationConfig::ReplicationPrecision precision = config->property_get_precision(prop);
 		SceneReplicationConfig::ReplicationInterpolation interpolation = config->property_get_interpolation(prop);
+		Vector2 quantization_range = config->property_get_quantization_range(prop);
+		int quantization_bits = config->property_get_quantization_bits(prop);
 		EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 		undo_redo->create_action(TTR("Remove Property"));
 		undo_redo->add_do_method(config.ptr(), "remove_property", prop);
@@ -498,6 +500,8 @@ void ReplicationEditor::_dialog_closed(bool p_confirmed) {
 		undo_redo->add_undo_method(config.ptr(), "property_set_spawn", prop, spawn);
 		undo_redo->add_undo_method(config.ptr(), "property_set_replication_mode", prop, mode);
 		undo_redo->add_undo_method(config.ptr(), "property_set_precision", prop, precision);
+		undo_redo->add_undo_method(config.ptr(), "property_set_quantization_range", prop, quantization_range);
+		undo_redo->add_undo_method(config.ptr(), "property_set_quantization_bits", prop, quantization_bits);
 		undo_redo->add_undo_method(config.ptr(), "property_set_interpolation", prop, interpolation);
 		undo_redo->add_do_method(this, "_update_config");
 		undo_redo->add_undo_method(this, "_update_config");
@@ -626,8 +630,8 @@ void ReplicationEditor::_add_property(const NodePath &p_property, bool p_spawn, 
 	item->set_editable(2, true);
 	item->set_text_alignment(3, HORIZONTAL_ALIGNMENT_CENTER);
 	item->set_cell_mode(3, TreeItem::CELL_MODE_RANGE);
-	item->set_range_config(3, 0, 1, 1);
-	item->set_text(3, TTR("Full", "Replication Precision") + "," + TTR("Half", "Replication Precision"));
+	item->set_range_config(3, 0, 2, 1);
+	item->set_text(3, TTR("Full", "Replication Precision") + "," + TTR("Half", "Replication Precision") + "," + TTR("Ranged", "Replication Precision"));
 	item->set_range(3, (int)p_precision);
 	item->set_editable(3, true);
 	item->set_text_alignment(4, HORIZONTAL_ALIGNMENT_CENTER);

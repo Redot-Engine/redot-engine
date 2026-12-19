@@ -51,6 +51,20 @@
 				Returns the wire precision used for the property identified by the given [param path]. See [enum ReplicationPrecision].
 			</description>
 		</method>
+		<method name="property_get_quantization_bits">
+			<return type="int" />
+			<param index="0" name="path" type="NodePath" />
+			<description>
+				Returns the number of bits per component used when the property identified by the given [param path] uses [constant PRECISION_RANGED].
+			</description>
+		</method>
+		<method name="property_get_quantization_range">
+			<return type="Vector2" />
+			<param index="0" name="path" type="NodePath" />
+			<description>
+				Returns the [code](min, max)[/code] range used when the property identified by the given [param path] uses [constant PRECISION_RANGED].
+			</description>
+		</method>
 		<method name="property_get_replication_mode">
 			<return type="int" enum="SceneReplicationConfig.ReplicationMode" />
 			<param index="0" name="path" type="NodePath" />
@@ -93,6 +107,22 @@
 			<param index="1" name="precision" type="int" enum="SceneReplicationConfig.ReplicationPrecision" />
 			<description>
 				Sets the wire precision used for the property identified by the given [param path]. See [enum ReplicationPrecision]. Both peers must use the same configuration.
+			</description>
+		</method>
+		<method name="property_set_quantization_bits">
+			<return type="void" />
+			<param index="0" name="path" type="NodePath" />
+			<param index="1" name="bits" type="int" />
+			<description>
+				Sets the number of bits per component (1 to 30) used when the property identified by the given [param path] uses [constant PRECISION_RANGED]. Defaults to [code]16[/code]. Both peers must use the same configuration.
+			</description>
+		</method>
+		<method name="property_set_quantization_range">
+			<return type="void" />
+			<param index="0" name="path" type="NodePath" />
+			<param index="1" name="range" type="Vector2" />
+			<description>
+				Sets the [code](min, max)[/code] range used when the property identified by the given [param path] uses [constant PRECISION_RANGED]. Values outside the range are clamped. Defaults to [code](-1024, 1024)[/code]. Ignored for [Quaternion]. Both peers must use the same configuration.
 			</description>
 		</method>
 		<method name="property_set_replication_mode">
@@ -150,6 +180,9 @@
 		</constant>
 		<constant name="PRECISION_HALF" value="1" enum="ReplicationPrecision">
 			Replicate the given property using half-precision (16-bit) floats to save bandwidth. Applies to [float], [Vector2], [Vector3], [Vector4], [Quaternion] and [Color]; other types fall back to full precision. Reduces range and precision, so it is best suited to values that tolerate small errors (positions on modest maps, velocities, rotations, colors). Both peers must use the same configuration.
+		</constant>
+		<constant name="PRECISION_RANGED" value="2" enum="ReplicationPrecision">
+			Replicate the given property as fixed-point values packed into the number of bits set with [method property_set_quantization_bits], spread evenly over the range set with [method property_set_quantization_range]. The maximum error is half of [code](max - min) / (2^bits - 1)[/code] and does not depend on magnitude. Applies to [float], [Vector2], [Vector3], [Vector4] and [Color]. [Quaternion] uses smallest-three encoding with the given bits per component and ignores the range. Other types fall back to full precision. Both peers must use the same configuration.
 		</constant>
 		<constant name="INTERPOLATION_NONE" value="0" enum="ReplicationInterpolation">
 			Apply received values immediately. This is the default.
