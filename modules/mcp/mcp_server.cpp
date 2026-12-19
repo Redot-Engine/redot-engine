@@ -106,13 +106,32 @@ static ResourceUID::ID _mcp_resource_saver_get_resource_id_for_path(const String
 	return ResourceUID::INVALID_ID;
 }
 
-void MCPServer::capture_resource_header_uid(const String &p_res_path) {
+ResourceUID::ID MCPServer::capture_resource_header_uid(const String &p_res_path) {
 	ResourceUID::ID uid = ResourceLoader::get_resource_uid(p_res_path);
 	String local_path = ProjectSettings::get_singleton()->localize_path(p_res_path);
 
 	MutexLock lock(_mcp_captured_uid_mutex);
 	_mcp_captured_uid_path = local_path;
 	_mcp_captured_uid = uid; // INVALID_ID when the file is missing or carries no uid header.
+	return uid;
+}
+
+void MCPServer::register_generated_uid_after_save(const String &p_res_path, ResourceUID::ID p_captured_uid) {
+	if (p_captured_uid != ResourceUID::INVALID_ID) {
+		return; // Overwrite kept the file's original uid; nothing new was generated.
+	}
+	String local_path = ProjectSettings::get_singleton()->localize_path(p_res_path);
+	ResourceUID::ID written = ResourceLoader::get_resource_uid(local_path);
+	if (written == ResourceUID::INVALID_ID || ResourceUID::get_singleton()->has_id(written)) {
+		return;
+	}
+	// create_id_for_path() allocates a uid without registering it, so the
+	// registry's uniqueness check cannot see ids generated through MCP saves:
+	// two paths that seed identically (e.g. differing only in case) would
+	// receive the same uid. Register the uid actually written so the next
+	// generation avoids it. Keyed on the localized res:// form, matching the
+	// capture stash.
+	ResourceUID::get_singleton()->add_id(written, local_path);
 }
 
 MCPServer::MCPServer() {

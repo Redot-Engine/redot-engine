@@ -46,6 +46,7 @@
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/io/resource_uid.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "core/os/keyboard.h"
@@ -476,12 +477,13 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		Ref<PackedScene> new_scene;
 		new_scene.instantiate();
 		new_scene->pack(root_node);
-		MCPServer::capture_resource_header_uid(normalized_scene);
+		ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized_scene);
 		Error err = ResourceSaver::save(new_scene, normalized_scene);
 		memdelete(root_node);
 		if (err != OK) {
 			result.set_error("Failed to save scene: " + itos(err));
 		} else {
+			MCPServer::register_generated_uid_after_save(normalized_scene, captured_uid);
 			result.add_text("Scene created: " + normalized_scene);
 		}
 		return result;
@@ -695,8 +697,11 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		if (new_scene.is_valid()) {
 			Error err = new_scene->pack(root);
 			if (err == OK) {
-				MCPServer::capture_resource_header_uid(normalized_scene);
+				ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized_scene);
 				err = ResourceSaver::save(new_scene, normalized_scene);
+				if (err == OK) {
+					MCPServer::register_generated_uid_after_save(normalized_scene, captured_uid);
+				}
 			}
 			if (err != OK) {
 				result.set_error("Failed to save scene: " + itos(err));
@@ -749,11 +754,12 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			}
 			result.set_error("Invalid resource type");
 		} else {
-			MCPServer::capture_resource_header_uid(normalized);
+			ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized);
 			Error err = ResourceSaver::save(res, normalized);
 			if (err != OK) {
 				result.set_error("Failed to save resource: " + itos(err));
 			} else {
+				MCPServer::register_generated_uid_after_save(normalized, captured_uid);
 				result.add_text("Created resource at " + normalized);
 			}
 		}
@@ -783,11 +789,12 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			result.set_error(set_error);
 			return result;
 		}
-		MCPServer::capture_resource_header_uid(normalized);
+		ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized);
 		Error err = ResourceSaver::save(res, normalized);
 		if (err != OK) {
 			result.set_error("Failed to save modified resource: " + itos(err));
 		} else {
+			MCPServer::register_generated_uid_after_save(normalized, captured_uid);
 			result.add_text("Modified resource");
 		}
 	} else if (action == "duplicate") {
@@ -799,11 +806,12 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 		} else {
 			Ref<Resource> copy = res->duplicate();
 			String normalized_np = normalize_path(np);
-			MCPServer::capture_resource_header_uid(normalized_np);
+			ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized_np);
 			Error err = ResourceSaver::save(copy, normalized_np);
 			if (err != OK) {
 				result.set_error("Failed to save duplicated resource: " + itos(err));
 			} else {
+				MCPServer::register_generated_uid_after_save(normalized_np, captured_uid);
 				result.add_text("Duplicated resource");
 			}
 		}

@@ -40,6 +40,7 @@
 
 #include "mcp_protocol.h"
 
+#include "core/io/resource_uid.h"
 #include "core/object/class_db.h"
 #include "core/os/mutex.h"
 #include "core/os/os.h"
@@ -92,9 +93,18 @@ public:
 	/// The text saver truncates the target file before querying the uid
 	/// callback, so the original uid cannot be recovered at that point; the
 	/// saver's uid callback returns this capture for the matching path
-	/// instead of generating a new one. No-op (stores INVALID_ID) when the
-	/// file does not exist or carries no uid header.
-	static void capture_resource_header_uid(const String &p_res_path);
+	/// instead of generating a new one. Returns INVALID_ID when the file does
+	/// not exist or carries no uid header.
+	static ResourceUID::ID capture_resource_header_uid(const String &p_res_path);
+
+	/// Register a uid generated during a save that just succeeded, so later
+	/// saves see it as taken: ResourceUID's uniqueness check only consults
+	/// registered ids, and create_id_for_path() allocates without registering.
+	/// p_captured_uid is the value capture_resource_header_uid() returned for
+	/// this save; when valid, the file kept its original uid (overwrite) and
+	/// nothing new was generated. Call after a successful ResourceSaver::save
+	/// and before the next save allocates another uid.
+	static void register_generated_uid_after_save(const String &p_res_path, ResourceUID::ID p_captured_uid);
 
 	/// Check if server is running
 	bool is_running() const { return running; }
