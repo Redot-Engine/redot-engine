@@ -303,6 +303,56 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Snapshot interpolation buffers and 
 	CHECK(client->get_position().is_equal_approx(Vector3(10, 0, 0)));
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Bandwidth limit sends by accumulated priority") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const float priorities[3] = { 4, 1, 1 };
+	Node3D *server[3];
+	Node3D *client[3];
+	for (int i = 0; i < 3; i++) {
+		server[i] = world.add_synced(0, vformat("N%d", i), cfg);
+		client[i] = world.add_synced(1, vformat("N%d", i), cfg);
+		Object::cast_to<MultiplayerSynchronizer>(server[i]->get_node(NodePath("Sync")))->set_replication_priority(priorities[i]);
+	}
+	world.poll();
+
+	const int limit = 2000;
+	world.endpoints[0].mp->set_sync_bandwidth_limit(limit);
+	const uint64_t bytes_before = world.endpoints[0].peer->bytes_sent;
+	const uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+	int updates[3] = { 0, 0, 0 };
+	for (int tick = 1; tick <= 120; tick++) {
+		for (int i = 0; i < 3; i++) {
+			server[i]->set_position(Vector3(tick, 0, 0));
+		}
+		world.poll(1);
+		for (int i = 0; i < 3; i++) {
+			if (client[i]->get_position().x == tick) {
+				updates[i]++;
+			}
+		}
+		OS::get_singleton()->delay_usec(2000);
+	}
+	const double elapsed = (OS::get_singleton()->get_ticks_usec() - t0) / 1000000.0;
+	const uint64_t sent = world.endpoints[0].peer->bytes_sent - bytes_before;
+
+	CHECK_MESSAGE(updates[0] + updates[1] + updates[2] < 120, "Budget must throttle sends.");
+	CHECK_MESSAGE(updates[1] > 0, "Low priority must not starve.");
+	CHECK_MESSAGE(updates[2] > 0, "Low priority must not starve.");
+	CHECK_MESSAGE(updates[0] > 2 * updates[1], "Higher priority must be sent more often.");
+	CHECK_MESSAGE(updates[0] > 2 * updates[2], "Higher priority must be sent more often.");
+	CHECK_MESSAGE(sent < limit * elapsed + 600, vformat("Sent %d bytes in %.3f s over a %d B/s budget.", (int64_t)sent, elapsed, limit));
+
+	world.endpoints[0].mp->set_sync_bandwidth_limit(0);
+	for (int i = 0; i < 3; i++) {
+		server[i]->set_position(Vector3(-1, 0, 0));
+	}
+	world.poll(1);
+	for (int i = 0; i < 3; i++) {
+		CHECK_MESSAGE(client[i]->get_position().x == -1, "No limit sends everything every tick.");
+	}
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Ping measures RTT and syncs network time") {
 	LoopbackWorld world(2);
 	world.poll(4);

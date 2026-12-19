@@ -89,6 +89,7 @@ private:
 	bool sender_clock_valid = false;
 
 	real_t relevancy_radius = 0;
+	float replication_priority = 1.0;
 	HashSet<int> relevant_peers;
 
 	bool _is_relevant_to(int p_peer);
@@ -119,6 +120,8 @@ public:
 
 	void set_relevancy_radius(real_t p_radius);
 	real_t get_relevancy_radius() const;
+	void set_replication_priority(float p_priority);
+	float get_replication_priority() const { return replication_priority; }
 
 	void reset();
 	Node *get_root_node();
@@ -156,6 +159,8 @@ public:
 	VisibilityUpdateMode get_visibility_update_mode() const;
 
 	List<Variant> get_delta_state(uint64_t p_cur_usec, uint64_t p_last_usec, uint64_t &r_indexes);
+	uint64_t get_delta_indexes(uint64_t p_cur_usec, uint64_t p_last_usec);
+	const Variant &get_watch_value(int p_index) const { return watchers[p_index].value; }
 	List<NodePath> get_delta_properties(uint64_t p_indexes);
 	SceneReplicationConfig *get_replication_config_ptr() const;
 

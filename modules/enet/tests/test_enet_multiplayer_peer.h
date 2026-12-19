@@ -1,0 +1,261 @@
+/**************************************************************************/
+/*  test_enet_multiplayer_peer.h                                          */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             REDOT ENGINE                               */
+/*                        https://redotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2024-present Redot Engine contributors                   */
+/*                                          (see REDOT_AUTHORS.md)        */
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "tests/test_macros.h"
+
+#include "../enet_multiplayer_peer.h"
+
+#include "core/object/message_queue.h"
+#include "core/os/os.h"
+
+namespace TestENetMultiplayerPeer {
+
+struct ENetTestWorld {
+	Ref<ENetMultiplayerPeer> server;
+	Vector<Ref<ENetMultiplayerPeer>> clients;
+	Vector<int> client_ids;
+
+	void poll_all() {
+		server->poll();
+		for (Ref<ENetMultiplayerPeer> &c : clients) {
+			c->poll();
+		}
+		if (MessageQueue::get_singleton()) {
+			MessageQueue::get_singleton()->flush();
+		}
+	}
+
+	bool start(int p_clients) {
+		server.instantiate();
+		server->set_bind_ip(IPAddress("127.0.0.1"));
+		int port = 0;
+		for (int i = 0; i < 20; i++) {
+			int candidate = 30000 + (int)(OS::get_singleton()->get_ticks_usec() % 20000) + i;
+			if (server->create_server(candidate, p_clients) == OK) {
+				port = candidate;
+				break;
+			}
+		}
+		if (port == 0) {
+			return false;
+		}
+		for (int i = 0; i < p_clients; i++) {
+			Ref<ENetMultiplayerPeer> c;
+			c.instantiate();
+			if (c->create_client("127.0.0.1", port) != OK) {
+				return false;
+			}
+			clients.push_back(c);
+			client_ids.push_back(c->get_unique_id());
+		}
+		uint64_t deadline = OS::get_singleton()->get_ticks_msec() + 5000;
+		while (OS::get_singleton()->get_ticks_msec() < deadline) {
+			poll_all();
+			bool all = true;
+			for (Ref<ENetMultiplayerPeer> &c : clients) {
+				all = all && c->get_connection_status() == MultiplayerPeer::CONNECTION_CONNECTED;
+			}
+			if (all) {
+				// Let the server finish processing the connect events.
+				for (int i = 0; i < 10; i++) {
+					poll_all();
+					OS::get_singleton()->delay_usec(1000);
+				}
+				return true;
+			}
+			OS::get_singleton()->delay_usec(1000);
+		}
+		return false;
+	}
+
+	void stop() {
+		for (Ref<ENetMultiplayerPeer> &c : clients) {
+			c->close();
+		}
+		if (server.is_valid()) {
+			server->close();
+		}
+		if (MessageQueue::get_singleton()) {
+			MessageQueue::get_singleton()->flush();
+		}
+	}
+};
+
+static Vector<PackedByteArray> _receive(Ref<ENetMultiplayerPeer> p_peer, ENetTestWorld &p_world, int p_count) {
+	Vector<PackedByteArray> out;
+	uint64_t deadline = OS::get_singleton()->get_ticks_msec() + 2000;
+	while (out.size() < p_count && OS::get_singleton()->get_ticks_msec() < deadline) {
+		p_world.poll_all();
+		while (p_peer->get_available_packet_count() > 0) {
+			const uint8_t *buf = nullptr;
+			int len = 0;
+			p_peer->get_packet(&buf, len);
+			PackedByteArray pkt;
+			pkt.resize(len);
+			memcpy(pkt.ptrw(), buf, len);
+			out.push_back(pkt);
+		}
+		OS::get_singleton()->delay_usec(500);
+	}
+	return out;
+}
+
+static Error _put(Ref<ENetMultiplayerPeer> p_peer, const PackedByteArray &p_data) {
+	return p_peer->put_packet(p_data.ptr(), p_data.size());
+}
+
+static PackedByteArray _make_packet(int p_tag, int p_size) {
+	PackedByteArray p;
+	p.resize(p_size);
+	for (int i = 0; i < p_size; i++) {
+		p.write[i] = (uint8_t)(p_tag + i);
+	}
+	return p;
+}
+
+TEST_CASE("[Network][ENet][SceneTree] Reliable packets arrive in order both ways") {
+	ENetTestWorld w;
+	REQUIRE(w.start(2));
+
+	w.server->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
+	w.server->set_target_peer(w.client_ids[1]);
+	for (int i = 0; i < 5; i++) {
+		CHECK(_put(w.server, _make_packet(i, 64)) == OK);
+	}
+	w.clients[0]->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
+	w.clients[0]->set_target_peer(1);
+	for (int i = 0; i < 3; i++) {
+		CHECK(_put(w.clients[0], _make_packet(100 + i, 32)) == OK);
+	}
+
+	Vector<PackedByteArray> to_client = _receive(w.clients[1], w, 5);
+	REQUIRE(to_client.size() == 5);
+	for (int i = 0; i < 5; i++) {
+		CHECK(to_client[i] == _make_packet(i, 64));
+	}
+	CHECK(w.clients[0]->get_available_packet_count() == 0);
+
+	Vector<PackedByteArray> to_server = _receive(w.server, w, 3);
+	REQUIRE(to_server.size() == 3);
+	for (int i = 0; i < 3; i++) {
+		CHECK(to_server[i] == _make_packet(100 + i, 32));
+	}
+	w.stop();
+}
+
+TEST_CASE("[Network][ENet][SceneTree] Broadcast and exclusion") {
+	ENetTestWorld w;
+	REQUIRE(w.start(3));
+
+	w.server->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
+	w.server->set_target_peer(0);
+	CHECK(_put(w.server, _make_packet(7, 16)) == OK);
+	w.server->set_target_peer(-w.client_ids[2]);
+	CHECK(_put(w.server, _make_packet(9, 16)) == OK);
+
+	for (int i = 0; i < 2; i++) {
+		Vector<PackedByteArray> got = _receive(w.clients[i], w, 2);
+		REQUIRE(got.size() == 2);
+		CHECK(got[0] == _make_packet(7, 16));
+		CHECK(got[1] == _make_packet(9, 16));
+	}
+	Vector<PackedByteArray> excluded = _receive(w.clients[2], w, 2);
+	REQUIRE(excluded.size() == 1);
+	CHECK(excluded[0] == _make_packet(7, 16));
+	w.stop();
+}
+
+TEST_CASE("[Network][ENet][SceneTree] Packets sent in one frame share datagrams") {
+	ENetTestWorld w;
+	REQUIRE(w.start(1));
+
+	w.server->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_UNRELIABLE);
+	w.server->set_target_peer(w.client_ids[0]);
+	w.server->get_host()->pop_statistic(ENetConnection::HOST_TOTAL_SENT_PACKETS);
+	for (int i = 0; i < 8; i++) {
+		CHECK(_put(w.server, _make_packet(i, 40)) == OK);
+	}
+	MessageQueue::get_singleton()->flush();
+	CHECK(w.server->get_host()->pop_statistic(ENetConnection::HOST_TOTAL_SENT_PACKETS) == 1);
+
+	Vector<PackedByteArray> got = _receive(w.clients[0], w, 8);
+	REQUIRE(got.size() == 8);
+	for (int i = 0; i < 8; i++) {
+		CHECK(got[i] == _make_packet(i, 40));
+	}
+	w.stop();
+}
+
+TEST_CASE("[Network][ENet][SceneTree][Benchmark] Server send cost per frame" * doctest::skip(true)) {
+	const int CLIENTS = 32;
+	const int FRAMES = 300;
+	const int PACKETS_PER_PEER = 4;
+	ENetTestWorld w;
+	REQUIRE(w.start(CLIENTS));
+
+	PackedByteArray payload = _make_packet(1, 120);
+	w.server->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_UNRELIABLE);
+	w.server->get_host()->pop_statistic(ENetConnection::HOST_TOTAL_SENT_PACKETS);
+
+	uint64_t send_usec = 0;
+	double datagrams = 0;
+	for (int f = 0; f < FRAMES; f++) {
+		uint64_t t0 = OS::get_singleton()->get_ticks_usec();
+		for (int c = 0; c < CLIENTS; c++) {
+			w.server->set_target_peer(w.client_ids[c]);
+			for (int p = 0; p < PACKETS_PER_PEER; p++) {
+				_put(w.server, payload);
+			}
+		}
+		MessageQueue::get_singleton()->flush();
+		send_usec += OS::get_singleton()->get_ticks_usec() - t0;
+		datagrams += w.server->get_host()->pop_statistic(ENetConnection::HOST_TOTAL_SENT_PACKETS);
+
+		for (Ref<ENetMultiplayerPeer> &c : w.clients) {
+			c->poll();
+			while (c->get_available_packet_count() > 0) {
+				const uint8_t *buf;
+				int len;
+				c->get_packet(&buf, len);
+			}
+		}
+		w.server->poll();
+		w.server->get_host()->pop_statistic(ENetConnection::HOST_TOTAL_SENT_PACKETS);
+	}
+	print_line(vformat("ENet send: %d clients x %d packets: %.1f usec/frame, %.1f datagrams/frame",
+			CLIENTS, PACKETS_PER_PEER, (double)send_usec / FRAMES, datagrams / FRAMES));
+	w.stop();
+}
+
+} // namespace TestENetMultiplayerPeer

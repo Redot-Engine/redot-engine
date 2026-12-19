@@ -132,6 +132,9 @@
 			[b]Note:[/b] Changing this option while other peers are connected may lead to unexpected behaviors.
 			[b]Note:[/b] Support for this feature may depend on the current [MultiplayerPeer] configuration. See [method MultiplayerPeer.is_server_relay_supported].
 		</member>
+		<member name="sync_bandwidth_limit" type="int" setter="set_sync_bandwidth_limit" getter="get_sync_bandwidth_limit" default="0">
+			Maximum bytes per second of [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] state sent to each peer. When the budget is exhausted, the remaining states wait for a later frame, ordered by [member MultiplayerSynchronizer.replication_priority]. [code]0[/code] means unlimited. On-change (delta) state is reliable and not limited.
+		</member>
 	</members>
 	<signals>
 		<signal name="peer_authenticating">

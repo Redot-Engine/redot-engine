@@ -93,9 +93,14 @@ private:
 	void _pop_current_packet();
 	void _disconnect_inactive_peers();
 	void _destroy_unused(ENetPacket *p_packet);
+	void _queue_flush(int p_host);
+	void _flush_pending();
 	_FORCE_INLINE_ bool _is_active() const { return active_mode != MODE_NONE; }
 
 	IPAddress bind_ip;
+
+	HashSet<int> pending_flush_hosts;
+	bool flush_queued = false;
 
 protected:
 	static void _bind_methods();

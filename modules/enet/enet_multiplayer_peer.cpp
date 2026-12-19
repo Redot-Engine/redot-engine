@@ -38,6 +38,8 @@
 
 #include "enet_multiplayer_peer.h"
 
+#include "core/object/message_queue.h"
+
 void ENetMultiplayerPeer::set_target_peer(int p_peer) {
 	target_peer = p_peer;
 }
@@ -313,6 +315,7 @@ void ENetMultiplayerPeer::close() {
 	}
 
 	active_mode = MODE_NONE;
+	pending_flush_hosts.clear();
 	incoming_packets.clear();
 	peers.clear();
 	hosts.clear();
@@ -393,12 +396,12 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 			peers[target_peer]->send(channel, packet);
 		}
 		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
-		hosts[0]->flush();
+		_queue_flush(0);
 
 	} else if (active_mode == MODE_CLIENT) {
 		peers[1]->send(channel, packet); // Send to server for broadcast.
 		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
-		hosts[0]->flush();
+		_queue_flush(0);
 
 	} else {
 		if (target_peer <= 0) {
@@ -409,17 +412,40 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 				}
 				E.value->send(channel, packet);
 				ERR_CONTINUE(!hosts.has(E.key));
-				hosts[E.key]->flush();
+				_queue_flush(E.key);
 			}
 			_destroy_unused(packet);
 		} else {
 			peers[target_peer]->send(channel, packet);
 			ERR_FAIL_COND_V(!hosts.has(target_peer), ERR_BUG);
-			hosts[target_peer]->flush();
+			_queue_flush(target_peer);
 		}
 	}
 
 	return OK;
+}
+
+void ENetMultiplayerPeer::_queue_flush(int p_host) {
+	pending_flush_hosts.insert(p_host);
+	if (flush_queued) {
+		return;
+	}
+	if (!MessageQueue::get_singleton()) {
+		_flush_pending();
+		return;
+	}
+	flush_queued = true;
+	callable_mp(this, &ENetMultiplayerPeer::_flush_pending).call_deferred();
+}
+
+void ENetMultiplayerPeer::_flush_pending() {
+	flush_queued = false;
+	for (int id : pending_flush_hosts) {
+		if (hosts.has(id)) {
+			hosts[id]->flush();
+		}
+	}
+	pending_flush_hosts.clear();
 }
 
 int ENetMultiplayerPeer::get_max_packet_size() const {

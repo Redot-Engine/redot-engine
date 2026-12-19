@@ -378,6 +378,10 @@ real_t MultiplayerSynchronizer::get_relevancy_radius() const {
 	return relevancy_radius;
 }
 
+void MultiplayerSynchronizer::set_replication_priority(float p_priority) {
+	replication_priority = MAX(p_priority, 0.0f);
+}
+
 bool MultiplayerSynchronizer::_is_relevant_to(int p_peer) {
 	if (p_peer <= 0) {
 		return false;
@@ -647,6 +651,8 @@ void MultiplayerSynchronizer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("set_relevancy_radius", "radius"), &MultiplayerSynchronizer::set_relevancy_radius);
 	ClassDB::bind_method(D_METHOD("get_relevancy_radius"), &MultiplayerSynchronizer::get_relevancy_radius);
+	ClassDB::bind_method(D_METHOD("set_replication_priority", "priority"), &MultiplayerSynchronizer::set_replication_priority);
+	ClassDB::bind_method(D_METHOD("get_replication_priority"), &MultiplayerSynchronizer::get_replication_priority);
 
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "root_path"), "set_root_path", "get_root_path");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "replication_interval", PROPERTY_HINT_RANGE, "0,5,0.001,suffix:s"), "set_replication_interval", "get_replication_interval");
@@ -656,6 +662,7 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "public_visibility"), "set_visibility_public", "is_visibility_public");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "interpolation_delay", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:s"), "set_interpolation_delay", "get_interpolation_delay");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "relevancy_radius", PROPERTY_HINT_RANGE, "0,10000,0.1,or_greater"), "set_relevancy_radius", "get_relevancy_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "replication_priority", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater"), "set_replication_priority", "get_replication_priority");
 
 	BIND_ENUM_CONSTANT(VISIBILITY_PROCESS_IDLE);
 	BIND_ENUM_CONSTANT(VISIBILITY_PROCESS_PHYSICS);
@@ -786,32 +793,38 @@ Error MultiplayerSynchronizer::_watch_changes(uint64_t p_usec) {
 	return OK;
 }
 
-List<Variant> MultiplayerSynchronizer::get_delta_state(uint64_t p_cur_usec, uint64_t p_last_usec, uint64_t &r_indexes) {
-	r_indexes = 0;
-	List<Variant> out;
-
+uint64_t MultiplayerSynchronizer::get_delta_indexes(uint64_t p_cur_usec, uint64_t p_last_usec) {
 	if (last_watch_usec == p_cur_usec) {
 		// We already watched for changes in this frame.
 
 	} else if (p_cur_usec < p_last_usec + delta_interval_usec) {
 		// Too soon skip delta synchronization.
-		return out;
+		return 0;
 
 	} else {
 		// Watch for changes.
 		Error err = _watch_changes(p_cur_usec);
-		ERR_FAIL_COND_V(err != OK, out);
+		ERR_FAIL_COND_V(err != OK, 0);
 		last_watch_usec = p_cur_usec;
 	}
 
+	uint64_t indexes = 0;
 	const Watcher *ptr = watchers.size() ? watchers.ptr() : nullptr;
 	for (int i = 0; i < watchers.size(); i++) {
-		const Watcher &w = ptr[i];
-		if (w.last_change_usec <= p_last_usec) {
-			continue;
+		if (ptr[i].last_change_usec > p_last_usec) {
+			indexes |= 1ULL << i;
 		}
-		out.push_back(w.value);
-		r_indexes |= 1ULL << i;
+	}
+	return indexes;
+}
+
+List<Variant> MultiplayerSynchronizer::get_delta_state(uint64_t p_cur_usec, uint64_t p_last_usec, uint64_t &r_indexes) {
+	r_indexes = get_delta_indexes(p_cur_usec, p_last_usec);
+	List<Variant> out;
+	for (int i = 0; i < watchers.size(); i++) {
+		if (r_indexes & (1ULL << i)) {
+			out.push_back(watchers[i].value);
+		}
 	}
 	return out;
 }

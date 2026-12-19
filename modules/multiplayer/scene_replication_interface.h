@@ -74,6 +74,15 @@ private:
 		HashMap<uint32_t, ObjectID> recv_sync_ids;
 		HashMap<uint32_t, ObjectID> recv_nodes;
 		uint16_t last_sent_sync = 0;
+		HashMap<ObjectID, float> sync_pending;
+		double sync_tokens = 0;
+		uint64_t sync_budget_usec = 0;
+	};
+
+	struct RankedSync {
+		float priority = 0;
+		ObjectID oid;
+		bool operator<(const RankedSync &p_other) const { return priority > p_other.priority; }
 	};
 
 	struct EncodedState {
@@ -109,6 +118,10 @@ private:
 	SceneCacheInterface *multiplayer_cache = nullptr;
 	PackedByteArray packet_cache;
 	uint64_t network_tick = 0;
+	LocalVector<ObjectID> sync_scratch;
+	LocalVector<ObjectID> sync_order_scratch;
+	LocalVector<RankedSync> ranked_scratch;
+	int sync_bandwidth_limit = 0;
 	HashMap<ObjectID, EncodedState> sync_state_cache;
 	HashMap<ObjectID, EncodedState> delta_state_cache;
 	HashSet<ObjectID> interpolating_syncs;
@@ -125,9 +138,10 @@ private:
 	MultiplayerSynchronizer *_find_synchronizer(int p_peer, uint32_t p_net_ida);
 
 	const EncodedState *_get_sync_state(MultiplayerSynchronizer *p_sync, Node *p_node);
-	const EncodedState *_get_delta_state(MultiplayerSynchronizer *p_sync, const List<Variant> &p_delta, uint64_t p_indexes);
-	void _send_sync(int p_peer, const HashSet<ObjectID> &p_synchronizers, uint16_t p_sync_net_time, uint64_t p_usec);
-	void _send_delta(int p_peer, const HashSet<ObjectID> &p_synchronizers, uint64_t p_usec, const HashMap<ObjectID, uint64_t> &p_last_watch_usecs);
+	const EncodedState *_get_delta_state(MultiplayerSynchronizer *p_sync, uint64_t p_indexes);
+	void _send_sync(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint16_t p_sync_net_time, uint64_t p_usec);
+	void _send_delta(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
+	const LocalVector<ObjectID> &_prioritize_syncs(PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
 	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len);
 	Error _make_despawn_packet(Node *p_node, int &r_len);
 	Error _send_raw(const uint8_t *p_buffer, int p_size, int p_peer, bool p_reliable);
@@ -167,6 +181,8 @@ public:
 
 	void set_max_sync_packet_size(int p_size);
 	int get_max_sync_packet_size() const;
+	void set_sync_bandwidth_limit(int p_bytes_per_second);
+	int get_sync_bandwidth_limit() const;
 
 	void set_max_delta_packet_size(int p_size);
 	int get_max_delta_packet_size() const;

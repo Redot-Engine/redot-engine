@@ -76,6 +76,9 @@
 		<member name="replication_interval" type="float" setter="set_replication_interval" getter="get_replication_interval" default="0.0">
 			Time interval between synchronizations. Used when the replication is set to [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS]. If set to [code]0.0[/code] (the default), synchronizations happen every network process frame.
 		</member>
+		<member name="replication_priority" type="float" setter="set_replication_priority" getter="get_replication_priority" default="1.0">
+			How important this synchronizer's state is when [member SceneMultiplayer.sync_bandwidth_limit] is set. Each time the state is due, its priority is added to a per-peer score; states are sent highest score first until the peer's budget runs out, and a sent state's score resets. A state with twice the priority is sent about twice as often. Has no effect when there is no bandwidth limit.
+		</member>
 		<member name="root_path" type="NodePath" setter="set_root_path" getter="get_root_path" default="NodePath(&quot;..&quot;)">
 			Node path that replicated properties are relative to.
 			If [member root_path] was spawned by a [MultiplayerSpawner], the node will be also be spawned and despawned based on this synchronizer visibility options.
