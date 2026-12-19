@@ -34,6 +34,8 @@
 
 #include "../import/engine_importer.h"
 
+#include "core/error/error_list.h"
+
 /// Unity backend for the project converter.
 ///
 /// Two modes share the same parsing code:
@@ -54,4 +56,9 @@ public:
 	Dictionary get_project_info(const String &p_source_dir) const override;
 	Dictionary import_project(const String &p_source_dir, const String &p_target_dir, const Dictionary &p_options = Dictionary()) override;
 	bool supports_direct_open() const override { return true; }
+
+	/// Translates one Unity asset (.unity, .prefab, .mat, .shader,
+	/// .anim, .controller, .cs, .asset or .unitypackage) into
+	/// p_output_dir. The source file is never modified.
+	static Error convert_file(const String &p_path, const String &p_output_dir);
 };

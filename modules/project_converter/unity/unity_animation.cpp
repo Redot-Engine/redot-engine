@@ -706,6 +706,16 @@ struct ControllerBuilder {
 		}
 
 		// Transitions are stored on the state they leave.
+		HashSet<String> transition_pairs;
+		auto add_transition_once = [&](const String &p_from, const String &p_to, Ref<AnimationNodeStateMachineTransition> p_transition) {
+			const String pair = p_from + "\n" + p_to;
+			if (transition_pairs.has(pair)) {
+				warn(vformat("Multiple Unity transitions from '%s' to '%s' were merged into one; additional condition sets need manual porting.", p_from, p_to));
+				return;
+			}
+			transition_pairs.insert(pair);
+			machine->add_transition(p_from, p_to, p_transition);
+		};
 		for (const KeyValue<int64_t, String> &entry : state_names) {
 			const UnityYamlDocument *state_document = _document(entry.key);
 			if (!state_document) {
@@ -727,7 +737,7 @@ struct ControllerBuilder {
 					}
 					continue;
 				}
-				machine->add_transition(entry.value, state_names[destination_id], _make_transition(transition_body));
+				add_transition_once(entry.value, state_names[destination_id], _make_transition(transition_body));
 			}
 		}
 
@@ -748,7 +758,7 @@ struct ControllerBuilder {
 				if (state_name == state_names[destination_id]) {
 					continue;
 				}
-				machine->add_transition(state_name, state_names[destination_id], _make_transition(transition_body));
+				add_transition_once(state_name, state_names[destination_id], _make_transition(transition_body));
 			}
 		}
 

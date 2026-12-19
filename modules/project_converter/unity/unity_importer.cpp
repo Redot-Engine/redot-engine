@@ -34,6 +34,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/input/input_event.h"
+#include "core/io/compression.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_saver.h"
@@ -42,6 +43,10 @@
 #include "core/variant/variant_parser.h"
 #include "core/variant/variant_utility.h"
 #include "core/version.h"
+#include "scene/animation/animation_player.h"
+#include "scene/animation/animation_tree.h"
+#include "scene/resources/animation_library.h"
+#include "scene/resources/packed_scene.h"
 
 #include "unity_animation.h"
 #include "unity_material.h"
@@ -200,6 +205,103 @@ void _convert_animations(Ref<UnityProject> p_project, const String &p_animations
 // Unity ScriptableObjects are a C# class plus serialized field values. The
 // script pass always maps ScriptableObject subclasses to `Resource`, so the
 // asset itself only needs to become a `.tres` that carries those values.
+bool _convert_scriptable_object_file(Ref<UnityProject> p_project, const String &p_asset_path, const String &p_guid, const String &p_scripts_dir, const String &p_scripts_res_dir, const String &p_resources_dir, Ref<ProjectImportReport> p_report, String *r_output_path = nullptr) {
+	Vector<UnityYamlDocument> documents;
+	if (p_project->load_documents(p_asset_path, documents) != OK) {
+		return false;
+	}
+	const UnityYamlDocument *object_doc = nullptr;
+	for (const UnityYamlDocument &document : documents) {
+		if (document.class_id == 114) {
+			object_doc = &document;
+			break;
+		}
+	}
+	if (!object_doc) {
+		return false;
+	}
+	const String script_guid = UnityYaml::ref_guid(object_doc->body.get("m_Script", Variant()));
+	const UnityProject::AssetInfo script_asset = script_guid.is_empty() ? UnityProject::AssetInfo() : p_project->get_asset(script_guid);
+	if (script_asset.absolute_path.get_extension().to_lower() != "cs") {
+		p_report->warning("ScriptableObject has no convertible C# script; the asset was skipped.", p_asset_path);
+		return false;
+	}
+	Error read_error = OK;
+	const String source = FileAccess::get_file_as_string(script_asset.absolute_path, &read_error);
+	if (read_error != OK) {
+		p_report->warning("Could not read the C# script backing a ScriptableObject.", script_asset.absolute_path);
+		return false;
+	}
+	UnityScriptConverter::Result converted = UnityScriptConverter::convert(source, script_asset.absolute_path.get_file().get_basename());
+	(void)UnityScriptConverter::sanitize(converted, false);
+	const String file_name = vformat("%s_%s.gd", converted.class_name, script_guid.substr(0, MIN(8, script_guid.length())));
+	const String script_path = p_scripts_dir.path_join(file_name);
+	if (!FileAccess::exists(script_path)) {
+		(void)ProjectImportUtils::write_text(script_path, converted.code);
+	}
+	const String script_res_path = p_scripts_res_dir.path_join(file_name);
+	Ref<GDScript> script;
+	if (ResourceCache::has(script_res_path)) {
+		script = ResourceCache::get_ref(script_res_path);
+	} else {
+		script.instantiate();
+		script->set_path(script_res_path);
+		script->set_source_code(converted.code);
+		if (script->reload(true) != OK) {
+			p_report->warning(vformat("ScriptableObject script '%s' did not compile; the asset was skipped.", script_res_path), p_asset_path);
+			return false;
+		}
+	}
+	if (script.is_null()) {
+		return false;
+	}
+	Ref<Resource> resource;
+	resource.instantiate();
+	resource->set_script(script);
+
+	HashMap<String, int> property_types;
+	List<PropertyInfo> properties;
+	script->get_script_property_list(&properties);
+	for (const PropertyInfo &info : properties) {
+		property_types[String(info.name)] = info.type;
+	}
+
+	const Dictionary body = object_doc->body;
+	const Array keys = body.keys();
+	for (int i = 0; i < keys.size(); i++) {
+		const String key = keys[i];
+		// Unity metadata fields (`m_ObjectHideFlags`, `m_Script`, ...) are
+		// engine bookkeeping, not authored data.
+		if (key.is_empty() || key.begins_with("m_")) {
+			continue;
+		}
+		Variant value = body[key];
+		if (property_types.has(key)) {
+			const int type = property_types[key];
+			if (type == Variant::BOOL && value.get_type() == Variant::INT) {
+				value = (int)value != 0;
+			} else if (type == Variant::FLOAT && value.get_type() == Variant::INT) {
+				value = double((int)value);
+			} else if (type == Variant::INT && value.get_type() == Variant::FLOAT) {
+				value = int64_t((double)value);
+			}
+		}
+		resource->set(key, value);
+	}
+
+	const String resource_name = vformat("%s_%s.tres", String(object_doc->body.get("m_Name", p_asset_path.get_file().get_basename())).validate_filename().to_lower(), p_guid.substr(0, MIN(8, p_guid.length())));
+	const String output_path = p_resources_dir.path_join(resource_name);
+	if (ResourceSaver::save(resource, output_path) == OK) {
+		p_report->add_converted();
+		if (r_output_path) {
+			*r_output_path = output_path;
+		}
+		return true;
+	}
+	p_report->warning("Could not write the converted ScriptableObject.", p_asset_path);
+	return false;
+}
+
 void _convert_scriptable_objects(Ref<UnityProject> p_project, const String &p_scripts_dir, const String &p_scripts_res_dir, const String &p_resources_dir, Ref<ProjectImportReport> p_report) {
 	const HashMap<String, UnityProject::AssetInfo> &assets = p_project->get_assets();
 	for (const KeyValue<String, UnityProject::AssetInfo> &entry : assets) {
@@ -207,95 +309,7 @@ void _convert_scriptable_objects(Ref<UnityProject> p_project, const String &p_sc
 		if (asset.absolute_path.get_extension().to_lower() != "asset") {
 			continue;
 		}
-		Vector<UnityYamlDocument> documents;
-		if (p_project->load_documents(asset.absolute_path, documents) != OK) {
-			continue;
-		}
-		const UnityYamlDocument *object_doc = nullptr;
-		for (const UnityYamlDocument &document : documents) {
-			if (document.class_id == 114) {
-				object_doc = &document;
-				break;
-			}
-		}
-		if (!object_doc) {
-			continue;
-		}
-		const String script_guid = UnityYaml::ref_guid(object_doc->body.get("m_Script", Variant()));
-		const UnityProject::AssetInfo script_asset = script_guid.is_empty() ? UnityProject::AssetInfo() : p_project->get_asset(script_guid);
-		if (script_asset.absolute_path.get_extension().to_lower() != "cs") {
-			p_report->warning("ScriptableObject has no convertible C# script; the asset was skipped.", asset.absolute_path);
-			continue;
-		}
-		Error read_error = OK;
-		const String source = FileAccess::get_file_as_string(script_asset.absolute_path, &read_error);
-		if (read_error != OK) {
-			p_report->warning("Could not read the C# script backing a ScriptableObject.", script_asset.absolute_path);
-			continue;
-		}
-		UnityScriptConverter::Result converted = UnityScriptConverter::convert(source, script_asset.absolute_path.get_file().get_basename());
-		(void)UnityScriptConverter::sanitize(converted, false);
-		const String file_name = vformat("%s_%s.gd", converted.class_name, script_guid.substr(0, MIN(8, script_guid.length())));
-		const String script_path = p_scripts_dir.path_join(file_name);
-		if (!FileAccess::exists(script_path)) {
-			(void)ProjectImportUtils::write_text(script_path, converted.code);
-		}
-		const String script_res_path = p_scripts_res_dir.path_join(file_name);
-		Ref<GDScript> script;
-		if (ResourceCache::has(script_res_path)) {
-			script = ResourceCache::get_ref(script_res_path);
-		} else {
-			script.instantiate();
-			script->set_path(script_res_path);
-			script->set_source_code(converted.code);
-			if (script->reload(true) != OK) {
-				p_report->warning(vformat("ScriptableObject script '%s' did not compile; the asset was skipped.", script_res_path), asset.absolute_path);
-				continue;
-			}
-		}
-		if (script.is_null()) {
-			continue;
-		}
-		Ref<Resource> resource;
-		resource.instantiate();
-		resource->set_script(script);
-
-		HashMap<String, int> property_types;
-		List<PropertyInfo> properties;
-		script->get_script_property_list(&properties);
-		for (const PropertyInfo &info : properties) {
-			property_types[String(info.name)] = info.type;
-		}
-
-		const Dictionary body = object_doc->body;
-		const Array keys = body.keys();
-		for (int i = 0; i < keys.size(); i++) {
-			const String key = keys[i];
-			// Unity metadata fields (`m_ObjectHideFlags`, `m_Script`, ...) are
-			// engine bookkeeping, not authored data.
-			if (key.is_empty() || key.begins_with("m_")) {
-				continue;
-			}
-			Variant value = body[key];
-			if (property_types.has(key)) {
-				const int type = property_types[key];
-				if (type == Variant::BOOL && value.get_type() == Variant::INT) {
-					value = (int)value != 0;
-				} else if (type == Variant::FLOAT && value.get_type() == Variant::INT) {
-					value = double((int)value);
-				} else if (type == Variant::INT && value.get_type() == Variant::FLOAT) {
-					value = int64_t((double)value);
-				}
-			}
-			resource->set(key, value);
-		}
-
-		const String resource_name = vformat("%s_%s.tres", String(object_doc->body.get("m_Name", asset.absolute_path.get_file().get_basename())).validate_filename().to_lower(), entry.key.substr(0, MIN(8, entry.key.length())));
-		if (ResourceSaver::save(resource, p_resources_dir.path_join(resource_name)) == OK) {
-			p_report->add_converted();
-		} else {
-			p_report->warning("Could not write the converted ScriptableObject.", asset.absolute_path);
-		}
+		_convert_scriptable_object_file(p_project, asset.absolute_path, entry.key, p_scripts_dir, p_scripts_res_dir, p_resources_dir, p_report);
 	}
 }
 #endif // MODULE_GDSCRIPT_ENABLED
@@ -817,10 +831,10 @@ void _append_settings_file_sections(const String &p_settings_dir, ProjectConfigB
 	}
 }
 
-String _project_file_text(Ref<UnityProject> p_project, const String &p_main_scene, Ref<ProjectImportReport> p_report) {
+String _project_file_text(Ref<UnityProject> p_project, const String &p_main_scene, Ref<ProjectImportReport> p_report, const String &p_name_override = String()) {
 	const String settings_dir = p_project->get_root().path_join("ProjectSettings");
 
-	String project_name = p_project->get_project_name();
+	String project_name = p_name_override.is_empty() ? p_project->get_project_name() : p_name_override;
 	String version;
 	int viewport_width = 0;
 	int viewport_height = 0;
@@ -829,7 +843,7 @@ String _project_file_text(Ref<UnityProject> p_project, const String &p_main_scen
 	Dictionary player_settings;
 	if (_load_yaml_document_body(settings_dir.path_join("ProjectSettings.asset"), "PlayerSettings", player_settings)) {
 		const String product_name = _as_text(player_settings.get("productName", Variant())).strip_edges();
-		if (!product_name.is_empty()) {
+		if (p_name_override.is_empty() && !product_name.is_empty()) {
 			project_name = product_name;
 		}
 		version = _as_text(player_settings.get("bundleVersion", Variant())).strip_edges();
@@ -1089,7 +1103,7 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	}
 
 	const String project_file = p_target_dir.path_join("project.godot");
-	if (ProjectImportUtils::write_text(project_file, _project_file_text(project, main_scene, report)) != OK) {
+	if (ProjectImportUtils::write_text(project_file, _project_file_text(project, main_scene, report, p_options.get("project_name", String()))) != OK) {
 		report->error("Could not write project.godot.", project_file);
 	}
 
@@ -1099,4 +1113,405 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	report->write_markdown(p_target_dir.path_join("import_report.md"));
 	report->write_json(p_target_dir.path_join("import_report.json"));
 	return report->to_dictionary();
+}
+
+namespace {
+
+bool _remove_tree(const String &p_path) {
+	Ref<DirAccess> dir = DirAccess::open(p_path);
+	if (dir.is_null()) {
+		return false;
+	}
+	dir->list_dir_begin();
+	String name = dir->get_next();
+	while (!name.is_empty()) {
+		if (name != "." && name != "..") {
+			const String child = p_path.path_join(name);
+			if (dir->current_is_dir()) {
+				_remove_tree(child);
+			} else {
+				DirAccess::remove_absolute(child);
+			}
+		}
+		name = dir->get_next();
+	}
+	dir->list_dir_end();
+	return DirAccess::remove_absolute(p_path) == OK;
+}
+
+String _res_dir_for_absolute_dir(const String &p_abs_dir) {
+	const String root = ProjectSettings::get_singleton()->globalize_path("res://").replace_char('\\', '/').trim_suffix("/");
+	String dir = p_abs_dir.replace_char('\\', '/').trim_suffix("/");
+	if (dir == root) {
+		return "res://";
+	}
+	if (dir.begins_with(root + "/")) {
+		return "res://" + dir.substr(root.length() + 1);
+	}
+	return "res://imported/assets";
+}
+
+String _find_unity_root(const String &p_absolute_path) {
+	String directory = p_absolute_path.get_base_dir();
+	const String normalized_source = p_absolute_path.replace_char('\\', '/');
+	for (int depth = 0; depth < 64; depth++) {
+		String engine;
+		if (ProjectSettings::detect_foreign_project(directory, &engine) && engine == "unity") {
+			const String root = directory.replace_char('\\', '/').trim_suffix("/");
+			if (normalized_source.begins_with(root + "/")) {
+				return root;
+			}
+			break;
+		}
+		const String parent = directory.get_base_dir();
+		if (parent == directory || parent.is_empty()) {
+			break;
+		}
+		directory = parent;
+	}
+	return String();
+}
+
+struct _PackageEntry {
+	Vector<uint8_t> asset;
+	Vector<uint8_t> meta;
+	String pathname;
+	bool has_asset = false;
+	bool has_meta = false;
+};
+
+int64_t _parse_tar_octal(const uint8_t *p_bytes, int p_length) {
+	int64_t value = 0;
+	int i = 0;
+	while (i < p_length && (p_bytes[i] == ' ' || p_bytes[i] == 0)) {
+		i++;
+	}
+	for (; i < p_length && p_bytes[i] >= '0' && p_bytes[i] <= '7'; i++) {
+		value = value * 8 + (p_bytes[i] - '0');
+	}
+	return value;
+}
+
+Error _extract_unitypackage(const String &p_package_path, const String &p_temp_root) {
+	Error read_error = OK;
+	Ref<FileAccess> file = FileAccess::open(p_package_path, FileAccess::READ, &read_error);
+	ERR_FAIL_COND_V_MSG(file.is_null(), read_error != OK ? read_error : ERR_FILE_CANT_OPEN, vformat("Cannot open Unity package '%s'.", p_package_path));
+	const Vector<uint8_t> compressed = file->get_buffer(file->get_length());
+	ERR_FAIL_COND_V(compressed.is_empty(), ERR_FILE_CORRUPT);
+
+	Vector<uint8_t> tar;
+	const int inflate_result = Compression::decompress_dynamic(&tar, 512LL * 1024 * 1024, compressed.ptr(), compressed.size(), Compression::MODE_GZIP);
+	ERR_FAIL_COND_V_MSG(inflate_result != 0 || tar.is_empty(), ERR_FILE_CORRUPT, vformat("Unity package '%s' is not a valid gzipped archive.", p_package_path));
+
+	HashMap<String, _PackageEntry> entries;
+	int offset = 0;
+	while (offset + 512 <= tar.size()) {
+		const uint8_t *header = tar.ptr() + offset;
+		bool all_zero = true;
+		for (int i = 0; i < 512; i++) {
+			if (header[i] != 0) {
+				all_zero = false;
+				break;
+			}
+		}
+		if (all_zero) {
+			break;
+		}
+		String name;
+		for (int i = 0; i < 100 && header[i] != 0; i++) {
+			name += char(header[i]);
+		}
+		String prefix;
+		for (int i = 345; i < 500 && header[i] != 0; i++) {
+			prefix += char(header[i]);
+		}
+		if (!prefix.is_empty()) {
+			name = prefix + "/" + name;
+		}
+		const int64_t size = _parse_tar_octal(header + 124, 12);
+		const char type_flag = char(header[156]);
+		offset += 512;
+		if (size < 0 || offset + size > tar.size()) {
+			break;
+		}
+		if (type_flag == '0' || type_flag == 0) {
+			const int separator = name.find("/");
+			if (separator > 0) {
+				const String guid = name.substr(0, separator);
+				const String field = name.substr(separator + 1);
+				_PackageEntry &entry = entries[guid];
+				const uint8_t *data = tar.ptr() + offset;
+				if (field == "asset" || field == "asset.meta") {
+					Vector<uint8_t> bytes;
+					bytes.resize(size);
+					if (size > 0) {
+						memcpy(bytes.ptrw(), data, size);
+					}
+					if (field == "asset") {
+						entry.asset = bytes;
+						entry.has_asset = true;
+					} else {
+						entry.meta = bytes;
+						entry.has_meta = true;
+					}
+				} else if (field == "pathname") {
+					entry.pathname = String::utf8((const char *)data, size).strip_edges().get_slice("\n", 0).strip_edges();
+				}
+			}
+		}
+		offset += (size + 511) & ~511LL;
+	}
+
+	int extracted = 0;
+	for (const KeyValue<String, _PackageEntry> &item : entries) {
+		const _PackageEntry &entry = item.value;
+		if (!entry.has_asset || entry.pathname.is_empty()) {
+			continue;
+		}
+		String relative = entry.pathname.replace_char('\\', '/').strip_edges();
+		while (relative.begins_with("/")) {
+			relative = relative.substr(1);
+		}
+		if (relative.contains("..") || relative.contains(":")) {
+			continue;
+		}
+		if (!relative.begins_with("Assets/")) {
+			relative = "Assets/" + relative;
+		}
+		const String destination = p_temp_root.path_join(relative);
+		Error err = ProjectImportUtils::ensure_dir(destination.get_base_dir());
+		if (err != OK) {
+			continue;
+		}
+		Ref<FileAccess> out = FileAccess::open(destination, FileAccess::WRITE, &err);
+		if (out.is_null()) {
+			continue;
+		}
+		out->store_buffer(entry.asset.ptr(), entry.asset.size());
+		out->close();
+		if (entry.has_meta) {
+			Ref<FileAccess> meta_out = FileAccess::open(destination + ".meta", FileAccess::WRITE, &err);
+			if (meta_out.is_valid()) {
+				meta_out->store_buffer(entry.meta.ptr(), entry.meta.size());
+				meta_out->close();
+			}
+		}
+		extracted++;
+	}
+	ERR_FAIL_COND_V_MSG(extracted == 0, ERR_FILE_UNRECOGNIZED, vformat("Unity package '%s' contains no importable assets.", p_package_path));
+	return OK;
+}
+
+Error _convert_unitypackage(const String &p_path, const String &p_output_dir) {
+	const String temp_root = OS::get_singleton()->get_temp_path().path_join("redot_unitypackage_" + p_path.md5_text().substr(0, 12));
+	_remove_tree(temp_root);
+	Error err = ProjectImportUtils::ensure_dir(temp_root.path_join("Assets"));
+	if (err != OK) {
+		return err;
+	}
+	err = _extract_unitypackage(p_path, temp_root);
+	if (err != OK) {
+		_remove_tree(temp_root);
+		return err;
+	}
+	const String package_name = p_path.get_file().get_basename().validate_filename();
+	String target = p_output_dir.path_join(package_name + "_redot");
+	int suffix = 2;
+	while (DirAccess::dir_exists_absolute(target)) {
+		target = p_output_dir.path_join(vformat("%s_redot%d", package_name, suffix++));
+	}
+	Ref<UnityImporter> importer;
+	importer.instantiate();
+	Dictionary options;
+	options["project_name"] = package_name;
+	const Dictionary result = importer->import_project(temp_root, target, options);
+	_remove_tree(temp_root);
+	const int errors = result.get("errors", 0);
+	const int converted = result.get("converted", 0);
+	return errors > 0 || (converted == 0 && int(result.get("skipped", 0)) == 0) ? ERR_FILE_CORRUPT : OK;
+}
+
+} // namespace
+
+Error UnityImporter::convert_file(const String &p_path, const String &p_output_dir) {
+	const String extension = p_path.get_extension().to_lower();
+	if (extension != "unity" && extension != "prefab" && extension != "mat" && extension != "shader" &&
+			extension != "anim" && extension != "controller" && extension != "cs" && extension != "asset" &&
+			extension != "unitypackage") {
+		return ERR_FILE_UNRECOGNIZED;
+	}
+	Error err = ProjectImportUtils::ensure_dir(p_output_dir);
+	ERR_FAIL_COND_V(err != OK, err);
+
+	if (extension == "unitypackage") {
+		return _convert_unitypackage(p_path, p_output_dir);
+	}
+
+	String source = p_path;
+	if (source.begins_with("res://") || source.begins_with("user://")) {
+		source = ProjectSettings::get_singleton()->globalize_path(source);
+	}
+	source = source.replace_char('\\', '/');
+	ERR_FAIL_COND_V_MSG(!FileAccess::exists(source), ERR_FILE_NOT_FOUND, vformat("Cannot read '%s'.", source));
+
+	String project_root = _find_unity_root(source);
+	String temp_root;
+	if (project_root.is_empty()) {
+		temp_root = OS::get_singleton()->get_temp_path().path_join("redot_unity_single_" + source.md5_text().substr(0, 12));
+		_remove_tree(temp_root);
+		err = ProjectImportUtils::ensure_dir(temp_root.path_join("Assets"));
+		if (err != OK) {
+			return err;
+		}
+		const String copied = temp_root.path_join("Assets").path_join(source.get_file());
+		err = ProjectImportUtils::copy_file(source, copied);
+		if (err != OK) {
+			_remove_tree(temp_root);
+			return err;
+		}
+		if (FileAccess::exists(source + ".meta")) {
+			ProjectImportUtils::copy_file(source + ".meta", copied + ".meta");
+		}
+		project_root = temp_root;
+	}
+
+	Ref<UnityProject> project;
+	project.instantiate();
+	if (project->scan(project_root) != OK && extension != "cs" && extension != "shader" && extension != "anim") {
+		if (!temp_root.is_empty()) {
+			_remove_tree(temp_root);
+		}
+		return ERR_FILE_CORRUPT;
+	}
+
+	const String res_base = _res_dir_for_absolute_dir(p_output_dir);
+	const String scripts_dir = p_output_dir.path_join("scripts");
+	const String scripts_res_dir = res_base.path_join("scripts");
+	const String asset_name = source.get_file().get_basename();
+	const String safe_name = asset_name.validate_filename();
+
+	Error result = ERR_FILE_UNRECOGNIZED;
+	if (extension == "unity" || extension == "prefab") {
+		UnitySceneOptions options;
+		options.target_prefix = "res://";
+		options.script_dir = scripts_dir;
+		options.script_res_dir = scripts_res_dir;
+		options.convert_scripts = true;
+		options.direct_open = false;
+		UnitySceneResult scene_result;
+		if (UnitySceneBuilder::build(project, source, options, scene_result) == OK && scene_result.scene.is_valid()) {
+			const String folder = p_output_dir.path_join(extension == "unity" ? "scenes" : "prefabs");
+			ProjectImportUtils::ensure_dir(folder);
+			result = ResourceSaver::save(scene_result.scene, folder.path_join(safe_name + ".tscn"));
+		} else {
+			result = ERR_FILE_CORRUPT;
+		}
+	} else if (extension == "shader") {
+		String code;
+		if (UnityMaterialBuilder::convert_shader(project, source, code) == OK) {
+			const String folder = p_output_dir.path_join("shaders");
+			ProjectImportUtils::ensure_dir(folder);
+			result = ProjectImportUtils::write_text(folder.path_join(safe_name + ".gdshader"), code);
+		} else {
+			result = ERR_FILE_CORRUPT;
+		}
+	} else if (extension == "mat") {
+		Vector<String> warnings;
+		const Ref<Material> material = UnityMaterialBuilder::build_from_file(project, source, "res://", &warnings, false);
+		if (material.is_valid()) {
+			const String folder = p_output_dir.path_join("materials");
+			ProjectImportUtils::ensure_dir(folder);
+			result = ResourceSaver::save(material, folder.path_join(safe_name + ".tres"));
+		} else {
+			result = ERR_FILE_CORRUPT;
+		}
+	} else if (extension == "anim") {
+		const UnityAnimationConverter::Result clip = UnityAnimationConverter::convert_clip(source);
+		if (clip.animation.is_valid() && clip.track_count > 0) {
+			const String folder = p_output_dir.path_join("animations");
+			ProjectImportUtils::ensure_dir(folder);
+			result = ResourceSaver::save(clip.animation, folder.path_join(safe_name + ".tres"));
+		} else {
+			result = ERR_FILE_CORRUPT;
+		}
+	} else if (extension == "controller") {
+		const UnityAnimationConverter::ControllerResult controller = UnityAnimationConverter::convert_controller(source);
+		if (controller.state_machine.is_valid()) {
+			Node *root = memnew(Node);
+			root->set_name(safe_name);
+			AnimationPlayer *player = memnew(AnimationPlayer);
+			player->set_name("AnimationPlayer");
+			root->add_child(player);
+			player->set_owner(root);
+			if (!controller.clips.is_empty() && project.is_valid()) {
+				Ref<AnimationLibrary> library;
+				library.instantiate();
+				for (const KeyValue<String, String> &entry : controller.clips) {
+					const String clip_path = project->get_path_for_guid(entry.value);
+					if (clip_path.is_empty()) {
+						continue;
+					}
+					const UnityAnimationConverter::Result clip = UnityAnimationConverter::convert_clip(clip_path);
+					if (clip.animation.is_valid() && clip.track_count > 0) {
+						library->add_animation(entry.key, clip.animation);
+					}
+				}
+				if (library->get_animation_list_size() > 0) {
+					player->add_animation_library(StringName(""), library);
+				}
+			}
+			AnimationTree *tree = memnew(AnimationTree);
+			tree->set_name("AnimationTree");
+			root->add_child(tree);
+			tree->set_owner(root);
+			tree->set_animation_player(NodePath("../AnimationPlayer"));
+			tree->set_root_animation_node(controller.state_machine);
+			tree->set_active(true);
+			Ref<PackedScene> packed;
+			packed.instantiate();
+			if (packed->pack(root) == OK) {
+				const String folder = p_output_dir.path_join("animations");
+				ProjectImportUtils::ensure_dir(folder);
+				result = ResourceSaver::save(packed, folder.path_join(safe_name + ".tscn"));
+			} else {
+				result = ERR_CANT_CREATE;
+			}
+			memdelete(root);
+		} else {
+			result = ERR_FILE_CORRUPT;
+		}
+	} else if (extension == "cs") {
+		Error read_error = OK;
+		const String source_code = FileAccess::get_file_as_string(source, &read_error);
+		if (read_error == OK) {
+			UnityScriptConverter::Result converted = UnityScriptConverter::convert(source_code, asset_name);
+			(void)UnityScriptConverter::sanitize(converted, false);
+			ProjectImportUtils::ensure_dir(scripts_dir);
+			const String script_name = converted.class_name.is_empty() ? safe_name : converted.class_name.validate_filename();
+			result = ProjectImportUtils::write_text(scripts_dir.path_join(script_name + ".gd"), converted.code);
+		} else {
+			result = read_error;
+		}
+	} else if (extension == "asset") {
+#ifdef MODULE_GDSCRIPT_ENABLED
+		const String guid = project.is_valid() ? project->get_guid_for_path(source) : String();
+		if (!guid.is_empty()) {
+			const String resources_dir = p_output_dir.path_join("resources");
+			ProjectImportUtils::ensure_dir(scripts_dir);
+			ProjectImportUtils::ensure_dir(resources_dir);
+			Ref<ProjectImportReport> report;
+			report.instantiate();
+			result = _convert_scriptable_object_file(project, source, guid, scripts_dir, scripts_res_dir, resources_dir, report) ? OK : ERR_FILE_CORRUPT;
+		} else {
+			result = ERR_FILE_UNRECOGNIZED;
+		}
+#else
+		result = ERR_UNAVAILABLE;
+#endif
+	}
+
+	if (!temp_root.is_empty()) {
+		_remove_tree(temp_root);
+	}
+	return result;
 }

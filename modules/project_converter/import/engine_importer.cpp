@@ -37,6 +37,8 @@
 #include "keyvalue_asset_converter.h"
 #include "text_level_converter.h"
 
+#include "../unity/unity_importer.h"
+
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/class_db.h"
@@ -223,6 +225,15 @@ Vector<String> get_single_file_extensions() {
 	extensions.push_back("smd");
 	extensions.push_back("t3d");
 	extensions.push_back("uproject");
+	extensions.push_back("unity");
+	extensions.push_back("prefab");
+	extensions.push_back("mat");
+	extensions.push_back("shader");
+	extensions.push_back("anim");
+	extensions.push_back("controller");
+	extensions.push_back("cs");
+	extensions.push_back("asset");
+	extensions.push_back("unitypackage");
 	return extensions;
 }
 
@@ -250,6 +261,11 @@ Error convert_file(const String &p_path, const String &p_output_dir) {
 	}
 	if (extension == "uproject") {
 		return TextLevelConverter::convert_uproject(p_path, p_output_dir.path_join("projects"));
+	}
+	if (extension == "unity" || extension == "prefab" || extension == "mat" || extension == "shader" ||
+			extension == "anim" || extension == "controller" || extension == "cs" || extension == "asset" ||
+			extension == "unitypackage") {
+		return UnityImporter::convert_file(p_path, p_output_dir);
 	}
 	return ERR_FILE_UNRECOGNIZED;
 #else
