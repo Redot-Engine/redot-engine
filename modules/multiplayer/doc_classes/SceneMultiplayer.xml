@@ -40,6 +40,39 @@
 				Returns the IDs of the peers currently trying to authenticate with this [MultiplayerAPI].
 			</description>
 		</method>
+		<method name="get_network_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the estimated server clock in seconds. On the server this is the local clock; on clients it is corrected using ping round trips (see [member ping_interval]). Useful for scheduling synchronized events and lag compensation. Use [method is_network_time_synced] to check if an estimate is available.
+			</description>
+		</method>
+		<method name="get_peer_rtt" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="peer" type="int" />
+			<description>
+				Returns the smoothed round trip time to [param peer] in seconds, or [code]-1.0[/code] if unknown. The server measures every client; clients measure the server.
+			</description>
+		</method>
+		<method name="get_peer_rtt_jitter" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="peer" type="int" />
+			<description>
+				Returns the smoothed round trip time variation to [param peer] in seconds, or [code]-1.0[/code] if unknown.
+			</description>
+		</method>
+		<method name="get_peer_view_node" qualifiers="const">
+			<return type="Node" />
+			<param index="0" name="peer" type="int" />
+			<description>
+				Returns the view node assigned to [param peer] with [method set_peer_view_node], or [code]null[/code].
+			</description>
+		</method>
+		<method name="is_network_time_synced" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [method get_network_time] is reliable: always on the server, and on clients after the first ping round trip.
+			</description>
+		</method>
 		<method name="send_auth">
 			<return type="int" enum="Error" />
 			<param index="0" name="id" type="int" />
@@ -56,6 +89,14 @@
 			<param index="3" name="channel" type="int" default="0" />
 			<description>
 				Sends the given raw [param bytes] to a specific peer identified by [param id] (see [method MultiplayerPeer.set_target_peer]). Default ID is [code]0[/code], i.e. broadcast to all peers.
+			</description>
+		</method>
+		<method name="set_peer_view_node">
+			<return type="void" />
+			<param index="0" name="peer" type="int" />
+			<param index="1" name="node" type="Node" />
+			<description>
+				Sets the [Node2D] or [Node3D] whose position represents what [param peer] is looking at, usually its player character or camera. Used by [member MultiplayerSynchronizer.relevancy_radius]. Pass [code]null[/code] to clear. Cleared automatically when the peer disconnects.
 			</description>
 		</method>
 	</methods>
@@ -75,6 +116,9 @@
 		</member>
 		<member name="max_sync_packet_size" type="int" setter="set_max_sync_packet_size" getter="get_max_sync_packet_size" default="1350">
 			Maximum size of each synchronization packet. Higher values increase the chance of receiving full updates in a single frame, but also the chance of packet loss. See [MultiplayerSynchronizer].
+		</member>
+		<member name="ping_interval" type="float" setter="set_ping_interval" getter="get_ping_interval" default="1.0">
+			How often, in seconds, to ping connected peers (the server pings all clients, clients ping the server) to measure [method get_peer_rtt] and synchronize [method get_network_time]. [code]0[/code] disables pings.
 		</member>
 		<member name="refuse_new_connections" type="bool" setter="set_refuse_new_connections" getter="is_refusing_new_connections" default="false">
 			If [code]true[/code], the MultiplayerAPI's [member MultiplayerAPI.multiplayer_peer] refuses new incoming connections.

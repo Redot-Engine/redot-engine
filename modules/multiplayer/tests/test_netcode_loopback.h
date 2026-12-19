@@ -1,0 +1,396 @@
+/**************************************************************************/
+/*  test_netcode_loopback.h                                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             REDOT ENGINE                               */
+/*                        https://redotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2024-present Redot Engine contributors                   */
+/*                                          (see REDOT_AUTHORS.md)        */
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "tests/test_macros.h"
+
+#include "../multiplayer_synchronizer.h"
+#include "../scene_multiplayer.h"
+#include "../scene_replication_config.h"
+
+#include "core/os/os.h"
+#include "scene/3d/node_3d.h"
+#include "scene/main/multiplayer_peer.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+
+namespace TestNetcodeLoopback {
+
+class LoopbackMultiplayerPeer : public MultiplayerPeer {
+	GDCLASS(LoopbackMultiplayerPeer, MultiplayerPeer);
+
+	struct Packet {
+		int from = 0;
+		int channel = 0;
+		TransferMode mode = TRANSFER_MODE_RELIABLE;
+		Vector<uint8_t> data;
+	};
+
+	int target = 0;
+	List<Packet> incoming;
+	Vector<uint8_t> current;
+
+protected:
+	static void _bind_methods() {}
+
+public:
+	int id = 1;
+	HashMap<int, LoopbackMultiplayerPeer *> links;
+	uint64_t bytes_sent = 0;
+	uint64_t packets_sent = 0;
+	bool drop_unreliable = false;
+
+	static void link(LoopbackMultiplayerPeer *p_a, LoopbackMultiplayerPeer *p_b) {
+		p_a->links[p_b->id] = p_b;
+		p_b->links[p_a->id] = p_a;
+		p_a->emit_signal(SNAME("peer_connected"), p_b->id);
+		p_b->emit_signal(SNAME("peer_connected"), p_a->id);
+	}
+
+	void deliver(int p_from, const uint8_t *p_buffer, int p_size, TransferMode p_mode, int p_channel) {
+		Packet p;
+		p.from = p_from;
+		p.mode = p_mode;
+		p.channel = p_channel;
+		p.data.resize(p_size);
+		memcpy(p.data.ptrw(), p_buffer, p_size);
+		incoming.push_back(p);
+	}
+
+	virtual int get_available_packet_count() const override { return incoming.size(); }
+	virtual Error get_packet(const uint8_t **r_buffer, int &r_buffer_size) override {
+		ERR_FAIL_COND_V(incoming.is_empty(), ERR_UNAVAILABLE);
+		current = incoming.front()->get().data;
+		incoming.pop_front();
+		*r_buffer = current.ptr();
+		r_buffer_size = current.size();
+		return OK;
+	}
+	virtual Error put_packet(const uint8_t *p_buffer, int p_buffer_size) override {
+		const TransferMode mode = get_transfer_mode();
+		for (KeyValue<int, LoopbackMultiplayerPeer *> &E : links) {
+			if (target > 0 && E.key != target) {
+				continue;
+			}
+			if (target < 0 && E.key == -target) {
+				continue;
+			}
+			bytes_sent += p_buffer_size;
+			packets_sent++;
+			if (drop_unreliable && mode != TRANSFER_MODE_RELIABLE) {
+				continue;
+			}
+			E.value->deliver(id, p_buffer, p_buffer_size, mode, get_transfer_channel());
+		}
+		return OK;
+	}
+	virtual int get_max_packet_size() const override { return 1 << 24; }
+	virtual void set_target_peer(int p_peer_id) override { target = p_peer_id; }
+	virtual int get_packet_peer() const override { return incoming.is_empty() ? 0 : incoming.front()->get().from; }
+	virtual TransferMode get_packet_mode() const override { return incoming.is_empty() ? TRANSFER_MODE_RELIABLE : incoming.front()->get().mode; }
+	virtual int get_packet_channel() const override { return incoming.is_empty() ? 0 : incoming.front()->get().channel; }
+	virtual void disconnect_peer(int p_peer, bool p_force = false) override {
+		LoopbackMultiplayerPeer **other = links.getptr(p_peer);
+		if (!other) {
+			return;
+		}
+		LoopbackMultiplayerPeer *o = *other;
+		links.erase(p_peer);
+		o->links.erase(id);
+		o->emit_signal(SNAME("peer_disconnected"), id);
+		emit_signal(SNAME("peer_disconnected"), p_peer);
+	}
+	virtual bool is_server() const override { return id == 1; }
+	virtual void poll() override {}
+	virtual void close() override {
+		while (links.size()) {
+			disconnect_peer(links.begin()->key);
+		}
+		incoming.clear();
+	}
+	virtual int get_unique_id() const override { return id; }
+	virtual ConnectionStatus get_connection_status() const override { return CONNECTION_CONNECTED; }
+};
+
+struct LoopbackWorld {
+	struct Endpoint {
+		Ref<SceneMultiplayer> mp;
+		Ref<LoopbackMultiplayerPeer> peer;
+		Node *root = nullptr;
+	};
+	LocalVector<Endpoint> endpoints;
+
+	explicit LoopbackWorld(int p_clients) {
+		GDREGISTER_CLASS(LoopbackMultiplayerPeer);
+		for (int i = 0; i <= p_clients; i++) {
+			Endpoint e;
+			e.root = memnew(Node);
+			e.root->set_name(vformat("Net%d", i));
+			SceneTree::get_singleton()->get_root()->add_child(e.root);
+			e.mp.instantiate();
+			e.peer.instantiate();
+			e.peer->id = i == 0 ? 1 : 1000 + i;
+			e.mp->set_multiplayer_peer(e.peer);
+			SceneTree::get_singleton()->set_multiplayer(e.mp, e.root->get_path());
+			endpoints.push_back(e);
+		}
+		for (uint32_t i = 1; i < endpoints.size(); i++) {
+			LoopbackMultiplayerPeer::link(endpoints[0].peer.ptr(), endpoints[i].peer.ptr());
+		}
+	}
+
+	~LoopbackWorld() {
+		for (Endpoint &e : endpoints) {
+			e.peer->close();
+		}
+		for (Endpoint &e : endpoints) {
+			const NodePath path = e.root->get_path();
+			memdelete(e.root);
+			SceneTree::get_singleton()->set_multiplayer(Ref<MultiplayerAPI>(), path);
+			e.mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
+		}
+	}
+
+	Node3D *add_synced(int p_endpoint, const String &p_name, const Ref<SceneReplicationConfig> &p_config) {
+		Node3D *n = memnew(Node3D);
+		n->set_name(p_name);
+		endpoints[p_endpoint].root->add_child(n);
+		MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+		sync->set_name("Sync");
+		sync->set_replication_config(p_config);
+		n->add_child(sync);
+		return n;
+	}
+
+	void poll(int p_rounds = 3) {
+		for (int r = 0; r < p_rounds; r++) {
+			for (Endpoint &e : endpoints) {
+				e.mp->poll();
+			}
+		}
+	}
+};
+
+static Ref<SceneReplicationConfig> _make_config(SceneReplicationConfig::ReplicationMode p_mode) {
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	NodePath pos(".:position");
+	NodePath rot(".:rotation");
+	cfg->add_property(pos);
+	cfg->add_property(rot);
+	cfg->property_set_replication_mode(pos, p_mode);
+	cfg->property_set_replication_mode(rot, p_mode);
+	return cfg;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Loopback sync reaches every client") {
+	LoopbackWorld world(3);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	Vector<Node3D *> nodes;
+	for (uint32_t i = 0; i < world.endpoints.size(); i++) {
+		nodes.push_back(world.add_synced(i, "Player", cfg));
+	}
+	world.poll();
+	nodes[0]->set_position(Vector3(1.5, -2, 3.25));
+	nodes[0]->set_rotation(Vector3(0.1, 0.2, 0.3));
+	world.poll();
+	for (int i = 1; i < nodes.size(); i++) {
+		CHECK(nodes[i]->get_position() == Vector3(1.5, -2, 3.25));
+		CHECK(nodes[i]->get_rotation().is_equal_approx(Vector3(0.1, 0.2, 0.3)));
+	}
+	nodes[0]->set_position(Vector3(9, 8, 7));
+	world.poll();
+	for (int i = 1; i < nodes.size(); i++) {
+		CHECK(nodes[i]->get_position() == Vector3(9, 8, 7));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Loopback delta reaches every client") {
+	LoopbackWorld world(3);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+	Vector<Node3D *> nodes;
+	for (uint32_t i = 0; i < world.endpoints.size(); i++) {
+		nodes.push_back(world.add_synced(i, "Player", cfg));
+	}
+	world.poll();
+	nodes[0]->set_position(Vector3(4, 5, 6));
+	world.poll();
+	for (int i = 1; i < nodes.size(); i++) {
+		CHECK(nodes[i]->get_position() == Vector3(4, 5, 6));
+	}
+	const uint64_t before = world.endpoints[0].peer->bytes_sent;
+	world.poll();
+	CHECK_MESSAGE(world.endpoints[0].peer->bytes_sent == before, "Unchanged state must not be resent in on-change mode.");
+	nodes[0]->set_rotation(Vector3(0, 1, 0));
+	world.poll();
+	for (int i = 1; i < nodes.size(); i++) {
+		CHECK(nodes[i]->get_rotation().is_equal_approx(Vector3(0, 1, 0)));
+		CHECK(nodes[i]->get_position() == Vector3(4, 5, 6));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode] Interpolation mode round-trips through serialization") {
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	CHECK(cfg->property_get_interpolation(NodePath(".:position")) == SceneReplicationConfig::INTERPOLATION_NONE);
+	CHECK_FALSE(cfg->is_sync_interpolated());
+	cfg->set("properties/1/interpolation", SceneReplicationConfig::INTERPOLATION_ANGLE);
+	CHECK(int(cfg->get("properties/1/interpolation")) == SceneReplicationConfig::INTERPOLATION_ANGLE);
+	CHECK(cfg->property_get_interpolation(NodePath(".:rotation")) == SceneReplicationConfig::INTERPOLATION_ANGLE);
+	CHECK(cfg->is_sync_interpolated());
+	CHECK(cfg->get_sync_interpolations().size() == 2);
+	CHECK(cfg->get_sync_interpolations()[1] == SceneReplicationConfig::INTERPOLATION_ANGLE);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Snapshot interpolation buffers and blends remote state") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	cfg->property_set_interpolation(NodePath(".:position"), SceneReplicationConfig::INTERPOLATION_LINEAR);
+	Node3D *server = world.add_synced(0, "Player", cfg);
+	Node3D *client = world.add_synced(1, "Player", cfg);
+	MultiplayerSynchronizer *client_sync = Object::cast_to<MultiplayerSynchronizer>(client->get_node(NodePath("Sync")));
+	client_sync->set_interpolation_delay(0.1);
+
+	world.poll();
+	server->set_position(Vector3(0, 0, 0));
+	world.poll();
+	CHECK_MESSAGE(client->get_position() == Vector3(), "First snapshot must snap.");
+
+	OS::get_singleton()->delay_usec(40000);
+	server->set_position(Vector3(10, 0, 0));
+	server->set_rotation(Vector3(0, 0.5, 0));
+	world.poll(1);
+	CHECK_MESSAGE(client->get_position().x < 1, "New snapshots must be delayed by the interpolation buffer.");
+	CHECK_MESSAGE(client->get_rotation().is_equal_approx(Vector3(0, 0.5, 0)), "Non-interpolated properties apply immediately.");
+
+	OS::get_singleton()->delay_usec(80000);
+	world.endpoints[1].mp->poll();
+	const real_t mid = client->get_position().x;
+	CHECK_MESSAGE(mid > 0, "Render time between snapshots must blend.");
+	CHECK_MESSAGE(mid < 10, "Render time between snapshots must blend.");
+
+	OS::get_singleton()->delay_usec(120000);
+	world.endpoints[1].mp->poll();
+	CHECK(client->get_position().is_equal_approx(Vector3(10, 0, 0)));
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Ping measures RTT and syncs network time") {
+	LoopbackWorld world(2);
+	world.poll(4);
+	SceneMultiplayer *server = world.endpoints[0].mp.ptr();
+	SceneMultiplayer *client = world.endpoints[1].mp.ptr();
+	CHECK(server->is_network_time_synced());
+	CHECK(client->is_network_time_synced());
+	CHECK(client->get_peer_rtt(1) >= 0);
+	CHECK(server->get_peer_rtt(world.endpoints[1].peer->id) >= 0);
+	CHECK(server->get_peer_rtt(world.endpoints[2].peer->id) >= 0);
+	CHECK(client->get_peer_rtt(12345) < 0);
+	CHECK(Math::abs(client->get_network_time() - server->get_network_time()) < 0.05);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy radius culls distant peers with hysteresis") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	Node3D *server = world.add_synced(0, "Thing", cfg);
+	Node3D *client = world.add_synced(1, "Thing", cfg);
+	MultiplayerSynchronizer *sync = Object::cast_to<MultiplayerSynchronizer>(server->get_node(NodePath("Sync")));
+	sync->set_relevancy_radius(10);
+
+	Node3D *viewer = memnew(Node3D);
+	world.endpoints[0].root->add_child(viewer);
+	const int client_id = world.endpoints[1].peer->id;
+	world.endpoints[0].mp->set_peer_view_node(client_id, viewer);
+	CHECK(world.endpoints[0].mp->get_peer_view_node(client_id) == viewer);
+
+	CHECK_FALSE_MESSAGE(sync->is_visible_to(0), "Relevancy must force per-peer evaluation.");
+
+	viewer->set_position(Vector3(100, 0, 0));
+	sync->update_visibility(0);
+	server->set_position(Vector3(1, 2, 3));
+	world.poll();
+	CHECK_MESSAGE(client->get_position() == Vector3(), "Out-of-range peer must not receive state.");
+
+	viewer->set_position(Vector3(5, 0, 0));
+	sync->update_visibility(0);
+	world.poll();
+	CHECK(client->get_position() == Vector3(1, 2, 3));
+
+	viewer->set_position(Vector3(10.5, 0, 0));
+	CHECK_MESSAGE(sync->is_visible_to(client_id), "Hysteresis keeps a relevant peer slightly past the radius.");
+	viewer->set_position(Vector3(12, 0, 0));
+	CHECK_FALSE(sync->is_visible_to(client_id));
+	viewer->set_position(Vector3(10.5, 0, 0));
+	CHECK_FALSE_MESSAGE(sync->is_visible_to(client_id), "Re-entry requires the plain radius.");
+
+	world.endpoints[0].mp->set_peer_view_node(client_id, nullptr);
+	CHECK_MESSAGE(sync->is_visible_to(client_id), "No view node means relevant.");
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Server sync tick vs peers and nodes" * doctest::skip()) {
+	const int client_counts[] = { 1, 8, 32 };
+	const int node_count = 200;
+	for (int clients : client_counts) {
+		for (int mode = 0; mode < 2; mode++) {
+			LoopbackWorld world(clients);
+			Ref<SceneReplicationConfig> cfg = _make_config(mode == 0 ? SceneReplicationConfig::REPLICATION_MODE_ALWAYS : SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+			Vector<Node3D *> server_nodes;
+			for (int n = 0; n < node_count; n++) {
+				const String name = vformat("E%d", n);
+				server_nodes.push_back(world.add_synced(0, name, cfg));
+				for (int c = 1; c <= clients; c++) {
+					world.add_synced(c, name, cfg);
+				}
+			}
+			world.poll();
+			for (LoopbackWorld::Endpoint &e : world.endpoints) {
+				e.peer->drop_unreliable = true;
+			}
+			const int ticks = 60;
+			uint64_t server_usec = 0;
+			for (int t = 0; t < ticks; t++) {
+				for (int n = 0; n < node_count; n++) {
+					server_nodes[n]->set_position(Vector3(t, n, t * 0.5));
+				}
+				const uint64_t begin = OS::get_singleton()->get_ticks_usec();
+				world.endpoints[0].mp->poll();
+				server_usec += OS::get_singleton()->get_ticks_usec() - begin;
+				for (uint32_t c = 1; c < world.endpoints.size(); c++) {
+					world.endpoints[c].mp->poll();
+				}
+			}
+			MESSAGE(vformat("%s clients=%d nodes=%d: server tick %.1f us",
+					mode == 0 ? "always   " : "on_change", clients, node_count, double(server_usec) / ticks));
+		}
+	}
+}
+
+} // namespace TestNetcodeLoopback

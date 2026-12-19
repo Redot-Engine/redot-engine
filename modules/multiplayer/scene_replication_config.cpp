@@ -66,6 +66,12 @@ bool SceneReplicationConfig::_set(const StringName &p_name, const Variant &p_val
 			ERR_FAIL_COND_V(precision < PRECISION_FULL || precision > PRECISION_HALF, false);
 			property_set_precision(prop.name, precision);
 			return true;
+		} else if (what == "interpolation") {
+			ERR_FAIL_COND_V(p_value.get_type() != Variant::INT, false);
+			ReplicationInterpolation interpolation = (ReplicationInterpolation)p_value.operator int();
+			ERR_FAIL_COND_V(interpolation < INTERPOLATION_NONE || interpolation > INTERPOLATION_ANGLE, false);
+			property_set_interpolation(prop.name, interpolation);
+			return true;
 		}
 		ERR_FAIL_COND_V(p_value.get_type() != Variant::BOOL, false);
 		if (what == "spawn") {
@@ -104,6 +110,9 @@ bool SceneReplicationConfig::_get(const StringName &p_name, Variant &r_ret) cons
 		} else if (what == "precision") {
 			r_ret = prop.precision;
 			return true;
+		} else if (what == "interpolation") {
+			r_ret = prop.interpolation;
+			return true;
 		}
 	}
 	return false;
@@ -115,6 +124,7 @@ void SceneReplicationConfig::_get_property_list(List<PropertyInfo> *p_list) cons
 		p_list->push_back(PropertyInfo(Variant::STRING, "properties/" + itos(i) + "/spawn", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 		p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/replication_mode", PROPERTY_HINT_ENUM, "Never,Always,On Change", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 		p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/precision", PROPERTY_HINT_ENUM, "Full,Half", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+		p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/interpolation", PROPERTY_HINT_ENUM, "None,Linear,Angle", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 	}
 }
 
@@ -124,6 +134,8 @@ void SceneReplicationConfig::reset_state() {
 	spawn_reduced_precision = false;
 	sync_reduced_precision = false;
 	watch_reduced_precision = false;
+	sync_interpolated = false;
+	sync_interpolations.clear();
 	properties.clear();
 	sync_props.clear();
 	spawn_props.clear();
@@ -264,6 +276,37 @@ void SceneReplicationConfig::property_set_precision(const NodePath &p_path, Repl
 	dirty = true;
 }
 
+SceneReplicationConfig::ReplicationInterpolation SceneReplicationConfig::property_get_interpolation(const NodePath &p_path) {
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND_V(!E, INTERPOLATION_NONE);
+	return E->get().interpolation;
+}
+
+void SceneReplicationConfig::property_set_interpolation(const NodePath &p_path, ReplicationInterpolation p_interpolation) {
+	ERR_FAIL_COND(p_interpolation < INTERPOLATION_NONE || p_interpolation > INTERPOLATION_ANGLE);
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND(!E);
+	if (E->get().interpolation == p_interpolation) {
+		return;
+	}
+	E->get().interpolation = p_interpolation;
+	dirty = true;
+}
+
+bool SceneReplicationConfig::is_sync_interpolated() {
+	if (dirty) {
+		_update();
+	}
+	return sync_interpolated;
+}
+
+const Vector<int> &SceneReplicationConfig::get_sync_interpolations() {
+	if (dirty) {
+		_update();
+	}
+	return sync_interpolations;
+}
+
 bool SceneReplicationConfig::has_reduced_precision() {
 	if (dirty) {
 		_update();
@@ -307,6 +350,8 @@ void SceneReplicationConfig::_update() {
 	sync_precisions.clear();
 	spawn_precisions.clear();
 	watch_precisions.clear();
+	sync_interpolated = false;
+	sync_interpolations.clear();
 	for (const ReplicationProperty &prop : properties) {
 		const bool prop_reduced = prop.precision != PRECISION_FULL;
 		if (prop_reduced) {
@@ -322,6 +367,8 @@ void SceneReplicationConfig::_update() {
 				sync_props.push_back(prop.name);
 				sync_precisions.push_back(prop.precision);
 				sync_reduced_precision |= prop_reduced;
+				sync_interpolations.push_back(prop.interpolation);
+				sync_interpolated |= prop.interpolation != INTERPOLATION_NONE;
 				break;
 			case REPLICATION_MODE_ON_CHANGE:
 				watch_props.push_back(prop.name);
@@ -395,6 +442,13 @@ void SceneReplicationConfig::_bind_methods() {
 
 	BIND_ENUM_CONSTANT(PRECISION_FULL);
 	BIND_ENUM_CONSTANT(PRECISION_HALF);
+
+	ClassDB::bind_method(D_METHOD("property_get_interpolation", "path"), &SceneReplicationConfig::property_get_interpolation);
+	ClassDB::bind_method(D_METHOD("property_set_interpolation", "path", "interpolation"), &SceneReplicationConfig::property_set_interpolation);
+
+	BIND_ENUM_CONSTANT(INTERPOLATION_NONE);
+	BIND_ENUM_CONSTANT(INTERPOLATION_LINEAR);
+	BIND_ENUM_CONSTANT(INTERPOLATION_ANGLE);
 
 	// Deprecated.
 	ClassDB::bind_method(D_METHOD("property_get_sync", "path"), &SceneReplicationConfig::property_get_sync);

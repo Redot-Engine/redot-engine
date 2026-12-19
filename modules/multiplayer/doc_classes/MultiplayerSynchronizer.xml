@@ -35,6 +35,12 @@
 				Removes a peer visibility filter from this synchronizer.
 			</description>
 		</method>
+		<method name="reset_interpolation">
+			<return type="void" />
+			<description>
+				Discards buffered interpolation snapshots so the next received state is applied immediately. Call this after teleporting the authority's node to avoid sliding across the map.
+			</description>
+		</method>
 		<method name="set_visibility_for">
 			<return type="void" />
 			<param index="0" name="peer" type="int" />
@@ -55,8 +61,14 @@
 		<member name="delta_interval" type="float" setter="set_delta_interval" getter="get_delta_interval" default="0.0">
 			Time interval between delta synchronizations. Used when the replication is set to [constant SceneReplicationConfig.REPLICATION_MODE_ON_CHANGE]. If set to [code]0.0[/code] (the default), delta synchronizations happen every network process frame.
 		</member>
+		<member name="interpolation_delay" type="float" setter="set_interpolation_delay" getter="get_interpolation_delay" default="0.1">
+			How far in the past, in seconds, received state is rendered for properties using [constant SceneReplicationConfig.INTERPOLATION_LINEAR] or [constant SceneReplicationConfig.INTERPOLATION_ANGLE]. Should be larger than [member replication_interval] plus expected network jitter; about two to three sync intervals is a good start. [code]0[/code] disables interpolation and applies values immediately.
+		</member>
 		<member name="public_visibility" type="bool" setter="set_visibility_public" getter="is_visibility_public" default="true">
 			Whether synchronization should be visible to all peers by default. See [method set_visibility_for] and [method add_visibility_filter] for ways of configuring fine-grained visibility options.
+		</member>
+		<member name="relevancy_radius" type="float" setter="set_relevancy_radius" getter="get_relevancy_radius" default="0.0">
+			If greater than [code]0[/code], this synchronizer is only visible to peers whose view node (see [method SceneMultiplayer.set_peer_view_node]) is within this distance of the root node. Works with [Node2D] and [Node3D] roots. A peer stays relevant until it moves 10% beyond the radius to avoid flickering spawns. Peers without a view node are always relevant. Combined with [member public_visibility], [method set_visibility_for] and visibility filters using AND. Evaluated every [member visibility_update_mode] frame on the authority.
 		</member>
 		<member name="replication_config" type="SceneReplicationConfig" setter="set_replication_config" getter="get_replication_config">
 			Resource containing which properties to synchronize.

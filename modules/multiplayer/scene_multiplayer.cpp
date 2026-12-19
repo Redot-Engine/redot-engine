@@ -171,6 +171,14 @@ Error SceneMultiplayer::poll() {
 		return OK;
 	}
 
+	if (ping_interval_usec) {
+		const uint64_t now = OS::get_singleton()->get_ticks_usec();
+		if (last_ping_usec == 0 || now - last_ping_usec >= ping_interval_usec) {
+			last_ping_usec = now;
+			_send_pings(now);
+		}
+	}
+
 	replicator->on_network_process();
 	return OK;
 }
@@ -179,6 +187,12 @@ void SceneMultiplayer::clear() {
 	last_connection_status = MultiplayerPeer::CONNECTION_DISCONNECTED;
 	pending_peers.clear();
 	connected_peers.clear();
+	peer_clocks.clear();
+	peer_view_nodes.clear();
+	last_ping_usec = 0;
+	clock_synced = false;
+	clock_offset_usec = 0;
+	clock_best_rtt_usec = 0;
 	packet_cache.clear();
 	replicator->on_reset();
 	cache->clear();
@@ -357,10 +371,121 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 				remote_sender_id = 0;
 			}
 		} break;
+		case SYS_COMMAND_PING: {
+			ERR_FAIL_COND(p_packet_len < SYS_CMD_SIZE + 8);
+			uint8_t buf[SYS_CMD_SIZE + 16];
+			buf[0] = NETWORK_COMMAND_SYS;
+			buf[1] = SYS_COMMAND_PONG;
+			encode_uint32(0, &buf[2]);
+			memcpy(&buf[SYS_CMD_SIZE], &p_packet[SYS_CMD_SIZE], 8);
+			encode_uint64(OS::get_singleton()->get_ticks_usec(), &buf[SYS_CMD_SIZE + 8]);
+			multiplayer_peer->set_transfer_channel(0);
+			multiplayer_peer->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_UNRELIABLE);
+			multiplayer_peer->set_target_peer(p_from);
+			_send(buf, sizeof(buf));
+		} break;
+		case SYS_COMMAND_PONG: {
+			ERR_FAIL_COND(p_packet_len < SYS_CMD_SIZE + 16);
+			_on_pong(p_from, decode_uint64(&p_packet[SYS_CMD_SIZE]), decode_uint64(&p_packet[SYS_CMD_SIZE + 8]));
+		} break;
 		default: {
 			ERR_FAIL();
 		}
 	}
+}
+
+void SceneMultiplayer::_send_pings(uint64_t p_usec) {
+	uint8_t buf[SYS_CMD_SIZE + 8];
+	buf[0] = NETWORK_COMMAND_SYS;
+	buf[1] = SYS_COMMAND_PING;
+	encode_uint32(0, &buf[2]);
+	encode_uint64(p_usec, &buf[SYS_CMD_SIZE]);
+	multiplayer_peer->set_transfer_channel(0);
+	multiplayer_peer->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_UNRELIABLE);
+	if (get_unique_id() == 1) {
+		for (const int &P : connected_peers) {
+			multiplayer_peer->set_target_peer(P);
+			_send(buf, sizeof(buf));
+		}
+	} else if (connected_peers.has(1)) {
+		multiplayer_peer->set_target_peer(1);
+		_send(buf, sizeof(buf));
+	}
+}
+
+void SceneMultiplayer::_on_pong(int p_from, uint64_t p_sent_usec, uint64_t p_remote_usec) {
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	ERR_FAIL_COND(p_sent_usec > now || now - p_sent_usec > 60000000);
+	const double rtt = double(now - p_sent_usec);
+	PeerClock &pc = peer_clocks[p_from];
+	if (!pc.has_rtt) {
+		pc.rtt_usec = rtt;
+		pc.rtt_var_usec = rtt / 2;
+		pc.has_rtt = true;
+	} else {
+		pc.rtt_var_usec += (Math::abs(rtt - pc.rtt_usec) - pc.rtt_var_usec) * 0.25;
+		pc.rtt_usec += (rtt - pc.rtt_usec) * 0.125;
+	}
+
+	if (p_from != 1 || get_unique_id() == 1) {
+		return;
+	}
+	const double sample = double(p_remote_usec) + rtt / 2 - double(now);
+	if (!clock_synced) {
+		clock_offset_usec = sample;
+		clock_best_rtt_usec = rtt;
+		clock_synced = true;
+		return;
+	}
+	clock_best_rtt_usec = MIN(clock_best_rtt_usec * 1.05, MAX(clock_best_rtt_usec, rtt));
+	if (rtt <= clock_best_rtt_usec * 1.25 + 1000) {
+		clock_best_rtt_usec = MIN(clock_best_rtt_usec, rtt);
+		clock_offset_usec += (sample - clock_offset_usec) * 0.25;
+	}
+}
+
+void SceneMultiplayer::set_peer_view_node(int p_peer, Node *p_node) {
+	if (p_node) {
+		peer_view_nodes[p_peer] = p_node->get_instance_id();
+	} else {
+		peer_view_nodes.erase(p_peer);
+	}
+}
+
+Node *SceneMultiplayer::get_peer_view_node(int p_peer) const {
+	const ObjectID *id = peer_view_nodes.getptr(p_peer);
+	return id ? ObjectDB::get_instance<Node>(*id) : nullptr;
+}
+
+void SceneMultiplayer::set_ping_interval(double p_interval) {
+	ERR_FAIL_COND_MSG(p_interval < 0, "Ping interval must be greater or equal to 0 (where 0 disables pings).");
+	ping_interval_usec = uint64_t(p_interval * 1000000.0);
+}
+
+double SceneMultiplayer::get_ping_interval() const {
+	return double(ping_interval_usec) / 1000000.0;
+}
+
+double SceneMultiplayer::get_peer_rtt(int p_peer) const {
+	const PeerClock *pc = peer_clocks.getptr(p_peer);
+	return pc && pc->has_rtt ? pc->rtt_usec / 1000000.0 : -1.0;
+}
+
+double SceneMultiplayer::get_peer_rtt_jitter(int p_peer) const {
+	const PeerClock *pc = peer_clocks.getptr(p_peer);
+	return pc && pc->has_rtt ? pc->rtt_var_usec / 1000000.0 : -1.0;
+}
+
+double SceneMultiplayer::get_network_time() const {
+	const double local = double(OS::get_singleton()->get_ticks_usec());
+	if (multiplayer_peer.is_valid() && multiplayer_peer->get_unique_id() != 1 && clock_synced) {
+		return (local + clock_offset_usec) / 1000000.0;
+	}
+	return local / 1000000.0;
+}
+
+bool SceneMultiplayer::is_network_time_synced() const {
+	return clock_synced || (multiplayer_peer.is_valid() && multiplayer_peer->get_unique_id() == 1);
 }
 
 void SceneMultiplayer::_add_peer(int p_id) {
@@ -432,6 +557,8 @@ void SceneMultiplayer::_del_peer(int p_id) {
 	replicator->on_peer_change(p_id, false);
 	cache->on_peer_change(p_id, false);
 	connected_peers.erase(p_id);
+	peer_clocks.erase(p_id);
+	peer_view_nodes.erase(p_id);
 	emit_signal(SNAME("peer_disconnected"), p_id);
 }
 
@@ -673,6 +800,15 @@ void SceneMultiplayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_max_delta_packet_size"), &SceneMultiplayer::get_max_delta_packet_size);
 	ClassDB::bind_method(D_METHOD("set_max_delta_packet_size", "size"), &SceneMultiplayer::set_max_delta_packet_size);
 
+	ClassDB::bind_method(D_METHOD("set_peer_view_node", "peer", "node"), &SceneMultiplayer::set_peer_view_node);
+	ClassDB::bind_method(D_METHOD("get_peer_view_node", "peer"), &SceneMultiplayer::get_peer_view_node);
+	ClassDB::bind_method(D_METHOD("set_ping_interval", "interval"), &SceneMultiplayer::set_ping_interval);
+	ClassDB::bind_method(D_METHOD("get_ping_interval"), &SceneMultiplayer::get_ping_interval);
+	ClassDB::bind_method(D_METHOD("get_peer_rtt", "peer"), &SceneMultiplayer::get_peer_rtt);
+	ClassDB::bind_method(D_METHOD("get_peer_rtt_jitter", "peer"), &SceneMultiplayer::get_peer_rtt_jitter);
+	ClassDB::bind_method(D_METHOD("get_network_time"), &SceneMultiplayer::get_network_time);
+	ClassDB::bind_method(D_METHOD("is_network_time_synced"), &SceneMultiplayer::is_network_time_synced);
+
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "root_path"), "set_root_path", "get_root_path");
 	ADD_PROPERTY(PropertyInfo(Variant::CALLABLE, "auth_callback"), "set_auth_callback", "get_auth_callback");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auth_timeout", PROPERTY_HINT_RANGE, "0,30,0.1,or_greater,suffix:s"), "set_auth_timeout", "get_auth_timeout");
@@ -681,6 +817,7 @@ void SceneMultiplayer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "server_relay"), "set_server_relay_enabled", "is_server_relay_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_sync_packet_size"), "set_max_sync_packet_size", "get_max_sync_packet_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_delta_packet_size"), "set_max_delta_packet_size", "get_max_delta_packet_size");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ping_interval", PROPERTY_HINT_RANGE, "0,10,0.01,or_greater,suffix:s"), "set_ping_interval", "get_ping_interval");
 
 	ADD_PROPERTY_DEFAULT("refuse_new_connections", false);
 

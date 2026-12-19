@@ -89,6 +89,8 @@ public:
 		SYS_COMMAND_ADD_PEER,
 		SYS_COMMAND_DEL_PEER,
 		SYS_COMMAND_RELAY,
+		SYS_COMMAND_PING,
+		SYS_COMMAND_PONG,
 	};
 
 	enum {
@@ -121,6 +123,23 @@ private:
 	Callable auth_callback;
 	uint64_t auth_timeout = 3000;
 	HashSet<int> connected_peers;
+
+	struct PeerClock {
+		double rtt_usec = 0;
+		double rtt_var_usec = 0;
+		bool has_rtt = false;
+	};
+	HashMap<int, PeerClock> peer_clocks;
+	HashMap<int, ObjectID> peer_view_nodes;
+	uint64_t ping_interval_usec = 1000000;
+	uint64_t last_ping_usec = 0;
+	double clock_offset_usec = 0;
+	double clock_best_rtt_usec = 0;
+	bool clock_synced = false;
+
+	void _send_pings(uint64_t p_usec);
+	void _on_pong(int p_from, uint64_t p_sent_usec, uint64_t p_remote_usec);
+
 	int remote_sender_id = 0;
 	int remote_sender_override = 0;
 
@@ -207,6 +226,16 @@ public:
 
 	void set_max_delta_packet_size(int p_size);
 	int get_max_delta_packet_size() const;
+
+	void set_peer_view_node(int p_peer, Node *p_node);
+	Node *get_peer_view_node(int p_peer) const;
+
+	void set_ping_interval(double p_interval);
+	double get_ping_interval() const;
+	double get_peer_rtt(int p_peer) const;
+	double get_peer_rtt_jitter(int p_peer) const;
+	double get_network_time() const;
+	bool is_network_time_synced() const;
 
 	SceneMultiplayer();
 	~SceneMultiplayer();

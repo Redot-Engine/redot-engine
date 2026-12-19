@@ -53,6 +53,11 @@ public:
 	};
 
 private:
+	struct Snapshot {
+		double time_ms = 0;
+		Vector<Variant> values;
+	};
+
 	struct Watcher {
 		NodePath prop;
 		uint64_t last_change_usec = 0;
@@ -75,6 +80,20 @@ private:
 	uint32_t net_id = 0;
 	bool sync_started = false;
 
+	double interpolation_delay = 0.1;
+	LocalVector<Snapshot> snapshots;
+	bool snapshot_held = false;
+	double sender_clock_offset = 0;
+	int64_t sender_time_ms = 0;
+	uint32_t last_sender_ms = 0;
+	bool sender_clock_valid = false;
+
+	real_t relevancy_radius = 0;
+	HashSet<int> relevant_peers;
+
+	bool _is_relevant_to(int p_peer);
+	void _apply_interpolated(const Vector<Variant> &p_from, const Vector<Variant> *p_to, real_t p_weight);
+
 	static Object *_get_prop_target(Object *p_obj, const NodePath &p_prop);
 	void _start();
 	void _stop();
@@ -91,6 +110,15 @@ public:
 
 	static Error encode_state_quantized(const Variant **p_variants, const int *p_precisions, int p_count, uint8_t *p_buffer, int &r_len, bool p_allow_object_decoding);
 	static Error decode_state_quantized(Vector<Variant> &r_variants, const int *p_precisions, const uint8_t *p_buffer, int p_len, int &r_len, bool p_allow_object_decoding);
+
+	Error apply_sync_state(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, bool p_has_time, uint32_t p_sender_ms, uint64_t p_local_usec);
+	bool process_interpolation(uint64_t p_local_usec);
+	void reset_interpolation();
+	void set_interpolation_delay(double p_delay);
+	double get_interpolation_delay() const;
+
+	void set_relevancy_radius(real_t p_radius);
+	real_t get_relevancy_radius() const;
 
 	void reset();
 	Node *get_root_node();

@@ -129,6 +129,9 @@ void SceneReplicationInterface::on_reset() {
 		ERR_CONTINUE(!sync);
 		sync->reset();
 	}
+	sync_state_cache.clear();
+	delta_state_cache.clear();
+	interpolating_syncs.clear();
 	last_net_id = 0;
 }
 
@@ -147,7 +150,17 @@ void SceneReplicationInterface::on_network_process() {
 	}
 
 	// Process syncs.
+	network_tick++;
 	uint64_t usec = OS::get_singleton()->get_ticks_usec();
+
+	for (HashSet<ObjectID>::Iterator I = interpolating_syncs.begin(); I;) {
+		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(*I);
+		const ObjectID sid = *I;
+		++I;
+		if (!sync || !sync->process_interpolation(usec)) {
+			interpolating_syncs.erase(sid);
+		}
+	}
 	for (KeyValue<int, PeerInfo> &E : peers_info) {
 		const HashSet<ObjectID> to_sync = E.value.sync_nodes;
 		if (to_sync.is_empty()) {
@@ -288,6 +301,9 @@ Error SceneReplicationInterface::on_replication_stop(Object *p_obj, Variant p_co
 	TrackedNode &tobj = _track(oid);
 	tobj.synchronizers.erase(sid);
 	sync_nodes.erase(sid);
+	sync_state_cache.erase(sid);
+	delta_state_cache.erase(sid);
+	interpolating_syncs.erase(sid);
 	for (KeyValue<int, PeerInfo> &E : peers_info) {
 		E.value.sync_nodes.erase(sid);
 		E.value.last_watch_usecs.erase(sid);
@@ -742,6 +758,44 @@ static bool _delta_precisions(SceneReplicationConfig *p_config, uint64_t p_index
 	return reduced;
 }
 
+const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_delta_state(MultiplayerSynchronizer *p_sync, const List<Variant> &p_delta, uint64_t p_indexes) {
+	EncodedState &es = delta_state_cache[p_sync->get_instance_id()];
+	if (es.tick == network_tick && es.indexes == p_indexes) {
+		return es.valid ? &es : nullptr;
+	}
+	es.tick = network_tick;
+	es.indexes = p_indexes;
+	es.valid = false;
+
+	Vector<const Variant *> varp;
+	varp.resize(p_delta.size());
+	const Variant **vptr = varp.ptrw();
+	int i = 0;
+	for (const Variant &v : p_delta) {
+		vptr[i++] = &v;
+	}
+	Vector<int> precisions;
+	bool reduced = false;
+	SceneReplicationConfig *cfg = p_sync->get_replication_config_ptr();
+	if (cfg->is_watch_reduced_precision()) {
+		reduced = _delta_precisions(cfg, p_indexes, precisions);
+	}
+	int size = 0;
+	Error err = reduced
+			? MultiplayerSynchronizer::encode_state_quantized(vptr, precisions.ptr(), varp.size(), nullptr, size, false)
+			: MultiplayerAPI::encode_and_compress_variants(vptr, varp.size(), nullptr, size);
+	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to encode delta state.");
+	es.data.resize(size);
+	if (size) {
+		err = reduced
+				? MultiplayerSynchronizer::encode_state_quantized(vptr, precisions.ptr(), varp.size(), es.data.ptrw(), size, false)
+				: MultiplayerAPI::encode_and_compress_variants(vptr, varp.size(), es.data.ptrw(), size);
+		ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to encode delta state.");
+	}
+	es.valid = true;
+	return &es;
+}
+
 void SceneReplicationInterface::_send_delta(int p_peer, const HashSet<ObjectID> &p_synchronizers, uint64_t p_usec, const HashMap<ObjectID, uint64_t> &p_last_watch_usecs) {
 	MAKE_ROOM(/* header */ 1 + /* element */ 4 + 8 + 4 + delta_mtu);
 	uint8_t *ptr = packet_cache.ptrw();
@@ -763,25 +817,11 @@ void SceneReplicationInterface::_send_delta(int p_peer, const HashSet<ObjectID> 
 			continue; // Nothing to update.
 		}
 
-		Vector<const Variant *> varp;
-		varp.resize(delta.size());
-		const Variant **vptr = varp.ptrw();
-		int i = 0;
-		for (const Variant &v : delta) {
-			vptr[i] = &v;
-			i++;
+		const EncodedState *es = _get_delta_state(sync, delta, indexes);
+		if (!es) {
+			continue;
 		}
-		Vector<int> precisions;
-		bool reduced = false;
-		if (sync->get_replication_config_ptr()->is_watch_reduced_precision()) {
-			reduced = _delta_precisions(sync->get_replication_config_ptr(), indexes, precisions);
-		}
-		int size;
-		Error err = reduced
-				? MultiplayerSynchronizer::encode_state_quantized(vptr, precisions.ptr(), varp.size(), nullptr, size, false)
-				: MultiplayerAPI::encode_and_compress_variants(vptr, varp.size(), nullptr, size);
-		ERR_CONTINUE_MSG(err != OK, "Unable to encode delta state.");
-
+		const int size = es->data.size();
 		ERR_CONTINUE_MSG(size > delta_mtu, vformat("Synchronizer delta bigger than MTU will not be sent (%d > %d): %s", size, delta_mtu, sync->get_path()));
 
 		if (ofs + 4 + 8 + 4 + size > delta_mtu) {
@@ -793,11 +833,7 @@ void SceneReplicationInterface::_send_delta(int p_peer, const HashSet<ObjectID> 
 			ofs += encode_uint32(sync->get_net_id(), &ptr[ofs]);
 			ofs += encode_uint64(indexes, &ptr[ofs]);
 			ofs += encode_uint32(size, &ptr[ofs]);
-			if (reduced) {
-				MultiplayerSynchronizer::encode_state_quantized(vptr, precisions.ptr(), varp.size(), &ptr[ofs], size, false);
-			} else {
-				MultiplayerAPI::encode_and_compress_variants(vptr, varp.size(), &ptr[ofs], size);
-			}
+			memcpy(&ptr[ofs], es->data.ptr(), size);
 			ofs += size;
 		}
 #ifdef DEBUG_ENABLED
@@ -856,12 +892,44 @@ Error SceneReplicationInterface::on_delta_receive(int p_from, const uint8_t *p_b
 	return OK;
 }
 
+const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_sync_state(MultiplayerSynchronizer *p_sync, Node *p_node) {
+	EncodedState &es = sync_state_cache[p_sync->get_instance_id()];
+	if (es.tick == network_tick) {
+		return es.valid ? &es : nullptr;
+	}
+	es.tick = network_tick;
+	es.valid = false;
+
+	Vector<Variant> vars;
+	Vector<const Variant *> varp;
+	SceneReplicationConfig *cfg = p_sync->get_replication_config_ptr();
+	Error err = MultiplayerSynchronizer::get_state(cfg->get_sync_properties(), p_node, vars, varp);
+	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to retrieve sync state.");
+	const bool reduced = cfg->is_sync_reduced_precision();
+	int size = 0;
+	err = reduced
+			? MultiplayerSynchronizer::encode_state_quantized(varp.ptrw(), cfg->get_sync_precisions().ptr(), varp.size(), nullptr, size, false)
+			: MultiplayerAPI::encode_and_compress_variants(varp.ptrw(), varp.size(), nullptr, size);
+	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to encode sync state.");
+	es.data.resize(size);
+	if (size) {
+		err = reduced
+				? MultiplayerSynchronizer::encode_state_quantized(varp.ptrw(), cfg->get_sync_precisions().ptr(), varp.size(), es.data.ptrw(), size, false)
+				: MultiplayerAPI::encode_and_compress_variants(varp.ptrw(), varp.size(), es.data.ptrw(), size);
+		ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to encode sync state.");
+	}
+	es.valid = true;
+	return &es;
+}
+
 void SceneReplicationInterface::_send_sync(int p_peer, const HashSet<ObjectID> &p_synchronizers, uint16_t p_sync_net_time, uint64_t p_usec) {
-	MAKE_ROOM(/* header */ 3 + /* element */ 4 + 4 + sync_mtu);
+	MAKE_ROOM(/* header */ 7 + /* element */ 4 + 4 + sync_mtu);
 	uint8_t *ptr = packet_cache.ptrw();
-	ptr[0] = SceneMultiplayer::NETWORK_COMMAND_SYNC;
+	ptr[0] = SceneMultiplayer::NETWORK_COMMAND_SYNC | (1 << SceneMultiplayer::CMD_FLAG_1_SHIFT);
 	int ofs = 1;
-	ofs += encode_uint16(p_sync_net_time, &ptr[1]);
+	ofs += encode_uint16(p_sync_net_time, &ptr[ofs]);
+	ofs += encode_uint32(uint32_t(p_usec / 1000), &ptr[ofs]);
+	const int header_size = ofs;
 	// Can only send updates for already notified nodes.
 	// This is a lazy implementation, we could optimize much more here with by grouping by replication config.
 	for (const ObjectID &oid : p_synchronizers) {
@@ -878,42 +946,29 @@ void SceneReplicationInterface::_send_sync(int p_peer, const HashSet<ObjectID> &
 			// The path based sync is not yet confirmed, skipping.
 			continue;
 		}
-		int size;
-		Vector<Variant> vars;
-		Vector<const Variant *> varp;
-		SceneReplicationConfig *cfg = sync->get_replication_config_ptr();
-		const List<NodePath> &props = cfg->get_sync_properties();
-		Error err = MultiplayerSynchronizer::get_state(props, node, vars, varp);
-		ERR_CONTINUE_MSG(err != OK, "Unable to retrieve sync state.");
-		const bool reduced = cfg->is_sync_reduced_precision();
-		if (reduced) {
-			err = MultiplayerSynchronizer::encode_state_quantized(varp.ptrw(), cfg->get_sync_precisions().ptr(), varp.size(), nullptr, size, false);
-		} else {
-			err = MultiplayerAPI::encode_and_compress_variants(varp.ptrw(), varp.size(), nullptr, size);
+		const EncodedState *es = _get_sync_state(sync, node);
+		if (!es) {
+			continue;
 		}
-		ERR_CONTINUE_MSG(err != OK, "Unable to encode sync state.");
+		const int size = es->data.size();
 		/// @todo Handle single state above MTU.
 		ERR_CONTINUE_MSG(size > sync_mtu, vformat("Node states bigger than MTU will not be sent (%d > %d): %s", size, sync_mtu, node->get_path()));
 		if (ofs + 4 + 4 + size > sync_mtu) {
 			// Send what we got, and reset write.
 			_send_raw(packet_cache.ptr(), ofs, p_peer, false);
-			ofs = 3;
+			ofs = header_size;
 		}
 		if (size) {
 			ofs += encode_uint32(sync->get_net_id(), &ptr[ofs]);
 			ofs += encode_uint32(size, &ptr[ofs]);
-			if (reduced) {
-				MultiplayerSynchronizer::encode_state_quantized(varp.ptrw(), cfg->get_sync_precisions().ptr(), varp.size(), &ptr[ofs], size, false);
-			} else {
-				MultiplayerAPI::encode_and_compress_variants(varp.ptrw(), varp.size(), &ptr[ofs], size);
-			}
+			memcpy(&ptr[ofs], es->data.ptr(), size);
 			ofs += size;
 		}
 #ifdef DEBUG_ENABLED
 		_profile_node_data("sync_out", oid, size);
 #endif
 	}
-	if (ofs > 3) {
+	if (ofs > header_size) {
 		// Got some left over to send.
 		_send_raw(packet_cache.ptr(), ofs, p_peer, false);
 	}
@@ -925,8 +980,15 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 	if (is_delta) {
 		return on_delta_receive(p_from, p_buffer, p_buffer_len);
 	}
+	const bool has_time = (p_buffer[0] & (1 << SceneMultiplayer::CMD_FLAG_1_SHIFT)) != 0;
 	uint16_t time = decode_uint16(&p_buffer[1]);
 	int ofs = 3;
+	uint32_t sender_ms = 0;
+	if (has_time) {
+		sender_ms = decode_uint32(&p_buffer[ofs]);
+		ofs += 4;
+	}
+	const uint64_t local_usec = OS::get_singleton()->get_ticks_usec();
 	while (ofs + 8 < p_buffer_len) {
 		uint32_t net_id = decode_uint32(&p_buffer[ofs]);
 		ofs += 4;
@@ -951,6 +1013,10 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 			continue;
 		}
 		SceneReplicationConfig *cfg = sync->get_replication_config_ptr();
+		if (!cfg) {
+			ofs += size;
+			continue;
+		}
 		const List<NodePath> &props = cfg->get_sync_properties();
 		Vector<Variant> vars;
 		vars.resize(props.size());
@@ -963,8 +1029,11 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 		}
 		ERR_FAIL_COND_V(err, err);
 		ERR_FAIL_COND_V(uint32_t(consumed) != size, ERR_INVALID_DATA);
-		err = MultiplayerSynchronizer::set_state(props, node, vars);
+		err = sync->apply_sync_state(props, node, vars, has_time, sender_ms, local_usec);
 		ERR_FAIL_COND_V(err, err);
+		if (has_time && sync->get_interpolation_delay() > 0 && cfg->is_sync_interpolated()) {
+			interpolating_syncs.insert(sync->get_instance_id());
+		}
 		ofs += size;
 		sync->emit_signal(SNAME("synchronized"));
 #ifdef DEBUG_ENABLED

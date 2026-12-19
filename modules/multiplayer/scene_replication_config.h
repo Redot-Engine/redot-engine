@@ -58,12 +58,19 @@ public:
 		PRECISION_HALF,
 	};
 
+	enum ReplicationInterpolation {
+		INTERPOLATION_NONE,
+		INTERPOLATION_LINEAR,
+		INTERPOLATION_ANGLE,
+	};
+
 private:
 	struct ReplicationProperty {
 		NodePath name;
 		bool spawn = true;
 		ReplicationMode mode = REPLICATION_MODE_ALWAYS;
 		ReplicationPrecision precision = PRECISION_FULL;
+		ReplicationInterpolation interpolation = INTERPOLATION_NONE;
 
 		bool operator==(const ReplicationProperty &p_to) {
 			return name == p_to.name;
@@ -83,7 +90,9 @@ private:
 	Vector<int> spawn_precisions;
 	Vector<int> sync_precisions;
 	Vector<int> watch_precisions;
+	Vector<int> sync_interpolations;
 	bool dirty = false;
+	bool sync_interpolated = false;
 	bool reduced_precision = false;
 	bool spawn_reduced_precision = false;
 	bool sync_reduced_precision = false;
@@ -123,6 +132,12 @@ public:
 	ReplicationPrecision property_get_precision(const NodePath &p_path);
 	void property_set_precision(const NodePath &p_path, ReplicationPrecision p_precision);
 
+	ReplicationInterpolation property_get_interpolation(const NodePath &p_path);
+	void property_set_interpolation(const NodePath &p_path, ReplicationInterpolation p_interpolation);
+
+	bool is_sync_interpolated();
+	const Vector<int> &get_sync_interpolations();
+
 	bool has_reduced_precision();
 	bool is_spawn_reduced_precision();
 	bool is_sync_reduced_precision();
@@ -141,3 +156,4 @@ public:
 
 VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationMode);
 VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationPrecision);
+VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationInterpolation);

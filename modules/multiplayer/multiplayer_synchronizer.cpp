@@ -42,6 +42,12 @@
 #include "core/io/marshalls.h"
 #include "core/math/math_funcs.h"
 #include "scene/main/multiplayer_api.h"
+#include "scene_multiplayer.h"
+
+#include "scene/2d/node_2d.h"
+#ifndef _3D_DISABLED
+#include "scene/3d/node_3d.h"
+#endif
 
 static int _half_float_component_count(Variant::Type p_type) {
 	switch (p_type) {
@@ -172,7 +178,7 @@ void MultiplayerSynchronizer::_update_process() {
 	}
 	set_process_internal(false);
 	set_physics_process_internal(false);
-	if (!visibility_filters.size()) {
+	if (!visibility_filters.size() && relevancy_radius <= 0) {
 		return;
 	}
 	switch (visibility_update_mode) {
@@ -198,6 +204,221 @@ void MultiplayerSynchronizer::reset() {
 	last_watch_usec = 0;
 	sync_started = false;
 	watchers.clear();
+	relevant_peers.clear();
+	reset_interpolation();
+}
+
+static Variant _interpolate_value(const Variant &p_a, const Variant &p_b, real_t p_weight, int p_mode) {
+	if (p_a.get_type() != p_b.get_type()) {
+		return p_a;
+	}
+	const bool angle = p_mode == SceneReplicationConfig::INTERPOLATION_ANGLE;
+	switch (p_a.get_type()) {
+		case Variant::FLOAT: {
+			const double a = p_a;
+			const double b = p_b;
+			return angle ? Math::lerp_angle(a, b, (double)p_weight) : Math::lerp(a, b, (double)p_weight);
+		}
+		case Variant::VECTOR2: {
+			const Vector2 a = p_a;
+			const Vector2 b = p_b;
+			if (angle) {
+				return Vector2(Math::lerp_angle(a.x, b.x, p_weight), Math::lerp_angle(a.y, b.y, p_weight));
+			}
+			return a.lerp(b, p_weight);
+		}
+		case Variant::VECTOR3: {
+			const Vector3 a = p_a;
+			const Vector3 b = p_b;
+			if (angle) {
+				return Vector3(Math::lerp_angle(a.x, b.x, p_weight), Math::lerp_angle(a.y, b.y, p_weight), Math::lerp_angle(a.z, b.z, p_weight));
+			}
+			return a.lerp(b, p_weight);
+		}
+		case Variant::VECTOR4:
+			return Vector4(p_a).lerp(Vector4(p_b), p_weight);
+		case Variant::COLOR:
+			return Color(p_a).lerp(Color(p_b), p_weight);
+		case Variant::QUATERNION: {
+			const Quaternion a = Quaternion(p_a).normalized();
+			const Quaternion b = Quaternion(p_b).normalized();
+			if (!a.is_normalized() || !b.is_normalized()) {
+				return p_weight < 0.5 ? p_a : p_b;
+			}
+			return a.slerp(b, p_weight);
+		}
+		case Variant::TRANSFORM2D:
+			return Transform2D(p_a).interpolate_with(Transform2D(p_b), p_weight);
+		case Variant::TRANSFORM3D:
+			return Transform3D(p_a).interpolate_with(Transform3D(p_b), p_weight);
+		case Variant::BASIS:
+			return Transform3D(Basis(p_a), Vector3()).interpolate_with(Transform3D(Basis(p_b), Vector3()), p_weight).basis;
+		default:
+			return p_a;
+	}
+}
+
+void MultiplayerSynchronizer::_apply_interpolated(const Vector<Variant> &p_from, const Vector<Variant> *p_to, real_t p_weight) {
+	Node *node = get_root_node();
+	if (!node || replication_config.is_null()) {
+		return;
+	}
+	const List<NodePath> &props = replication_config->get_sync_properties();
+	const Vector<int> &modes = replication_config->get_sync_interpolations();
+	ERR_FAIL_COND(modes.size() != p_from.size() || (p_to && p_to->size() != p_from.size()));
+	int i = 0;
+	for (const NodePath &prop : props) {
+		if (modes[i] != SceneReplicationConfig::INTERPOLATION_NONE) {
+			Object *obj = _get_prop_target(node, prop);
+			if (obj) {
+				obj->set_indexed(prop.get_subnames(), p_to ? _interpolate_value(p_from[i], (*p_to)[i], p_weight, modes[i]) : p_from[i]);
+			}
+		}
+		i++;
+	}
+}
+
+Error MultiplayerSynchronizer::apply_sync_state(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, bool p_has_time, uint32_t p_sender_ms, uint64_t p_local_usec) {
+	if (!p_has_time || interpolation_delay <= 0 || replication_config.is_null() || !replication_config->is_sync_interpolated()) {
+		return set_state(p_properties, p_obj, p_state);
+	}
+	const Vector<int> &modes = replication_config->get_sync_interpolations();
+	ERR_FAIL_COND_V(modes.size() != p_state.size(), ERR_BUG);
+
+	if (sender_clock_valid) {
+		sender_time_ms += int32_t(p_sender_ms - last_sender_ms);
+	} else {
+		sender_time_ms = p_sender_ms;
+	}
+	last_sender_ms = p_sender_ms;
+	const double sample = double(p_local_usec) / 1000.0 - double(sender_time_ms);
+	if (!sender_clock_valid || sample < sender_clock_offset) {
+		sender_clock_offset = sample;
+	} else {
+		sender_clock_offset += (sample - sender_clock_offset) * 0.01;
+	}
+	sender_clock_valid = true;
+
+	const bool snap = snapshots.is_empty();
+	int i = 0;
+	for (const NodePath &prop : p_properties) {
+		if (snap || modes[i] == SceneReplicationConfig::INTERPOLATION_NONE) {
+			Object *obj = _get_prop_target(p_obj, prop);
+			ERR_FAIL_NULL_V(obj, FAILED);
+			obj->set_indexed(prop.get_subnames(), p_state[i]);
+		}
+		i++;
+	}
+
+	if (!snapshots.is_empty() && double(sender_time_ms) <= snapshots[snapshots.size() - 1].time_ms) {
+		return OK;
+	}
+	if (snapshots.size() >= 64) {
+		snapshots.remove_at(0);
+	}
+	Snapshot s;
+	s.time_ms = double(sender_time_ms);
+	s.values = p_state;
+	snapshots.push_back(s);
+	snapshot_held = false;
+	return OK;
+}
+
+bool MultiplayerSynchronizer::process_interpolation(uint64_t p_local_usec) {
+	if (snapshots.is_empty()) {
+		return false;
+	}
+	const double render_ms = double(p_local_usec) / 1000.0 - sender_clock_offset - interpolation_delay * 1000.0;
+	while (snapshots.size() >= 2 && snapshots[1].time_ms <= render_ms) {
+		snapshots.remove_at(0);
+		snapshot_held = false;
+	}
+	const Snapshot &a = snapshots[0];
+	if (snapshots.size() == 1 || render_ms <= a.time_ms) {
+		if (!snapshot_held) {
+			_apply_interpolated(a.values, nullptr, 0);
+			snapshot_held = true;
+		}
+		return true;
+	}
+	const Snapshot &b = snapshots[1];
+	const real_t weight = CLAMP((render_ms - a.time_ms) / (b.time_ms - a.time_ms), 0.0, 1.0);
+	_apply_interpolated(a.values, &b.values, weight);
+	snapshot_held = false;
+	return true;
+}
+
+void MultiplayerSynchronizer::reset_interpolation() {
+	snapshots.clear();
+	snapshot_held = false;
+	sender_clock_valid = false;
+	sender_clock_offset = 0;
+}
+
+void MultiplayerSynchronizer::set_interpolation_delay(double p_delay) {
+	ERR_FAIL_COND_MSG(p_delay < 0, "Interpolation delay must be greater or equal to 0 (where 0 disables interpolation).");
+	interpolation_delay = p_delay;
+	if (p_delay == 0) {
+		reset_interpolation();
+	}
+}
+
+double MultiplayerSynchronizer::get_interpolation_delay() const {
+	return interpolation_delay;
+}
+
+void MultiplayerSynchronizer::set_relevancy_radius(real_t p_radius) {
+	ERR_FAIL_COND_MSG(p_radius < 0, "Relevancy radius must be greater or equal to 0 (where 0 disables it).");
+	relevancy_radius = p_radius;
+	relevant_peers.clear();
+	_update_process();
+}
+
+real_t MultiplayerSynchronizer::get_relevancy_radius() const {
+	return relevancy_radius;
+}
+
+bool MultiplayerSynchronizer::_is_relevant_to(int p_peer) {
+	if (p_peer <= 0) {
+		return false;
+	}
+	SceneMultiplayer *mp = Object::cast_to<SceneMultiplayer>(get_multiplayer().ptr());
+	Node *viewer = mp ? mp->get_peer_view_node(p_peer) : nullptr;
+	Node *root = get_root_node();
+	if (!viewer || !root) {
+		return true;
+	}
+	real_t dist_sq;
+	if (Node2D *a2 = Object::cast_to<Node2D>(root)) {
+		Node2D *b2 = Object::cast_to<Node2D>(viewer);
+		if (!b2) {
+			return true;
+		}
+		dist_sq = a2->get_global_position().distance_squared_to(b2->get_global_position());
+	}
+#ifndef _3D_DISABLED
+	else if (Node3D *a3 = Object::cast_to<Node3D>(root)) {
+		Node3D *b3 = Object::cast_to<Node3D>(viewer);
+		if (!b3) {
+			return true;
+		}
+		dist_sq = a3->get_global_position().distance_squared_to(b3->get_global_position());
+	}
+#endif
+	else {
+		return true;
+	}
+	const bool was = relevant_peers.has(p_peer);
+	const real_t radius = was ? relevancy_radius * 1.1f : relevancy_radius;
+	const bool relevant = dist_sq <= radius * radius;
+	if (relevant != was) {
+		if (relevant) {
+			relevant_peers.insert(p_peer);
+		} else {
+			relevant_peers.erase(p_peer);
+		}
+	}
+	return relevant;
 }
 
 uint32_t MultiplayerSynchronizer::get_net_id() const {
@@ -351,7 +572,13 @@ bool MultiplayerSynchronizer::is_visible_to(int p_peer) {
 			}
 		}
 	}
-	return peer_visibility.has(0) || peer_visibility.has(p_peer);
+	if (!peer_visibility.has(0) && !peer_visibility.has(p_peer)) {
+		return false;
+	}
+	if (relevancy_radius > 0) {
+		return _is_relevant_to(p_peer);
+	}
+	return true;
 }
 
 void MultiplayerSynchronizer::add_visibility_filter(Callable p_callback) {
@@ -414,12 +641,21 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_visibility_for", "peer", "visible"), &MultiplayerSynchronizer::set_visibility_for);
 	ClassDB::bind_method(D_METHOD("get_visibility_for", "peer"), &MultiplayerSynchronizer::get_visibility_for);
 
+	ClassDB::bind_method(D_METHOD("set_interpolation_delay", "delay"), &MultiplayerSynchronizer::set_interpolation_delay);
+	ClassDB::bind_method(D_METHOD("get_interpolation_delay"), &MultiplayerSynchronizer::get_interpolation_delay);
+	ClassDB::bind_method(D_METHOD("reset_interpolation"), &MultiplayerSynchronizer::reset_interpolation);
+
+	ClassDB::bind_method(D_METHOD("set_relevancy_radius", "radius"), &MultiplayerSynchronizer::set_relevancy_radius);
+	ClassDB::bind_method(D_METHOD("get_relevancy_radius"), &MultiplayerSynchronizer::get_relevancy_radius);
+
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "root_path"), "set_root_path", "get_root_path");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "replication_interval", PROPERTY_HINT_RANGE, "0,5,0.001,suffix:s"), "set_replication_interval", "get_replication_interval");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "delta_interval", PROPERTY_HINT_RANGE, "0,5,0.001,suffix:s"), "set_delta_interval", "get_delta_interval");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "replication_config", PROPERTY_HINT_RESOURCE_TYPE, "SceneReplicationConfig", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_EDITOR_INSTANTIATE_OBJECT), "set_replication_config", "get_replication_config");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "visibility_update_mode", PROPERTY_HINT_ENUM, "Idle,Physics,None"), "set_visibility_update_mode", "get_visibility_update_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "public_visibility"), "set_visibility_public", "is_visibility_public");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "interpolation_delay", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:s"), "set_interpolation_delay", "get_interpolation_delay");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "relevancy_radius", PROPERTY_HINT_RANGE, "0,10000,0.1,or_greater"), "set_relevancy_radius", "get_relevancy_radius");
 
 	BIND_ENUM_CONSTANT(VISIBILITY_PROCESS_IDLE);
 	BIND_ENUM_CONSTANT(VISIBILITY_PROCESS_PHYSICS);

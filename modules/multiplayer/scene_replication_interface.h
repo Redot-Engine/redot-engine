@@ -76,6 +76,13 @@ private:
 		uint16_t last_sent_sync = 0;
 	};
 
+	struct EncodedState {
+		uint64_t tick = 0;
+		uint64_t indexes = 0;
+		bool valid = false;
+		Vector<uint8_t> data;
+	};
+
 	/// Replication state.
 	/// @{
 	HashMap<int, PeerInfo> peers_info;
@@ -101,6 +108,10 @@ private:
 	SceneMultiplayer *multiplayer = nullptr;
 	SceneCacheInterface *multiplayer_cache = nullptr;
 	PackedByteArray packet_cache;
+	uint64_t network_tick = 0;
+	HashMap<ObjectID, EncodedState> sync_state_cache;
+	HashMap<ObjectID, EncodedState> delta_state_cache;
+	HashSet<ObjectID> interpolating_syncs;
 	int sync_mtu = 1350; ///< Highly dependent on underlying protocol.
 	int delta_mtu = 65535;
 	/// @}
@@ -113,6 +124,8 @@ private:
 	bool _verify_synchronizer(int p_peer, MultiplayerSynchronizer *p_sync, uint32_t &r_net_id);
 	MultiplayerSynchronizer *_find_synchronizer(int p_peer, uint32_t p_net_ida);
 
+	const EncodedState *_get_sync_state(MultiplayerSynchronizer *p_sync, Node *p_node);
+	const EncodedState *_get_delta_state(MultiplayerSynchronizer *p_sync, const List<Variant> &p_delta, uint64_t p_indexes);
 	void _send_sync(int p_peer, const HashSet<ObjectID> &p_synchronizers, uint16_t p_sync_net_time, uint64_t p_usec);
 	void _send_delta(int p_peer, const HashSet<ObjectID> &p_synchronizers, uint64_t p_usec, const HashMap<ObjectID, uint64_t> &p_last_watch_usecs);
 	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len);
