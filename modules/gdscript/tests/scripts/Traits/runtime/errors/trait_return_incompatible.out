@@ -1,0 +1,7 @@
+GDTEST_RUNTIME_ERROR
+>> SCRIPT ERROR at Traits/runtime/errors/trait_return_incompatible.gd:5 on return_variant_as_damageable(): Trying to return value of type "Node" from a function whose return type is trait "trait_return_incompatible.gd.Damageable".
+true
+>> SCRIPT ERROR at Traits/runtime/errors/trait_return_incompatible.gd:5 on return_variant_as_damageable(): Trying to return value of type "int" from a function whose return type is trait "trait_return_incompatible.gd.Damageable".
+true
+>> SCRIPT ERROR at Traits/runtime/errors/trait_return_incompatible.gd:8 on return_node_as_damageable(): Trying to return value of type "Node" from a function whose return type is trait "trait_return_incompatible.gd.Damageable".
+true

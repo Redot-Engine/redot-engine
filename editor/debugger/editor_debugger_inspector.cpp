@@ -30,12 +30,19 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file editor_debugger_inspector.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor_debugger_inspector.h"
 
 #include "core/debugger/debugger_marshalls.h"
 #include "core/io/marshalls.h"
 #include "editor/docks/inspector_dock.h"
 #include "editor/editor_node.h"
+#include "editor/editor_scene_manager.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "scene/debugger/scene_debugger.h"
 
@@ -98,7 +105,13 @@ void EditorDebuggerRemoteObjects::_get_property_list(List<PropertyInfo> *p_list)
 }
 
 void EditorDebuggerRemoteObjects::set_property_field(const StringName &p_property, const Variant &p_value, const String &p_field) {
-	_set_impl(p_property, p_value, p_field);
+	// Ignore the field with arrays and dictionaries, as they are passed whole when edited.
+	Variant::Type type = p_value.get_type();
+	if (type == Variant::ARRAY || type == Variant::DICTIONARY) {
+		_set_impl(p_property, p_value, "");
+	} else {
+		_set_impl(p_property, p_value, p_field);
+	}
 }
 
 String EditorDebuggerRemoteObjects::get_title() {
@@ -328,7 +341,7 @@ void EditorDebuggerInspector::clear_remote_inspector() {
 	const Object *obj = InspectorDock::get_inspector_singleton()->get_edited_object();
 	// Check if the inspector holds remote items, and take it out if so.
 	if (Object::cast_to<EditorDebuggerRemoteObjects>(obj)) {
-		EditorNode::get_singleton()->push_item(nullptr);
+		EditorSceneManager::get_singleton()->push_item(nullptr);
 	}
 }
 
@@ -348,7 +361,7 @@ void EditorDebuggerInspector::invalidate_selection_from_cache(const TypedArray<u
 		if (robjs->remote_object_ids == p_ids) {
 			const Object *obj = InspectorDock::get_inspector_singleton()->get_edited_object();
 			if (obj == robjs) {
-				EditorNode::get_singleton()->push_item(nullptr);
+				EditorSceneManager::get_singleton()->push_item(nullptr);
 			}
 
 			remote_objects_list.erase(robjs);

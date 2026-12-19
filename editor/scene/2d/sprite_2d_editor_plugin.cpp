@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file sprite_2d_editor_plugin.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "sprite_2d_editor_plugin.h"
 
 #include "core/math/geometry_2d.h"
@@ -734,7 +740,7 @@ void Sprite2DEditorPlugin::make_visible(bool p_visible) {
 
 Sprite2DEditorPlugin::Sprite2DEditorPlugin() {
 	sprite_editor = memnew(Sprite2DEditor);
-	EditorNode::get_singleton()->get_gui_base()->add_child(sprite_editor);
+	EditorCore::get_singleton()->get_shell()->get_gui_base()->add_child(sprite_editor);
 
 	make_visible(false);
 	//sprite_editor->options->hide();

@@ -30,7 +30,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-package org.redotengine.godot.tts;
+package org.godotengine.godot.tts;
+
+import org.godotengine.godot.GodotLib;
 
 import android.app.Activity;
 import android.content.Context;
@@ -45,8 +47,6 @@ import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.Set;
 
-import org.redotengine.godot.GodotLib;
-
 /**
  * Wrapper for Android Text to Speech API and custom utterance query implementation.
  * <p>
@@ -59,7 +59,7 @@ import org.redotengine.godot.GodotLib;
  */
 @Keep
 public class GodotTTS extends UtteranceProgressListener implements TextToSpeech.OnInitListener {
-	// Note: These constants must be in sync with DisplayServer::TTSUtteranceEvent enum from "servers/display_server.h".
+	// Note: These constants must be in sync with DisplayServer::TTSUtteranceEvent enum from "servers/display/display_server.h".
 	final private static int EVENT_START = 0;
 	final private static int EVENT_END = 1;
 	final private static int EVENT_CANCEL = 2;

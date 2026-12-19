@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file resource_saver.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "resource_saver.h"
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
@@ -106,6 +112,17 @@ Error ResourceSaver::save(const Ref<Resource> &p_resource, const String &p_path,
 		path = p_resource->get_path();
 	}
 	ERR_FAIL_COND_V_MSG(path.is_empty(), ERR_INVALID_PARAMETER, "Can't save resource to empty path. Provide non-empty path or a Resource with non-empty resource_path.");
+
+	// Foreign projects are opened in place and must remain usable in their
+	// original engine. Never let a save replace the original files; converted
+	// output is written outside the source root by the importers instead.
+	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->is_foreign_project()) {
+		const String foreign_root = ProjectSettings::get_singleton()->get_foreign_project_root();
+		const String absolute = ProjectSettings::get_singleton()->globalize_path(path.replace_char('\\', '/')).replace_char('\\', '/');
+		if (absolute == foreign_root || absolute.begins_with(foreign_root + "/")) {
+			ERR_FAIL_V_MSG(ERR_UNAUTHORIZED, vformat("Cannot save '%s': the project is opened in place from '%s'. Use 'Convert A Copy' to create an editable Redot project.", path, foreign_root));
+		}
+	}
 
 	String extension = path.get_extension();
 	Error err = ERR_FILE_UNRECOGNIZED;
@@ -253,12 +270,10 @@ bool ResourceSaver::add_custom_resource_format_saver(const String &script_path) 
 }
 
 void ResourceSaver::add_custom_savers() {
-	// Custom resource savers exploits global class names
-
 	String custom_saver_base_class = ResourceFormatSaver::get_class_static();
 
-	List<StringName> global_classes;
-	ScriptServer::get_global_class_list(&global_classes);
+	LocalVector<StringName> global_classes;
+	ScriptServer::get_global_class_list(global_classes);
 
 	for (const StringName &class_name : global_classes) {
 		StringName base_class = ScriptServer::get_global_class_native_base(class_name);

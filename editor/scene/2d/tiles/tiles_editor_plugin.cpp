@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file tiles_editor_plugin.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "tiles_editor_plugin.h"
 
 #include "tile_set_editor.h"
@@ -38,6 +44,7 @@
 
 #include "editor/editor_interface.h"
 #include "editor/editor_node.h"
+#include "editor/editor_scene_manager.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/editor_bottom_panel.h"
 #include "editor/inspector/multi_node_edit.h"
@@ -71,14 +78,19 @@ void TilesEditorUtils::_thread_func(void *ud) {
 }
 
 void TilesEditorUtils::_thread() {
+	// Worker thread that generates thumbnail previews for tile patterns.
 	pattern_thread_exited.clear();
+
+	// Main loop: wait for queued pattern requests, process them until shutdown.
 	while (!pattern_thread_exit.is_set()) {
+		// Wait for work to be queued.
 		pattern_preview_sem.wait();
 
 		pattern_preview_mutex.lock();
 		if (pattern_preview_queue.is_empty()) {
 			pattern_preview_mutex.unlock();
 		} else {
+			// Dequeue the next pattern request.
 			QueueItem item = pattern_preview_queue.front()->get();
 			pattern_preview_queue.pop_front();
 			pattern_preview_mutex.unlock();
@@ -88,18 +100,20 @@ void TilesEditorUtils::_thread() {
 			Vector2 thumbnail_size2 = Vector2(thumbnail_size, thumbnail_size);
 
 			if (item.pattern.is_valid() && !item.pattern->is_empty()) {
-				// Generate the pattern preview
+				// Create a temporary viewport to render the pattern / Generate the pattern preview.
 				SubViewport *viewport = memnew(SubViewport);
 				viewport->set_size(thumbnail_size2);
 				viewport->set_disable_input(true);
 				viewport->set_transparent_background(true);
 				viewport->set_update_mode(SubViewport::UPDATE_ONCE);
 
+				// Set up the tile map layer with the pattern to render.
 				TileMapLayer *tile_map_layer = memnew(TileMapLayer);
 				tile_map_layer->set_tile_set(item.tile_set);
 				tile_map_layer->set_pattern(Vector2(), item.pattern);
 				viewport->add_child(tile_map_layer);
 
+				// Calculate the bounding rect of the pattern for scaling.
 				Rect2 encompassing_rect;
 				encompassing_rect.set_position(tile_map_layer->map_to_local(tile_map_layer->get_tile_map_layer_data().begin()->key));
 				for (KeyValue<Vector2i, CellData> kv : tile_map_layer->get_tile_map_layer_data()) {
@@ -121,22 +135,41 @@ void TilesEditorUtils::_thread() {
 					}
 				}
 
+				// Scale and center the pattern to fit the thumbnail size.
 				Vector2 scale = thumbnail_size2 / MAX(encompassing_rect.size.x, encompassing_rect.size.y);
 				tile_map_layer->set_scale(scale);
 				tile_map_layer->set_position(-(scale * encompassing_rect.get_center()) + thumbnail_size2 / 2);
 
-				// Add the viewport at the last moment to avoid rendering too early.
-				callable_mp((Node *)EditorNode::get_singleton(), &Node::add_child).call_deferred(viewport, false, Node::INTERNAL_MODE_DISABLED);
+				// Add the viewport to the scene tree (deferred to avoid rendering too early).
+				callable_mp((Node *)EditorCore::get_singleton()->get_shell(), &Node::add_child).call_deferred(viewport, false, Node::INTERNAL_MODE_DISABLED);
 
+				// Register a callback to be notified when the frame is drawn.
 				RS::get_singleton()->connect(SNAME("frame_pre_draw"), callable_mp(this, &TilesEditorUtils::_preview_frame_started), Object::CONNECT_ONE_SHOT);
 
+				// Wait for the rendering server to complete the frame.
 				pattern_preview_done.wait();
 
+				// The thread can be safely interrupted during shutdown by the destructor,
+				// which posts the inner semaphore to unblock the frame wait.
+				// After unblocking, the thread checks the exit flag and cleans up
+				// without accessing potentially invalid rendering state.
+				if (pattern_thread_exit.is_set()) {
+					// Disconnect frame_pre_draw if it hasn't fired yet.
+					if (RS::get_singleton()->is_connected(SNAME("frame_pre_draw"), callable_mp(this, &TilesEditorUtils::_preview_frame_started))) {
+						RS::get_singleton()->disconnect(SNAME("frame_pre_draw"), callable_mp(this, &TilesEditorUtils::_preview_frame_started));
+					}
+					viewport->queue_free();
+					break;
+				}
+
+				// Capture the rendered image from the viewport.
 				Ref<Image> image = viewport->get_texture()->get_image();
 
-				// Find the index for the given pattern. TODO: optimize.
+				/// Find the index for the given pattern. @todo Optimize.
+				// Return the result via the callback.
 				item.callback.call(item.pattern, ImageTexture::create_from_image(image));
 
+				// Clean up the temporary viewport.
 				viewport->queue_free();
 			}
 		}
@@ -287,7 +320,7 @@ void TilesEditorUtils::display_tile_set_editor_panel() {
 }
 
 void TilesEditorUtils::draw_selection_rect(CanvasItem *p_ci, const Rect2 &p_rect, const Color &p_color) {
-	Ref<Texture2D> selection_texture = EditorNode::get_singleton()->get_editor_theme()->get_icon(SNAME("TileSelection"), EditorStringName(EditorIcons));
+	Ref<Texture2D> selection_texture = EditorCore::get_singleton()->get_editor_theme()->get_icon(SNAME("TileSelection"), EditorStringName(EditorIcons));
 
 	real_t scale = p_ci->get_global_transform().get_scale().x * 0.5;
 	p_ci->draw_set_transform(p_rect.position, 0, Vector2(1, 1) / scale);
@@ -320,10 +353,21 @@ TilesEditorUtils::~TilesEditorUtils() {
 	if (pattern_preview_thread.is_started()) {
 		pattern_thread_exit.set();
 		pattern_preview_sem.post();
+		pattern_preview_done.post(); // Unblock thread if stuck waiting for a frame to be drawn.
+
+		const uint64_t TIMEOUT_USEC = 3000000; // 3 seconds
+		uint64_t start = OS::get_singleton()->get_ticks_usec();
+
 		while (!pattern_thread_exited.is_set()) {
+			if (OS::get_singleton()->get_ticks_usec() - start > TIMEOUT_USEC) {
+				WARN_PRINT("TilesEditorUtils: Timed out waiting for pattern preview thread to exit.");
+				break;
+			}
 			OS::get_singleton()->delay_usec(10000);
-			RenderingServer::get_singleton()->sync(); //sync pending stuff, as thread may be blocked on visual server
+			RenderingServer::get_singleton()->sync();
+			MessageQueue::get_singleton()->flush();
 		}
+
 		pattern_preview_thread.wait_to_finish();
 	}
 	singleton = nullptr;
@@ -441,7 +485,7 @@ void TileMapEditorPlugin::edit(Object *p_object) {
 
 bool TileMapEditorPlugin::handles(Object *p_object) const {
 	MultiNodeEdit *multi_node_edit = Object::cast_to<MultiNodeEdit>(p_object);
-	Node *edited_scene = EditorNode::get_singleton()->get_edited_scene();
+	Node *edited_scene = EditorSceneManager::get_singleton()->get_edited_scene();
 	if (multi_node_edit && edited_scene) {
 		bool only_tile_map_layers = true;
 		for (int i = 0; i < multi_node_edit->get_node_count(); i++) {
@@ -458,11 +502,11 @@ bool TileMapEditorPlugin::handles(Object *p_object) const {
 void TileMapEditorPlugin::make_visible(bool p_visible) {
 	if (p_visible) {
 		button->show();
-		EditorNode::get_bottom_panel()->make_item_visible(editor);
+		EditorCore::get_singleton()->get_shell()->get_bottom_panel()->make_item_visible(editor);
 	} else {
 		button->hide();
 		if (editor->is_visible_in_tree()) {
-			EditorNode::get_bottom_panel()->hide_bottom_panel();
+			EditorCore::get_singleton()->get_shell()->get_bottom_panel()->hide_bottom_panel();
 		}
 	}
 }
@@ -477,7 +521,7 @@ void TileMapEditorPlugin::forward_canvas_draw_over_viewport(Control *p_overlay) 
 
 void TileMapEditorPlugin::hide_editor() {
 	if (editor->is_visible_in_tree()) {
-		EditorNode::get_bottom_panel()->hide_bottom_panel();
+		EditorCore::get_singleton()->get_shell()->get_bottom_panel()->hide_bottom_panel();
 	}
 }
 
@@ -497,7 +541,7 @@ TileMapEditorPlugin::TileMapEditorPlugin() {
 	editor->set_custom_minimum_size(Size2(0, 200) * EDSCALE);
 	editor->hide();
 
-	button = EditorNode::get_bottom_panel()->add_item(TTRC("TileMap"), editor, ED_SHORTCUT_AND_COMMAND("bottom_panels/toggle_tile_map_bottom_panel", TTRC("Toggle TileMap Bottom Panel")));
+	button = EditorCore::get_singleton()->get_shell()->get_bottom_panel()->add_item(TTRC("TileMap"), editor, ED_SHORTCUT_AND_COMMAND("bottom_panels/toggle_tile_map_bottom_panel", TTRC("Toggle TileMap Bottom Panel")));
 	button->hide();
 }
 
@@ -522,12 +566,12 @@ void TileSetEditorPlugin::make_visible(bool p_visible) {
 	if (p_visible) {
 		button->show();
 		if (!tile_map_plugin_singleton->is_editor_visible()) {
-			EditorNode::get_bottom_panel()->make_item_visible(editor);
+			EditorCore::get_singleton()->get_shell()->get_bottom_panel()->make_item_visible(editor);
 		}
 	} else {
 		button->hide();
 		if (editor->is_visible_in_tree()) {
-			EditorNode::get_bottom_panel()->hide_bottom_panel();
+			EditorCore::get_singleton()->get_shell()->get_bottom_panel()->hide_bottom_panel();
 		}
 	}
 }
@@ -548,7 +592,7 @@ TileSetEditorPlugin::TileSetEditorPlugin() {
 	editor->set_custom_minimum_size(Size2(0, 200) * EDSCALE);
 	editor->hide();
 
-	button = EditorNode::get_bottom_panel()->add_item(TTRC("TileSet"), editor, ED_SHORTCUT_AND_COMMAND("bottom_panels/toggle_tile_set_bottom_panel", TTRC("Toggle TileSet Bottom Panel")));
+	button = EditorCore::get_singleton()->get_shell()->get_bottom_panel()->add_item(TTRC("TileSet"), editor, ED_SHORTCUT_AND_COMMAND("bottom_panels/toggle_tile_set_bottom_panel", TTRC("Toggle TileSet Bottom Panel")));
 	button->hide();
 }
 

@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file editor_export_platform.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor_export_platform.h"
 
 #include "editor_export_platform.compat.inc"
@@ -420,7 +426,7 @@ Error EditorExportPlatform::_save_zip_patch_file(void *p_userdata, const String 
 }
 
 Ref<Texture2D> EditorExportPlatform::get_option_icon(int p_index) const {
-	Ref<Theme> theme = EditorNode::get_singleton()->get_editor_theme();
+	Ref<Theme> theme = EditorCore::get_singleton()->get_editor_theme();
 	ERR_FAIL_COND_V(theme.is_null(), Ref<Texture2D>());
 	return theme->get_icon(SNAME("Play"), EditorStringName(EditorIcons));
 }
@@ -1021,7 +1027,14 @@ Dictionary EditorExportPlatform::get_internal_export_files(const Ref<EditorExpor
 Vector<String> EditorExportPlatform::get_forced_export_files(const Ref<EditorExportPreset> &p_preset) {
 	Vector<String> files;
 
-	files.push_back(ProjectSettings::get_singleton()->get_global_class_list_path());
+	ProjectSettings *ps = ProjectSettings::get_singleton();
+
+	files.push_back(ps->get_global_class_list_path());
+
+	const String global_struct_list_path = ps->get_global_struct_list_path();
+	if (FileAccess::exists(global_struct_list_path)) {
+		files.push_back(global_struct_list_path);
+	}
 
 	String icon = ResourceUID::ensure_path(get_project_setting(p_preset, "application/config/icon"));
 	String splash = ResourceUID::ensure_path(get_project_setting(p_preset, "application/boot_splash/image"));
@@ -1336,7 +1349,7 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 		Ref<ConfigFile> config;
 		if (has_import_file) {
 			config.instantiate();
-			err = config->load(path + ".import");
+			err = config->load(path + ".import", true);
 			if (err != OK) {
 				ERR_PRINT("Could not parse: '" + path + "', not exported.");
 				continue;
@@ -1433,7 +1446,7 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 					config->erase_section("params");
 				}
 
-				String import_text = config->encode_to_text();
+				String import_text = config->encode_to_text(true);
 				CharString cs = import_text.utf8();
 				Vector<uint8_t> sarr;
 				sarr.resize(cs.size());
@@ -1500,7 +1513,7 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 					config->erase_section("params");
 				}
 
-				String import_text = config->encode_to_text();
+				String import_text = config->encode_to_text(true);
 				CharString cs = import_text.utf8();
 				Vector<uint8_t> sarr;
 				sarr.resize(cs.size());

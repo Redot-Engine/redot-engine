@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file debug_adapter_server.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "debug_adapter_server.h"
 
 #include "editor/editor_log.h"
@@ -39,7 +45,7 @@
 int DebugAdapterServer::port_override = -1;
 
 DebugAdapterServer::DebugAdapterServer() {
-	// TODO: Move to editor_settings.cpp
+	/// @todo Move to editor_settings.cpp
 	_EDITOR_DEF("network/debug_adapter/remote_port", remote_port);
 	_EDITOR_DEF("network/debug_adapter/request_timeout", protocol._request_timeout);
 	_EDITOR_DEF("network/debug_adapter/sync_breakpoints", protocol._sync_breakpoints);
@@ -83,7 +89,7 @@ void DebugAdapterServer::_notification(int p_what) {
 void DebugAdapterServer::start() {
 	remote_port = (DebugAdapterServer::port_override > -1) ? DebugAdapterServer::port_override : (int)_EDITOR_GET("network/debug_adapter/remote_port");
 	if (protocol.start(remote_port, IPAddress("127.0.0.1")) == OK) {
-		EditorNode::get_log()->add_message("--- Debug adapter server started on port " + itos(remote_port) + " ---", EditorLog::MSG_TYPE_EDITOR);
+		EditorCore::get_singleton()->get_log()->add_message("--- Debug adapter server started on port " + itos(remote_port) + " ---", EditorLog::MSG_TYPE_EDITOR);
 		set_process_internal(true);
 		started = true;
 	}
@@ -92,5 +98,5 @@ void DebugAdapterServer::start() {
 void DebugAdapterServer::stop() {
 	protocol.stop();
 	started = false;
-	EditorNode::get_log()->add_message("--- Debug adapter server stopped ---", EditorLog::MSG_TYPE_EDITOR);
+	EditorCore::get_singleton()->get_log()->add_message("--- Debug adapter server stopped ---", EditorLog::MSG_TYPE_EDITOR);
 }

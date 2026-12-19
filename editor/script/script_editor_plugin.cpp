@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file script_editor_plugin.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "script_editor_plugin.h"
 
 #include "core/config/project_settings.h"
@@ -51,6 +57,7 @@
 #include "editor/editor_interface.h"
 #include "editor/editor_main_screen.h"
 #include "editor/editor_node.h"
+#include "editor/editor_scene_manager.h"
 #include "editor/editor_string_names.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/gui/code_editor.h"
@@ -74,7 +81,7 @@
 #include "scene/main/node.h"
 #include "scene/main/window.h"
 #include "script_text_editor.h"
-#include "servers/display_server.h"
+#include "servers/display/display_server.h"
 #include "text_editor.h"
 
 /*** SYNTAX HIGHLIGHTER ****/
@@ -127,18 +134,18 @@ void EditorStandardSyntaxHighlighter::_update_cache() {
 
 	/* Engine types. */
 	const Color type_color = EDITOR_GET("text_editor/theme/highlighting/engine_type_color");
-	List<StringName> types;
-	ClassDB::get_class_list(&types);
-	for (const StringName &E : types) {
-		highlighter->add_keyword_color(E, type_color);
+	LocalVector<StringName> types;
+	ClassDB::get_class_list(types);
+	for (const StringName &type : types) {
+		highlighter->add_keyword_color(type, type_color);
 	}
 
 	/* User types. */
 	const Color usertype_color = EDITOR_GET("text_editor/theme/highlighting/user_type_color");
-	List<StringName> global_classes;
-	ScriptServer::get_global_class_list(&global_classes);
-	for (const StringName &E : global_classes) {
-		highlighter->add_keyword_color(E, usertype_color);
+	LocalVector<StringName> global_classes;
+	ScriptServer::get_global_class_list(global_classes);
+	for (const StringName &class_name : global_classes) {
+		highlighter->add_keyword_color(class_name, usertype_color);
 	}
 
 	/* Autoloads. */
@@ -330,7 +337,7 @@ void EditorConfigFileSyntaxHighlighter::_update_cache() {
 	const Color string_color = EDITOR_GET("text_editor/theme/highlighting/string_color");
 	highlighter->add_color_region("\"", "\"", string_color);
 
-	// FIXME: Sections in ConfigFile must be at the beginning of a line. Otherwise, it can be an array within a line.
+	/// @todo FIXME: Sections in ConfigFile must be at the beginning of a line. Otherwise, it can be an array within a line.
 	const Color function_color = EDITOR_GET("text_editor/theme/highlighting/function_color");
 	highlighter->add_color_region("[", "]", function_color);
 
@@ -480,7 +487,7 @@ String ScriptEditor::_get_debug_tooltip(const String &p_text, Node *p_se) {
 		return String();
 	}
 
-	// NOTE: See also `ScriptTextEditor::_show_symbol_tooltip()` for documentation tooltips enabled.
+	/// @note See also `ScriptTextEditor::_show_symbol_tooltip()` for documentation tooltips enabled.
 	String debug_value = EditorDebuggerNode::get_singleton()->get_var_value(p_text);
 	if (!debug_value.is_empty()) {
 		constexpr int DISPLAY_LIMIT = 1024;
@@ -509,7 +516,7 @@ void ScriptEditor::_breaked(bool p_breaked, bool p_can_debug) {
 }
 
 void ScriptEditor::_script_created(Ref<Script> p_script) {
-	EditorNode::get_singleton()->push_item(p_script.operator->());
+	EditorSceneManager::get_singleton()->push_item(p_script.operator->());
 }
 
 void ScriptEditor::_goto_script_line2(int p_line) {
@@ -523,7 +530,7 @@ void ScriptEditor::_goto_script_line(Ref<RefCounted> p_script, int p_line) {
 	Ref<Script> scr = Object::cast_to<Script>(*p_script);
 	if (scr.is_valid() && (scr->has_source_code() || scr->get_path().is_resource_file())) {
 		if (edit(p_script, p_line, 0)) {
-			EditorNode::get_singleton()->push_item(p_script.ptr());
+			EditorSceneManager::get_singleton()->push_item(p_script.ptr());
 
 			ScriptEditorBase *current = _get_current_editor();
 			if (ScriptTextEditor *script_text_editor = Object::cast_to<ScriptTextEditor>(current)) {
@@ -738,25 +745,26 @@ void ScriptEditor::_go_to_tab(int p_idx) {
 
 	c = tab_container->get_current_tab_control();
 
-	if (Object::cast_to<ScriptEditorBase>(c)) {
-		script_name_label->set_text(Object::cast_to<ScriptEditorBase>(c)->get_name());
-		script_icon->set_texture(Object::cast_to<ScriptEditorBase>(c)->get_theme_icon());
+	ScriptEditorBase *seb = Object::cast_to<ScriptEditorBase>(c);
+	if (seb) {
 		if (is_visible_in_tree()) {
-			Object::cast_to<ScriptEditorBase>(c)->ensure_focus();
+			seb->ensure_focus();
 		}
 
-		Ref<Script> scr = Object::cast_to<ScriptEditorBase>(c)->get_edited_resource();
+		Ref<Script> scr = seb->get_edited_resource();
 		if (scr.is_valid()) {
 			notify_script_changed(scr);
 		}
 
-		Object::cast_to<ScriptEditorBase>(c)->validate();
+		seb->validate();
 	}
-	if (Object::cast_to<EditorHelp>(c)) {
-		script_name_label->set_text(Object::cast_to<EditorHelp>(c)->get_class());
-		script_icon->set_texture(get_editor_theme_icon(SNAME("Help")));
+
+	EditorHelp *eh = Object::cast_to<EditorHelp>(c);
+	if (eh) {
+		script_name_label->set_text(eh->get_class());
+
 		if (is_visible_in_tree()) {
-			Object::cast_to<EditorHelp>(c)->set_focused();
+			eh->set_focused();
 		}
 	}
 
@@ -843,7 +851,7 @@ void ScriptEditor::_open_recent_script(int p_idx) {
 	} else if (path.contains("::")) {
 		// built-in script
 		String res_path = path.get_slice("::", 0);
-		EditorNode::get_singleton()->load_scene_or_resource(res_path, false, false);
+		EditorCore::get_singleton()->load_scene_or_resource(res_path, false, false);
 
 		Ref<Script> scr = ResourceLoader::load(path);
 		if (scr.is_valid()) {
@@ -936,6 +944,7 @@ void ScriptEditor::_close_tab(int p_idx, bool p_save, bool p_history_back) {
 		} else {
 			_update_selected_editor_menu();
 			_update_online_doc();
+			script_name_label->set_text(String());
 		}
 
 		_update_history_arrows();
@@ -1071,7 +1080,7 @@ void ScriptEditor::_resave_scripts(const String &p_str) {
 			_save_text_file(text_file, text_file->get_path());
 			break;
 		} else {
-			EditorNode::get_singleton()->save_resource(scr);
+			EditorCore::get_singleton()->save_resource(scr);
 		}
 		se->tag_saved_version();
 	}
@@ -1229,9 +1238,18 @@ void _import_text_editor_theme(const String &p_file) {
 		EditorToaster::get_singleton()->popup_str(TTR("Importing theme failed. File is not a text editor theme file (.tet)."), EditorToaster::SEVERITY_ERROR);
 		return;
 	}
+
 	const String theme_name = p_file.get_file().get_basename();
 	if (EditorSettings::is_default_text_editor_theme(theme_name.to_lower())) {
-		EditorToaster::get_singleton()->popup_str(TTR("Importing theme failed. File name cannot be 'Default', 'Custom', or 'Godot 2'."), EditorToaster::SEVERITY_ERROR);
+		Vector<String> names;
+		for (const auto *t = EditorSettings::BUILTIN_TEXT_EDITOR_THEMES; t->name; t++) {
+			names.push_back("\"" + String(t->name) + "\"");
+		}
+		String list = String(", ").join(names);
+
+		EditorToaster::get_singleton()->popup_str(
+				TTR("Importing theme failed. File name cannot be {list}.").format({ { "list", list } }),
+				EditorToaster::SEVERITY_ERROR);
 		return;
 	}
 
@@ -1298,7 +1316,7 @@ void ScriptEditor::_file_dialog_action(const String &p_file) {
 			{
 				Ref<FileAccess> file = FileAccess::open(p_file, FileAccess::WRITE, &err);
 				if (err) {
-					EditorNode::get_singleton()->show_warning(TTR("Error writing TextFile:") + "\n" + p_file, TTR("Error!"));
+					EditorCore::get_singleton()->get_shell()->show_warning(TTR("Error writing TextFile:") + "\n" + p_file, TTR("Error!"));
 					break;
 				}
 			}
@@ -1326,7 +1344,7 @@ void ScriptEditor::_file_dialog_action(const String &p_file) {
 				Error err = _save_text_file(resource, path);
 
 				if (err != OK) {
-					EditorNode::get_singleton()->show_accept(TTR("Error saving file!"), TTR("OK"));
+					EditorCore::get_singleton()->get_shell()->show_accept(TTR("Error saving file!"), TTR("OK"));
 					return;
 				}
 
@@ -1431,12 +1449,12 @@ void ScriptEditor::_menu_option(int p_option) {
 			if (extensions.find(path.get_extension()) || built_in) {
 				if (built_in) {
 					String res_path = path.get_slice("::", 0);
-					EditorNode::get_singleton()->load_scene_or_resource(res_path, false, false);
+					EditorCore::get_singleton()->load_scene_or_resource(res_path, false, false);
 				}
 
 				Ref<Resource> scr = ResourceLoader::load(path);
 				if (scr.is_null()) {
-					EditorNode::get_singleton()->show_warning(TTR("Could not load file at:") + "\n\n" + path, TTR("Error!"));
+					EditorCore::get_singleton()->get_shell()->show_warning(TTR("Could not load file at:") + "\n\n" + path, TTR("Error!"));
 					file_dialog_option = -1;
 					return;
 				}
@@ -1447,7 +1465,7 @@ void ScriptEditor::_menu_option(int p_option) {
 				Error error;
 				Ref<TextFile> text_file = _load_text_file(path, &error);
 				if (error != OK) {
-					EditorNode::get_singleton()->show_warning(TTR("Could not load file at:") + "\n\n" + path, TTR("Error!"));
+					EditorCore::get_singleton()->get_shell()->show_warning(TTR("Could not load file at:") + "\n\n" + path, TTR("Error!"));
 				}
 
 				if (text_file.is_valid()) {
@@ -1563,8 +1581,8 @@ void ScriptEditor::_menu_option(int p_option) {
 					clear_docs_from_script(scr);
 				}
 
-				EditorNode::get_singleton()->push_item(resource.ptr());
-				EditorNode::get_singleton()->save_resource_as(resource);
+				EditorSceneManager::get_singleton()->push_item(resource.ptr());
+				EditorCore::get_singleton()->save_resource_as(resource);
 
 				if (scr.is_valid()) {
 					update_docs_from_script(scr);
@@ -1574,11 +1592,11 @@ void ScriptEditor::_menu_option(int p_option) {
 			case FILE_MENU_SOFT_RELOAD_TOOL: {
 				Ref<Script> scr = current->get_edited_resource();
 				if (scr.is_null()) {
-					EditorNode::get_singleton()->show_warning(TTR("Can't obtain the script for reloading."));
+					EditorCore::get_singleton()->get_shell()->show_warning(TTR("Can't obtain the script for reloading."));
 					break;
 				}
 				if (!scr->is_tool()) {
-					EditorNode::get_singleton()->show_warning(TTR("Reload only takes effect on tool scripts."));
+					EditorCore::get_singleton()->get_shell()->show_warning(TTR("Reload only takes effect on tool scripts."));
 					return;
 				}
 				scr->reload(true);
@@ -1594,7 +1612,7 @@ void ScriptEditor::_menu_option(int p_option) {
 
 				current->apply_code();
 
-				EditorNode::get_singleton()->run_editor_script(scr);
+				EditorCore::get_singleton()->run_editor_script(scr);
 			} break;
 
 			case FILE_MENU_CLOSE: {
@@ -1838,8 +1856,6 @@ void ScriptEditor::_notification(int p_what) {
 			filter_scripts->set_right_icon(get_editor_theme_icon(SNAME("Search")));
 			filter_methods->set_right_icon(get_editor_theme_icon(SNAME("Search")));
 
-			filename->add_theme_style_override(CoreStringName(normal), get_theme_stylebox(CoreStringName(normal), SNAME("LineEdit")));
-
 			recent_scripts->reset_size();
 
 			if (is_inside_tree()) {
@@ -1853,11 +1869,11 @@ void ScriptEditor::_notification(int p_what) {
 
 			get_tree()->connect("tree_changed", callable_mp(this, &ScriptEditor::_tree_changed));
 			InspectorDock::get_singleton()->connect("request_help", callable_mp(this, &ScriptEditor::_help_class_open));
-			EditorNode::get_singleton()->connect("request_help_search", callable_mp(this, &ScriptEditor::_help_search));
-			EditorNode::get_singleton()->connect("scene_closed", callable_mp(this, &ScriptEditor::_close_builtin_scripts_from_scene));
-			EditorNode::get_singleton()->connect("script_add_function_request", callable_mp(this, &ScriptEditor::_add_callback));
-			EditorNode::get_singleton()->connect("resource_saved", callable_mp(this, &ScriptEditor::_res_saved_callback));
-			EditorNode::get_singleton()->connect("scene_saved", callable_mp(this, &ScriptEditor::_scene_saved_callback));
+			EditorCore::get_singleton()->get_shell()->connect("request_help_search", callable_mp(this, &ScriptEditor::_help_search));
+			EditorSceneManager::get_singleton()->connect("scene_closed", callable_mp(this, &ScriptEditor::_close_builtin_scripts_from_scene));
+			EditorCore::get_singleton()->get_shell()->connect("script_add_function_request", callable_mp(this, &ScriptEditor::_add_callback));
+			EditorCore::get_singleton()->connect("resource_saved", callable_mp(this, &ScriptEditor::_res_saved_callback));
+			EditorSceneManager::get_singleton()->connect("scene_saved", callable_mp(this, &ScriptEditor::_scene_saved_callback));
 			FileSystemDock::get_singleton()->connect("files_moved", callable_mp(this, &ScriptEditor::_files_moved));
 			FileSystemDock::get_singleton()->connect("file_removed", callable_mp(this, &ScriptEditor::_file_removed));
 			script_list->connect(SceneStringName(item_selected), callable_mp(this, &ScriptEditor::_script_selected));
@@ -2015,6 +2031,7 @@ void ScriptEditor::_script_selected(int p_idx) {
 	grab_focus_block = !Input::get_singleton()->is_mouse_button_pressed(MouseButton::LEFT); //amazing hack, simply amazing
 
 	_go_to_tab(script_list->get_item_metadata(p_idx));
+	script_name_label->set_text(script_list->get_item_text(p_idx));
 	grab_focus_block = false;
 }
 
@@ -2147,11 +2164,6 @@ void ScriptEditor::_update_members_overview() {
 			members_overview->set_item_metadata(-1, line);
 		}
 	}
-
-	String path = se->get_edited_resource()->get_path();
-	bool built_in = !path.is_resource_file();
-	String name = built_in ? path.get_file() : se->get_name();
-	filename->set_text(name);
 }
 
 void ScriptEditor::_update_help_overview_visibility() {
@@ -2173,7 +2185,6 @@ void ScriptEditor::_update_help_overview_visibility() {
 		filter_methods->set_visible(false);
 		help_overview->set_visible(true);
 		overview_vbox->set_visible(true);
-		filename->set_text(se->get_name());
 	} else {
 		help_overview->set_visible(false);
 		overview_vbox->set_visible(false);
@@ -2260,7 +2271,7 @@ void ScriptEditor::_update_script_names() {
 	}
 
 	HashSet<Ref<Script>> used;
-	Node *edited = EditorNode::get_singleton()->get_edited_scene();
+	Node *edited = EditorSceneManager::get_singleton()->get_edited_scene();
 	if (edited && EDITOR_GET("text_editor/script_list/highlight_scene_scripts")) {
 		_find_scripts(edited, edited, used);
 	}
@@ -2367,7 +2378,7 @@ void ScriptEditor::_update_script_names() {
 		full_script_paths.append(sedata[j].tooltip);
 	}
 
-	EditorNode::disambiguate_filenames(full_script_paths, disambiguated_script_names);
+	EditorCore::disambiguate_filenames(full_script_paths, disambiguated_script_names);
 
 	for (int j = 0; j < sedata.size(); j++) {
 		if (sedata[j].name.ends_with("(*)")) {
@@ -2446,7 +2457,6 @@ void ScriptEditor::_update_script_names() {
 			script_list->select(index);
 
 			script_name_label->set_text(sedata_filtered[i].name);
-			script_icon->set_texture(sedata_filtered[i].icon);
 
 			ScriptEditorBase *se = _get_current_editor();
 			if (se) {
@@ -2535,9 +2545,14 @@ bool ScriptEditor::edit(const Ref<Resource> &p_resource, int p_line, int p_col, 
 			external_editor_active ||
 			(scr.is_valid() && scr->get_language()->overrides_external_editor());
 	use_external_editor = use_external_editor && !(scr.is_valid() && scr->is_built_in()); // Ignore external editor for built-in scripts.
+
+	if (use_external_editor && restoring_layout && bool(EDITOR_GET("text_editor/external/prefer_tabs_in_external_editor"))) {
+		use_external_editor = false; // Let it open internally, bulk open will handle the external editor.
+	}
+
 	const bool open_dominant = EDITOR_GET("text_editor/behavior/files/open_dominant_script_on_scene_change");
 
-	const bool should_open = (open_dominant && !use_external_editor) || !EditorNode::get_singleton()->is_changing_scene();
+	const bool should_open = (open_dominant && !use_external_editor) || !EditorSceneManager::get_singleton()->is_changing_scene();
 
 	if (scr.is_valid() && scr->get_language()->overrides_external_editor()) {
 		if (should_open) {
@@ -2628,8 +2643,8 @@ bool ScriptEditor::edit(const Ref<Resource> &p_resource, int p_line, int p_col, 
 					se->ensure_focus();
 				}
 
-				if (p_line > 0) {
-					se->goto_line(p_line);
+				if (p_line >= 0) {
+					se->goto_line(p_line, p_col);
 				}
 			}
 			_update_script_names();
@@ -2740,7 +2755,7 @@ bool ScriptEditor::edit(const Ref<Resource> &p_resource, int p_line, int p_col, 
 	_update_modified_scripts_for_external_editor(p_resource);
 
 	if (p_line >= 0) {
-		se->goto_line(p_line);
+		se->goto_line(p_line, p_col);
 	}
 
 	notify_script_changed(p_resource);
@@ -2791,7 +2806,7 @@ void ScriptEditor::save_current_script() {
 		clear_docs_from_script(scr);
 	}
 
-	EditorNode::get_singleton()->save_resource(resource);
+	EditorCore::get_singleton()->save_resource(resource);
 
 	if (scr.is_valid()) {
 		update_docs_from_script(scr);
@@ -2842,7 +2857,7 @@ void ScriptEditor::save_all_scripts() {
 			}
 
 			// External script, save it.
-			EditorNode::get_singleton()->save_resource(edited_res);
+			EditorCore::get_singleton()->save_resource(edited_res);
 		} else {
 			// For built-in scripts, save their scenes instead.
 			const String scene_path = edited_res->get_path().get_slice("::", 0);
@@ -2857,7 +2872,7 @@ void ScriptEditor::save_all_scripts() {
 	}
 
 	if (!scenes_to_save.is_empty()) {
-		EditorNode::get_singleton()->save_scene_list(scenes_to_save);
+		EditorSceneManager::get_singleton()->save_scene_list(scenes_to_save);
 	}
 
 	_update_script_names();
@@ -2968,7 +2983,7 @@ Ref<Resource> ScriptEditor::open_file(const String &p_file) {
 	if (extensions.find(p_file.get_extension())) {
 		Ref<Resource> scr = ResourceLoader::load(p_file);
 		if (scr.is_null()) {
-			EditorNode::get_singleton()->show_warning(TTR("Could not load file at:") + "\n\n" + p_file, TTR("Error!"));
+			EditorCore::get_singleton()->get_shell()->show_warning(TTR("Could not load file at:") + "\n\n" + p_file, TTR("Error!"));
 			return Ref<Resource>();
 		}
 
@@ -2979,7 +2994,7 @@ Ref<Resource> ScriptEditor::open_file(const String &p_file) {
 	Error error;
 	Ref<TextFile> text_file = _load_text_file(p_file, &error);
 	if (error != OK) {
-		EditorNode::get_singleton()->show_warning(TTR("Could not load file at:") + "\n\n" + p_file, TTR("Error!"));
+		EditorCore::get_singleton()->get_shell()->show_warning(TTR("Could not load file at:") + "\n\n" + p_file, TTR("Error!"));
 		return Ref<Resource>();
 	}
 
@@ -3010,7 +3025,7 @@ void ScriptEditor::_add_callback(Object *p_obj, const String &p_function, const 
 		return;
 	}
 
-	EditorNode::get_singleton()->push_item(scr.ptr());
+	EditorSceneManager::get_singleton()->push_item(scr.ptr());
 
 	for (int i = 0; i < tab_container->get_tab_count(); i++) {
 		ScriptEditorBase *se = Object::cast_to<ScriptEditorBase>(tab_container->get_tab_control(i));
@@ -3037,7 +3052,7 @@ void ScriptEditor::_add_callback(Object *p_obj, const String &p_function, const 
 
 	// Move back to the previously edited node to reselect it in the Inspector and the NodeDock.
 	// We assume that the previous item is the node on which the callbacks were added.
-	EditorNode::get_singleton()->edit_previous_item();
+	EditorSceneManager::get_singleton()->edit_previous_item();
 }
 
 void ScriptEditor::_save_editor_state(ScriptEditorBase *p_editor) {
@@ -3059,7 +3074,7 @@ void ScriptEditor::_save_layout() {
 		return;
 	}
 
-	EditorNode::get_singleton()->save_editor_layout_delayed();
+	EditorCore::get_singleton()->get_shell()->save_editor_layout_delayed();
 }
 
 void ScriptEditor::_editor_settings_changed() {
@@ -3577,6 +3592,10 @@ void ScriptEditor::set_window_layout(Ref<ConfigFile> p_layout) {
 
 	restoring_layout = true;
 
+	bool use_external_editor = bool(EDITOR_GET("text_editor/external/use_external_editor"));
+	bool prefer_tabs = bool(EDITOR_GET("text_editor/external/prefer_tabs_in_external_editor"));
+	Vector<String> external_scripts;
+
 	HashSet<String> loaded_scripts;
 	List<String> extensions;
 	ResourceLoader::get_recognized_extensions_for_type("Script", &extensions);
@@ -3596,6 +3615,11 @@ void ScriptEditor::set_window_layout(Ref<ConfigFile> p_layout) {
 			}
 			continue;
 		}
+
+		if (use_external_editor && prefer_tabs) {
+			external_scripts.push_back(ProjectSettings::get_singleton()->globalize_path(path));
+		}
+
 		loaded_scripts.insert(path);
 
 		if (extensions.find(path.get_extension())) {
@@ -3623,6 +3647,16 @@ void ScriptEditor::set_window_layout(Ref<ConfigFile> p_layout) {
 				se->set_edit_state(script_info["state"]);
 			}
 		}
+	}
+
+	if (use_external_editor && prefer_tabs && !external_scripts.is_empty()) {
+		// Cap of 128 scripts as a safety measure to prevent too many args passed to a process.
+		// Some platforms limit this by arg count or by a certain number of characters.
+		if (external_scripts.size() > 128) {
+			EditorCore::get_singleton()->get_shell()->show_warning(TTR("Too many scripts to open in external editor (max 128)."));
+			external_scripts.resize(128);
+		}
+		_open_external_editor_bulk(external_scripts);
 	}
 
 	for (int i = 0; i < helps.size(); i++) {
@@ -3873,6 +3907,8 @@ void ScriptEditor::_update_history_pos(int p_new_pos) {
 		if (scr.is_valid()) {
 			notify_script_changed(scr);
 		}
+
+		seb->validate();
 	}
 
 	EditorHelp *eh = Object::cast_to<EditorHelp>(n);
@@ -4003,6 +4039,76 @@ void ScriptEditor::register_create_script_editor_function(CreateScriptEditorFunc
 	script_editor_funcs[script_editor_func_count++] = p_func;
 }
 
+/**
+ * Opens multiple scripts in an external editor.
+ *
+ * @param p_paths A list of globalized paths to the scripts.
+ */
+void ScriptEditor::_open_external_editor_bulk(const Vector<String> &p_paths) {
+	if (p_paths.is_empty()) {
+		return;
+	}
+
+	String path = EDITOR_GET("text_editor/external/exec_path");
+	String flags = EDITOR_GET("text_editor/external/exec_flags");
+
+	List<String> args;
+	String project_path = ProjectSettings::get_singleton()->get_resource_path();
+	bool has_file_flag = false;
+
+	if (flags.size()) {
+		// We only support simple flag replacement for bulk open.
+		// {line} and {col} don't make sense for multiple files.
+		flags = flags.replacen("{line}", "0");
+		flags = flags.replacen("{col}", "0");
+		flags = flags.strip_edges().replace("\\\\", "\\");
+
+		int from = 0;
+		int num_chars = 0;
+		bool inside_quotes = false;
+
+		for (int i = 0; i < flags.size(); i++) {
+			if (flags[i] == '"' && (!i || flags[i - 1] != '\\')) {
+				// Increment `from` if not `inside_quotes`
+				from += !inside_quotes;
+				inside_quotes = !inside_quotes;
+			} else if (flags[i] == '\0' || (!inside_quotes && flags[i] == ' ')) {
+				String arg = flags.substr(from, num_chars);
+				if (arg.contains("{file}")) {
+					has_file_flag = true;
+					for (int j = 0; j < p_paths.size(); j++) {
+						args.push_back(arg.replacen("{file}", p_paths[j]).replacen("{project}", project_path));
+					}
+				} else {
+					args.push_back(arg.replacen("{project}", project_path));
+				}
+
+				from = i + 1;
+				num_chars = 0;
+			} else {
+				num_chars++;
+			}
+		}
+		// Handle fallback case where {file} was not defined.
+		if (!has_file_flag) {
+			for (int i = 0; i < p_paths.size(); i++) {
+				args.push_back(p_paths[i]);
+			}
+		}
+	} else {
+		for (int i = 0; i < p_paths.size(); i++) {
+			args.push_back(p_paths[i]);
+		}
+	}
+
+	if (!path.is_empty()) {
+		Error err = OS::get_singleton()->create_process(path, args);
+		if (err != OK) {
+			ERR_PRINT("Couldn't open external text editor. Review your `text_editor/external/` editor settings.");
+		}
+	}
+}
+
 void ScriptEditor::_script_changed() {
 	NodeDock::get_singleton()->update_lists();
 }
@@ -4019,7 +4125,7 @@ void ScriptEditor::_on_find_in_files_result_selected(const String &fpath, int li
 		Ref<Resource> res = ResourceLoader::load(fpath);
 
 		if (fpath.get_extension() == "gdshader") {
-			ShaderEditorPlugin *shader_editor = Object::cast_to<ShaderEditorPlugin>(EditorNode::get_editor_data().get_editor_by_name("Shader"));
+			ShaderEditorPlugin *shader_editor = Object::cast_to<ShaderEditorPlugin>(EditorCore::get_singleton()->get_editor_data().get_editor_by_name("Shader"));
 			shader_editor->edit(res.ptr());
 			shader_editor->make_visible(true);
 			TextShaderEditor *text_shader_editor = Object::cast_to<TextShaderEditor>(shader_editor->get_shader_editor(res));
@@ -4080,7 +4186,7 @@ void ScriptEditor::_on_find_in_files_result_selected(const String &fpath, int li
 				break;
 			}
 
-			EditorNode::get_singleton()->load_scene(fpath);
+			EditorSceneManager::get_singleton()->load_scene(fpath);
 
 			if (is_script_found && !scr_id.is_empty()) {
 				Ref<Script> scr = ResourceLoader::load(fpath + "::" + scr_id, "Script");
@@ -4147,7 +4253,7 @@ void ScriptEditor::_start_find_in_files(bool with_replace) {
 		find_in_files_button->show();
 	}
 
-	EditorNode::get_bottom_panel()->make_item_visible(find_in_files);
+	EditorCore::get_singleton()->get_shell()->get_bottom_panel()->make_item_visible(find_in_files);
 }
 
 void ScriptEditor::_on_find_in_files_modified_files(const PackedStringArray &paths) {
@@ -4170,7 +4276,7 @@ void ScriptEditor::_update_code_editor_zoom_factor(CodeTextEditor *p_code_text_e
 }
 
 void ScriptEditor::_on_find_in_files_close_button_clicked() {
-	EditorNode::get_bottom_panel()->hide_bottom_panel();
+	EditorCore::get_singleton()->get_shell()->get_bottom_panel()->hide_bottom_panel();
 	find_in_files_button->hide();
 }
 
@@ -4273,14 +4379,13 @@ ScriptEditor::ScriptEditor(WindowWrapper *p_wrapper) {
 	buttons_hbox = memnew(HBoxContainer);
 	overview_vbox->add_child(buttons_hbox);
 
-	filename = memnew(Label);
-	filename->set_focus_mode(FOCUS_ACCESSIBILITY);
-	filename->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
-	filename->set_clip_text(true);
-	filename->set_h_size_flags(SIZE_EXPAND_FILL);
-	filename->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
-	filename->add_theme_style_override(CoreStringName(normal), EditorNode::get_singleton()->get_editor_theme()->get_stylebox(CoreStringName(normal), SNAME("LineEdit")));
-	buttons_hbox->add_child(filename);
+	filter_methods = memnew(LineEdit);
+	filter_methods->set_placeholder(TTRC("Filter Methods"));
+	filter_methods->set_accessibility_name(TTRC("Filter Methods"));
+	filter_methods->set_clear_button_enabled(true);
+	filter_methods->set_h_size_flags(SIZE_EXPAND_FILL);
+	filter_methods->connect(SceneStringName(text_changed), callable_mp(this, &ScriptEditor::_filter_methods_text_changed));
+	buttons_hbox->add_child(filter_methods);
 
 	members_overview_alphabeta_sort_button = memnew(Button);
 	members_overview_alphabeta_sort_button->set_theme_type_variation(SceneStringName(FlatButton));
@@ -4288,15 +4393,7 @@ ScriptEditor::ScriptEditor(WindowWrapper *p_wrapper) {
 	members_overview_alphabeta_sort_button->set_toggle_mode(true);
 	members_overview_alphabeta_sort_button->set_pressed(EDITOR_GET("text_editor/script_list/sort_members_outline_alphabetically"));
 	members_overview_alphabeta_sort_button->connect(SceneStringName(toggled), callable_mp(this, &ScriptEditor::_toggle_members_overview_alpha_sort));
-
 	buttons_hbox->add_child(members_overview_alphabeta_sort_button);
-
-	filter_methods = memnew(LineEdit);
-	filter_methods->set_placeholder(TTRC("Filter Methods"));
-	filter_methods->set_accessibility_name(TTRC("Filter Methods"));
-	filter_methods->set_clear_button_enabled(true);
-	filter_methods->connect(SceneStringName(text_changed), callable_mp(this, &ScriptEditor::_filter_methods_text_changed));
-	overview_vbox->add_child(filter_methods);
 
 	members_overview = memnew(ItemList);
 	members_overview->set_auto_translate_mode(AUTO_TRANSLATE_MODE_DISABLED);
@@ -4333,7 +4430,7 @@ ScriptEditor::ScriptEditor(WindowWrapper *p_wrapper) {
 	ED_SHORTCUT("script_editor/window_sort", TTRC("Sort"));
 	ED_SHORTCUT("script_editor/window_move_up", TTRC("Move Up"), KeyModifierMask::SHIFT | KeyModifierMask::ALT | Key::UP);
 	ED_SHORTCUT("script_editor/window_move_down", TTRC("Move Down"), KeyModifierMask::SHIFT | KeyModifierMask::ALT | Key::DOWN);
-	// FIXME: These should be `Key::GREATER` and `Key::LESS` but those don't work.
+	/// @todo FIXME: These should be `Key::GREATER` and `Key::LESS` but those don't work.
 	ED_SHORTCUT("script_editor/next_script", TTRC("Next Script"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::PERIOD);
 	ED_SHORTCUT("script_editor/prev_script", TTRC("Previous Script"), KeyModifierMask::CMD_OR_CTRL | KeyModifierMask::SHIFT | Key::COMMA);
 	set_process_input(true);
@@ -4433,18 +4530,12 @@ ScriptEditor::ScriptEditor(WindowWrapper *p_wrapper) {
 	debugger->connect("breakpoint_set_in_tree", callable_mp(this, &ScriptEditor::_set_breakpoint));
 	debugger->connect("breakpoints_cleared_in_tree", callable_mp(this, &ScriptEditor::_clear_breakpoints));
 
-	menu_hb->add_spacer();
-
-	script_icon = memnew(TextureRect);
-	menu_hb->add_child(script_icon);
 	script_name_label = memnew(Label);
+	script_name_label->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+	script_name_label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	script_name_label->set_focus_mode(FOCUS_ACCESSIBILITY);
+	script_name_label->set_h_size_flags(SIZE_EXPAND_FILL);
 	menu_hb->add_child(script_name_label);
-
-	script_icon->hide();
-	script_name_label->hide();
-
-	menu_hb->add_spacer();
 
 	site_search = memnew(Button);
 	site_search->set_theme_type_variation(SceneStringName(FlatButton));
@@ -4556,7 +4647,7 @@ ScriptEditor::ScriptEditor(WindowWrapper *p_wrapper) {
 	find_in_files_dialog->connect(FindInFilesDialog::SIGNAL_REPLACE_REQUESTED, callable_mp(this, &ScriptEditor::_start_find_in_files).bind(true));
 	add_child(find_in_files_dialog);
 	find_in_files = memnew(FindInFilesPanel);
-	find_in_files_button = EditorNode::get_bottom_panel()->add_item(TTRC("Search Results"), find_in_files, ED_SHORTCUT_AND_COMMAND("bottom_panels/toggle_search_results_bottom_panel", TTRC("Toggle Search Results Bottom Panel")));
+	find_in_files_button = EditorCore::get_singleton()->get_shell()->get_bottom_panel()->add_item(TTRC("Search Results"), find_in_files, ED_SHORTCUT_AND_COMMAND("bottom_panels/toggle_search_results_bottom_panel", TTRC("Toggle Search Results Bottom Panel")));
 	find_in_files->set_custom_minimum_size(Size2(0, 200) * EDSCALE);
 	find_in_files->connect(FindInFilesPanel::SIGNAL_RESULT_SELECTED, callable_mp(this, &ScriptEditor::_on_find_in_files_result_selected));
 	find_in_files->connect(FindInFilesPanel::SIGNAL_FILES_MODIFIED, callable_mp(this, &ScriptEditor::_on_find_in_files_modified_files));
@@ -4630,7 +4721,7 @@ void ScriptEditorPlugin::edit(Object *p_object) {
 		String res_path = p_script->get_path().get_slice("::", 0);
 
 		if (p_script->is_built_in() && !res_path.is_empty()) {
-			EditorNode::get_singleton()->load_scene_or_resource(res_path, false, false);
+			EditorCore::get_singleton()->load_scene_or_resource(res_path, false, false);
 		}
 		script_editor->edit(p_script);
 	} else if (Object::cast_to<JSON>(p_object)) {
@@ -4650,7 +4741,11 @@ bool ScriptEditorPlugin::handles(Object *p_object) const {
 	}
 
 	if (Object::cast_to<JSON>(p_object)) {
-		return true;
+		// This is here to stop resource files of class JSON from getting confused
+		// with json files and being opened in the text editor.
+		if (Object::cast_to<JSON>(p_object)->get_path().get_extension().to_lower() == "json") {
+			return true;
+		}
 	}
 
 	return p_object->is_class("Script");
@@ -4714,7 +4809,7 @@ String ScriptEditorPlugin::get_unsaved_status(const String &p_for_scene) const {
 }
 
 void ScriptEditorPlugin::save_external_data() {
-	if (!EditorNode::get_singleton()->is_exiting()) {
+	if (!EditorCore::get_singleton()->get_shell()->is_exiting()) {
 		script_editor->save_all_scripts();
 	}
 }
@@ -4782,7 +4877,7 @@ ScriptEditorPlugin::ScriptEditorPlugin() {
 	Ref<Shortcut> make_floating_shortcut = ED_SHORTCUT_AND_COMMAND("script_editor/make_floating", TTRC("Make Floating"));
 	window_wrapper->set_wrapped_control(script_editor, make_floating_shortcut);
 
-	EditorNode::get_singleton()->get_editor_main_screen()->get_control()->add_child(window_wrapper);
+	EditorCore::get_singleton()->get_shell()->get_editor_main_screen()->get_control()->add_child(window_wrapper);
 	window_wrapper->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 	window_wrapper->hide();
 	window_wrapper->connect("window_visibility_changed", callable_mp(this, &ScriptEditorPlugin::_window_visibility_changed));

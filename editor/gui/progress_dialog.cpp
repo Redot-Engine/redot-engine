@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file progress_dialog.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "progress_dialog.h"
 
 #include "core/os/os.h"
@@ -39,7 +45,7 @@
 #include "main/main.h"
 #include "scene/gui/panel_container.h"
 #include "scene/main/window.h"
-#include "servers/display_server.h"
+#include "servers/display/display_server.h"
 
 void BackgroundProgress::_add_task(const String &p_task, const String &p_label, int p_steps) {
 	_THREAD_SAFE_METHOD_
@@ -156,7 +162,7 @@ void ProgressDialog::_update_ui() {
 void ProgressDialog::_popup() {
 	// Activate processing of all inputs in EditorNode, and the EditorNode::input method
 	// will discard every key input.
-	EditorNode::get_singleton()->set_process_input(true);
+	EditorCore::get_singleton()->get_shell()->set_process_input(true);
 	// Disable all other windows to prevent interaction with them.
 	for (Window *w : host_windows) {
 		w->set_process_mode(PROCESS_MODE_DISABLED);
@@ -255,7 +261,7 @@ void ProgressDialog::end_task(const String &p_task) {
 
 	if (tasks.is_empty()) {
 		hide();
-		EditorNode::get_singleton()->set_process_input(false);
+		EditorCore::get_singleton()->get_shell()->set_process_input(false);
 		for (Window *w : host_windows) {
 			w->set_process_mode(PROCESS_MODE_INHERIT);
 		}

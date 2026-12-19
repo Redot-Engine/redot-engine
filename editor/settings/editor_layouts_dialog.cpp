@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file editor_layouts_dialog.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor_layouts_dialog.h"
 
 #include "core/io/config_file.h"
@@ -100,7 +106,9 @@ void EditorLayoutsDialog::_post_popup() {
 	Vector<String> layouts = config->get_sections();
 
 	for (const String &E : layouts) {
-		layout_names->add_item(E);
+		if (!E.contains_char('/')) {
+			layout_names->add_item(E);
+		}
 	}
 	if (name->is_visible()) {
 		name->grab_focus();
