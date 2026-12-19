@@ -1423,6 +1423,309 @@ String _rewrite_try_parse(const String &p_expr) {
 	return expr;
 }
 
+String _convert_mouse_button_literals(const String &p_expr) {
+	String expr = p_expr;
+	const String call = "Input.is_mouse_button_pressed(";
+	int pos = 0;
+	while (true) {
+		const int found = expr.find(call, pos);
+		if (found == -1) {
+			break;
+		}
+		const int arg_start = found + call.length();
+		int arg_end = arg_start;
+		while (arg_end < expr.length()) {
+			const char32_t digit = expr[arg_end];
+			if (digit < '0' || digit > '9') {
+				break;
+			}
+			arg_end++;
+		}
+		const String digits = expr.substr(arg_start, arg_end - arg_start);
+		int tail = arg_end;
+		while (tail < expr.length() && expr[tail] == ' ') {
+			tail++;
+		}
+		if (!digits.is_empty() && tail < expr.length() && expr[tail] == ')') {
+			String replacement = "MOUSE_BUTTON_LEFT";
+			if (digits == "1") {
+				replacement = "MOUSE_BUTTON_RIGHT";
+			} else if (digits == "2") {
+				replacement = "MOUSE_BUTTON_MIDDLE";
+			} else if (digits == "3") {
+				replacement = "MOUSE_BUTTON_WHEEL_UP";
+			} else if (digits == "4") {
+				replacement = "MOUSE_BUTTON_WHEEL_DOWN";
+			}
+			expr = expr.substr(0, arg_start) + replacement + expr.substr(arg_end);
+			pos = arg_start + replacement.length();
+		} else {
+			pos = arg_start;
+		}
+	}
+	return expr;
+}
+
+String _convert_keycode_names(const String &p_expr) {
+	struct Mapping {
+		const char *from;
+		const char *to;
+	};
+	static const Mapping mappings[] = {
+		{ "KeyCode.Alpha0", "KEY_0" },
+		{ "KeyCode.Alpha1", "KEY_1" },
+		{ "KeyCode.Alpha2", "KEY_2" },
+		{ "KeyCode.Alpha3", "KEY_3" },
+		{ "KeyCode.Alpha4", "KEY_4" },
+		{ "KeyCode.Alpha5", "KEY_5" },
+		{ "KeyCode.Alpha6", "KEY_6" },
+		{ "KeyCode.Alpha7", "KEY_7" },
+		{ "KeyCode.Alpha8", "KEY_8" },
+		{ "KeyCode.Alpha9", "KEY_9" },
+		{ "KeyCode.Keypad0", "KEY_KP_0" },
+		{ "KeyCode.Keypad1", "KEY_KP_1" },
+		{ "KeyCode.Keypad2", "KEY_KP_2" },
+		{ "KeyCode.Keypad3", "KEY_KP_3" },
+		{ "KeyCode.Keypad4", "KEY_KP_4" },
+		{ "KeyCode.Keypad5", "KEY_KP_5" },
+		{ "KeyCode.Keypad6", "KEY_KP_6" },
+		{ "KeyCode.Keypad7", "KEY_KP_7" },
+		{ "KeyCode.Keypad8", "KEY_KP_8" },
+		{ "KeyCode.Keypad9", "KEY_KP_9" },
+		{ "KeyCode.Return", "KEY_ENTER" },
+		{ "KeyCode.KeypadEnter", "KEY_KP_ENTER" },
+		{ "KeyCode.LeftShift", "KEY_SHIFT" },
+		{ "KeyCode.RightShift", "KEY_SHIFT" },
+		{ "KeyCode.LeftControl", "KEY_CTRL" },
+		{ "KeyCode.RightControl", "KEY_CTRL" },
+		{ "KeyCode.LeftAlt", "KEY_ALT" },
+		{ "KeyCode.RightAlt", "KEY_ALT" },
+		{ "KeyCode.LeftCommand", "KEY_META" },
+		{ "KeyCode.RightCommand", "KEY_META" },
+		{ "KeyCode.LeftArrow", "KEY_LEFT" },
+		{ "KeyCode.RightArrow", "KEY_RIGHT" },
+		{ "KeyCode.UpArrow", "KEY_UP" },
+		{ "KeyCode.DownArrow", "KEY_DOWN" },
+		{ "KeyCode.Backspace", "KEY_BACKSPACE" },
+		{ "KeyCode.Escape", "KEY_ESCAPE" },
+		{ "KeyCode.Tab", "KEY_TAB" },
+		{ "KeyCode.Space", "KEY_SPACE" },
+		{ "KeyCode.Delete", "KEY_DELETE" },
+		{ "KeyCode.Insert", "KEY_INSERT" },
+		{ "KeyCode.Home", "KEY_HOME" },
+		{ "KeyCode.End", "KEY_END" },
+		{ "KeyCode.PageUp", "KEY_PAGEUP" },
+		{ "KeyCode.PageDown", "KEY_PAGEDOWN" },
+		{ "KeyCode.Equals", "KEY_EQUAL" },
+		{ "KeyCode.Minus", "KEY_MINUS" },
+		{ "KeyCode.Comma", "KEY_COMMA" },
+		{ "KeyCode.Period", "KEY_PERIOD" },
+		{ "KeyCode.Slash", "KEY_SLASH" },
+		{ "KeyCode.Backslash", "KEY_BACKSLASH" },
+		{ "KeyCode.Semicolon", "KEY_SEMICOLON" },
+		{ "KeyCode.Quote", "KEY_APOSTROPHE" },
+		{ "KeyCode.LeftBracket", "KEY_BRACKETLEFT" },
+		{ "KeyCode.RightBracket", "KEY_BRACKETRIGHT" },
+		{ "KeyCode.BackQuote", "KEY_QUOTELEFT" },
+		{ "KeyCode.Minus", "KEY_MINUS" },
+		{ "KeyCode.Mouse0", "MOUSE_BUTTON_LEFT" },
+		{ "KeyCode.Mouse1", "MOUSE_BUTTON_RIGHT" },
+		{ "KeyCode.Mouse2", "MOUSE_BUTTON_MIDDLE" },
+		{ "KeyCode.None", "KEY_NONE" },
+	};
+	String expr = p_expr;
+	for (const Mapping &mapping : mappings) {
+		expr = expr.replace(mapping.from, mapping.to);
+	}
+	return expr;
+}
+
+int _find_group_end(const String &p_text, int p_open) {
+	const char32_t open = p_text[p_open];
+	const char32_t close = open == '(' ? ')' : (open == '[' ? ']' : '}');
+	bool in_string = false;
+	char32_t quote = 0;
+	bool escape = false;
+	int depth = 0;
+	for (int i = p_open; i < p_text.length(); i++) {
+		const char32_t c = p_text[i];
+		if (in_string) {
+			if (escape) {
+				escape = false;
+			} else if (c == '\\') {
+				escape = true;
+			} else if (c == quote) {
+				in_string = false;
+			}
+			continue;
+		}
+		if (c == '"' || c == '\'') {
+			in_string = true;
+			quote = c;
+		} else if (c == open) {
+			depth++;
+		} else if (c == close) {
+			depth--;
+			if (depth == 0) {
+				return i;
+			}
+		}
+	}
+	return -1;
+}
+
+String _rewrite_string_concatenation(const String &p_expr) {
+	// First rewrite every parenthesized/bracketed group so arguments and
+	// conditions get their own concatenation chains.
+	String expr;
+	bool in_string = false;
+	char32_t quote = 0;
+	bool escape = false;
+	for (int i = 0; i < p_expr.length(); i++) {
+		const char32_t c = p_expr[i];
+		if (in_string) {
+			if (escape) {
+				escape = false;
+			} else if (c == '\\') {
+				escape = true;
+			} else if (c == quote) {
+				in_string = false;
+			}
+			expr += (char32_t)c;
+			continue;
+		}
+		if (c == '"' || c == '\'') {
+			in_string = true;
+			quote = c;
+			expr += (char32_t)c;
+		} else if (c == '(' || c == '[' || c == '{') {
+			const int end = _find_group_end(p_expr, i);
+			if (end == -1) {
+				expr += (char32_t)c;
+			} else {
+				const String inner = p_expr.substr(i + 1, end - i - 1);
+				expr += (char32_t)c;
+				expr += _rewrite_string_concatenation(inner);
+				expr += p_expr[end];
+				i = end;
+			}
+		} else {
+			expr += (char32_t)c;
+		}
+	}
+
+	// Rewrite each top-level comma-separated argument independently.
+	String result;
+	bool changed = false;
+	int chunk_start = 0;
+	Vector<String> chunks;
+	in_string = false;
+	quote = 0;
+	escape = false;
+	int depth = 0;
+	for (int i = 0; i <= expr.length(); i++) {
+		const char32_t c = i < expr.length() ? expr[i] : ',';
+		if (in_string) {
+			if (escape) {
+				escape = false;
+			} else if (c == '\\') {
+				escape = true;
+			} else if (c == quote) {
+				in_string = false;
+			}
+			continue;
+		}
+		if (c == '"' || c == '\'') {
+			in_string = true;
+			quote = c;
+		} else if (c == '(' || c == '[' || c == '{') {
+			depth++;
+		} else if (c == ')' || c == ']' || c == '}') {
+			depth--;
+		} else if (c == ',' && depth == 0) {
+			chunks.push_back(expr.substr(chunk_start, i - chunk_start));
+			chunk_start = i + 1;
+		}
+	}
+
+	for (int chunk_index = 0; chunk_index < chunks.size(); chunk_index++) {
+		if (chunk_index > 0) {
+			result += ",";
+		}
+		const String chunk = chunks[chunk_index];
+		Vector<String> operands;
+		in_string = false;
+		quote = 0;
+		escape = false;
+		depth = 0;
+		int start = 0;
+		for (int i = 0; i < chunk.length(); i++) {
+			const char32_t c = chunk[i];
+			if (in_string) {
+				if (escape) {
+					escape = false;
+				} else if (c == '\\') {
+					escape = true;
+				} else if (c == quote) {
+					in_string = false;
+				}
+				continue;
+			}
+			if (c == '"' || c == '\'') {
+				in_string = true;
+				quote = c;
+			} else if (c == '(' || c == '[' || c == '{') {
+				depth++;
+			} else if (c == ')' || c == ']' || c == '}') {
+				depth--;
+			} else if (c == '+' && depth == 0) {
+				const bool next_plus = i + 1 < chunk.length() && chunk[i + 1] == '+';
+				const bool prev_plus = i > 0 && chunk[i - 1] == '+';
+				if (!next_plus && !prev_plus) {
+					operands.push_back(chunk.substr(start, i - start).strip_edges());
+					start = i + 1;
+				}
+			}
+		}
+		operands.push_back(chunk.substr(start).strip_edges());
+		if (operands.size() < 2) {
+			result += chunk;
+			continue;
+		}
+
+		auto is_string_operand = [](const String &p_operand) {
+			return p_operand.begins_with("\"") || p_operand.begins_with("'") ||
+					p_operand.begins_with("str(") || p_operand.begins_with("String(") ||
+					p_operand.contains(".to_string(");
+		};
+		bool has_string = false;
+		for (const String &operand : operands) {
+			if (is_string_operand(operand)) {
+				has_string = true;
+				break;
+			}
+		}
+		if (!has_string) {
+			result += chunk;
+			continue;
+		}
+		changed = true;
+		for (int i = 0; i < operands.size(); i++) {
+			if (i > 0) {
+				result += " + ";
+			}
+			const String &operand = operands[i];
+			if (is_string_operand(operand)) {
+				result += operand;
+			} else {
+				result += "str(" + operand + ")";
+			}
+		}
+	}
+
+	return changed ? result : expr;
+}
+
 String _convert_expression(const String &p_expr) {
 	String expr = _normalize_call_spacing(p_expr);
 	expr = _rewrite_string_comparison(expr);
@@ -1673,6 +1976,14 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("Input.GetMouseButtonDown(", "Input.is_mouse_button_pressed(");
 	expr = expr.replace("Input.GetMouseButtonUp(", "Input.is_mouse_button_pressed(");
 	expr = expr.replace("Input.GetMouseButton(", "Input.is_mouse_button_pressed(");
+	expr = expr.replace("Input.GetAxisRaw(", "Input.get_action_strength(");
+	expr = expr.replace("Input.GetAxis(", "Input.get_action_strength(");
+	expr = expr.replace("Input.mousePosition", "get_viewport().get_mouse_position()");
+	expr = expr.replace("Input.anyKeyDown", "Input.is_anything_pressed()");
+	expr = expr.replace("Screen.width", "get_viewport().get_visible_rect().size.x");
+	expr = expr.replace("Screen.height", "get_viewport().get_visible_rect().size.y");
+	expr = _convert_mouse_button_literals(expr);
+	expr = _convert_keycode_names(expr);
 	expr = expr.replace("KeyCode.", "KEY_");
 	expr = expr.replace("MOUSE_BUTTON_LEFT", "MOUSE_BUTTON_LEFT");
 	expr = expr.replace("Random.Range(", "randf_range(");
@@ -1734,6 +2045,7 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("__REDOT_NE__", "!=");
 
 	expr = _convert_multi_subscripts(expr);
+	expr = _rewrite_string_concatenation(expr);
 
 	return expr.strip_edges();
 }
@@ -2849,10 +3161,19 @@ Vector<UnityParsedMethod> _extract_methods(const String &p_class_body, const Str
 			continue;
 		}
 
-		if (depth == 0 && !line.contains("{") && line.ends_with(";") && !line.contains("(")) {
-			r_fields.push_back(line);
-			i++;
-			continue;
+		// Fields can have initializers that call constructors or helpers
+		// (`readonly List<Vector3> path = new List<Vector3>();`), so only treat
+		// a parenthesis as a method signature when it appears before any
+		// top-level initializer.
+		if (depth == 0 && !line.contains("{") && line.ends_with(";")) {
+			const int first_paren = line.find("(");
+			const int top_equals = _find_top_level(line, '=');
+			const bool is_field = first_paren == -1 || (top_equals != -1 && top_equals < first_paren);
+			if (is_field) {
+				r_fields.push_back(line);
+				i++;
+				continue;
+			}
 		}
 
 		if (depth == 0 && line.contains("(") && !line.begins_with("if ") && !line.begins_with("for ") &&
@@ -3361,6 +3682,14 @@ bool _is_known_gdscript_global(const String &p_name) {
 		return true;
 	}
 	if (ClassDB::class_exists(p_name)) {
+		return true;
+	}
+	// Key, mouse and joypad enums live on @GlobalScope rather than Variant or
+	// ClassDB, and the script converter emits them for Unity input constants.
+	if (p_name.begins_with("KEY_") || p_name.begins_with("MOUSE_BUTTON_") ||
+			p_name.begins_with("JOY_BUTTON_") || p_name.begins_with("JOY_AXIS_") ||
+			p_name.begins_with("HORIZONTAL_ALIGNMENT_") || p_name.begins_with("VERTICAL_ALIGNMENT_") ||
+			p_name == "OK" || p_name == "FAILED") {
 		return true;
 	}
 	static const char *const globals[] = {
@@ -3994,7 +4323,7 @@ String UnityScriptConverter::sanitize(Result &r_result, bool p_require_node) {
 			code += line + "\n";
 			continue;
 		}
-		if (trimmed.begins_with("extends ")) {
+		if (trimmed == "extends" || trimmed.begins_with("extends ")) {
 			code += "extends " + base + "\n";
 			continue;
 		}
