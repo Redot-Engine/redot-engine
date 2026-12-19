@@ -78,6 +78,7 @@ private:
 	uint64_t last_sync_usec = 0;
 	uint16_t last_inbound_sync = 0;
 	uint32_t net_id = 0;
+	uint32_t replication_slot = UINT32_MAX;
 	bool sync_started = false;
 
 	double interpolation_delay = 0.1;
@@ -109,8 +110,8 @@ public:
 	static Error get_state(const List<NodePath> &p_properties, Object *p_obj, Vector<Variant> &r_variant, Vector<const Variant *> &r_variant_ptrs);
 	static Error set_state(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state);
 
-	static Error encode_state_quantized(const Variant **p_variants, const int *p_precisions, int p_count, uint8_t *p_buffer, int &r_len, bool p_allow_object_decoding);
-	static Error decode_state_quantized(Vector<Variant> &r_variants, const int *p_precisions, const uint8_t *p_buffer, int p_len, int &r_len, bool p_allow_object_decoding);
+	static Error encode_state_quantized(const Variant **p_variants, const int *p_precisions, int p_count, uint8_t *p_buffer, int &r_len, bool p_allow_object_decoding, int *r_offsets = nullptr);
+	static Error decode_state_quantized(Vector<Variant> &r_variants, const int *p_precisions, const uint8_t *p_buffer, int p_len, int &r_len, bool p_allow_object_decoding, int *r_offsets = nullptr);
 
 	Error apply_sync_state(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, bool p_has_time, uint32_t p_sender_ms, uint64_t p_local_usec);
 	bool process_interpolation(uint64_t p_local_usec);
@@ -128,6 +129,8 @@ public:
 
 	uint32_t get_net_id() const;
 	void set_net_id(uint32_t p_net_id);
+	uint32_t get_replication_slot() const { return replication_slot; }
+	void set_replication_slot(uint32_t p_slot) { replication_slot = p_slot; }
 
 	bool update_outbound_sync_time(uint64_t p_usec);
 	bool update_inbound_sync_time(uint16_t p_network_time);

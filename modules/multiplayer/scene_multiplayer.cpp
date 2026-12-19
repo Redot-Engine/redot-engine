@@ -771,6 +771,14 @@ int SceneMultiplayer::get_sync_bandwidth_limit() const {
 	return replicator->get_sync_bandwidth_limit();
 }
 
+void SceneMultiplayer::set_sync_delta_compression(bool p_enabled) {
+	replicator->set_sync_delta_compression(p_enabled);
+}
+
+bool SceneMultiplayer::is_sync_delta_compression_enabled() const {
+	return replicator->is_sync_delta_compression_enabled();
+}
+
 void SceneMultiplayer::set_max_delta_packet_size(int p_size) {
 	replicator->set_max_delta_packet_size(p_size);
 }
@@ -807,6 +815,8 @@ void SceneMultiplayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_max_sync_packet_size", "size"), &SceneMultiplayer::set_max_sync_packet_size);
 	ClassDB::bind_method(D_METHOD("get_sync_bandwidth_limit"), &SceneMultiplayer::get_sync_bandwidth_limit);
 	ClassDB::bind_method(D_METHOD("set_sync_bandwidth_limit", "bytes_per_second"), &SceneMultiplayer::set_sync_bandwidth_limit);
+	ClassDB::bind_method(D_METHOD("set_sync_delta_compression", "enabled"), &SceneMultiplayer::set_sync_delta_compression);
+	ClassDB::bind_method(D_METHOD("is_sync_delta_compression_enabled"), &SceneMultiplayer::is_sync_delta_compression_enabled);
 	ClassDB::bind_method(D_METHOD("get_max_delta_packet_size"), &SceneMultiplayer::get_max_delta_packet_size);
 	ClassDB::bind_method(D_METHOD("set_max_delta_packet_size", "size"), &SceneMultiplayer::set_max_delta_packet_size);
 
@@ -827,6 +837,7 @@ void SceneMultiplayer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "server_relay"), "set_server_relay_enabled", "is_server_relay_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_sync_packet_size"), "set_max_sync_packet_size", "get_max_sync_packet_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "sync_bandwidth_limit", PROPERTY_HINT_RANGE, "0,10000000,1,or_greater,suffix:B/s"), "set_sync_bandwidth_limit", "get_sync_bandwidth_limit");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sync_delta_compression"), "set_sync_delta_compression", "is_sync_delta_compression_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_delta_packet_size"), "set_max_delta_packet_size", "get_max_delta_packet_size");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ping_interval", PROPERTY_HINT_RANGE, "0,10,0.01,or_greater,suffix:s"), "set_ping_interval", "get_ping_interval");
 

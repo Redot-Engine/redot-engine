@@ -135,6 +135,9 @@
 		<member name="sync_bandwidth_limit" type="int" setter="set_sync_bandwidth_limit" getter="get_sync_bandwidth_limit" default="0">
 			Maximum bytes per second of [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] state sent to each peer. When the budget is exhausted, the remaining states wait for a later frame, ordered by [member MultiplayerSynchronizer.replication_priority]. [code]0[/code] means unlimited. On-change (delta) state is reliable and not limited.
 		</member>
+		<member name="sync_delta_compression" type="bool" setter="set_sync_delta_compression" getter="is_sync_delta_compression_enabled" default="false">
+			If [code]true[/code], [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] state sent by this peer only includes the properties that changed since the last state each receiver acknowledged. Receivers acknowledge sync packets automatically and rebuild the full state, so only the sending peer (usually the server) needs this enabled. Falls back to the full state when no recent acknowledged state is available (about 64 frames) or when it is smaller. Saves the most bandwidth when synchronizers have several properties that rarely change, at the cost of some CPU and memory for the per-peer history.
+		</member>
 	</members>
 	<signals>
 		<signal name="peer_authenticating">

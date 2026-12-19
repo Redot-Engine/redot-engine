@@ -225,6 +225,8 @@ public:
 	int get_max_sync_packet_size() const;
 	void set_sync_bandwidth_limit(int p_bytes_per_second);
 	int get_sync_bandwidth_limit() const;
+	void set_sync_delta_compression(bool p_enabled);
+	bool is_sync_delta_compression_enabled() const;
 
 	void set_max_delta_packet_size(int p_size);
 	int get_max_delta_packet_size() const;

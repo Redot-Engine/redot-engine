@@ -353,6 +353,127 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Bandwidth limit sends by accumulate
 	}
 }
 
+static Ref<SceneReplicationConfig> _make_wide_config() {
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	NodePath scale(".:scale");
+	NodePath visible(".:visible");
+	cfg->add_property(scale);
+	cfg->add_property(visible);
+	cfg->property_set_replication_mode(scale, SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	cfg->property_set_replication_mode(visible, SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	return cfg;
+}
+
+static bool _same_state(Node3D *p_a, Node3D *p_b) {
+	return p_a->get_position() == p_b->get_position() && p_a->get_rotation() == p_b->get_rotation() && p_a->get_scale() == p_b->get_scale() && p_a->is_visible() == p_b->is_visible();
+}
+
+static uint64_t _bytes_for_moving_node(bool p_compress) {
+	LoopbackWorld world(1);
+	world.endpoints[0].mp->set_sync_delta_compression(p_compress);
+	Ref<SceneReplicationConfig> cfg = _make_wide_config();
+	Node3D *server = world.add_synced(0, "Thing", cfg);
+	world.add_synced(1, "Thing", cfg);
+	world.poll();
+	const uint64_t before = world.endpoints[0].peer->bytes_sent;
+	for (int t = 0; t < 100; t++) {
+		server->set_position(Vector3(t, 0, 0));
+		world.poll(1);
+	}
+	return world.endpoints[0].peer->bytes_sent - before;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Sync delta compression sends only changed properties") {
+	LoopbackWorld world(2);
+	world.endpoints[0].mp->set_sync_delta_compression(true);
+	Ref<SceneReplicationConfig> cfg = _make_wide_config();
+	Node3D *server = world.add_synced(0, "Thing", cfg);
+	Node3D *clients[2] = { world.add_synced(1, "Thing", cfg), world.add_synced(2, "Thing", cfg) };
+	world.poll();
+
+	for (int t = 0; t < 20; t++) {
+		server->set_position(Vector3(t, t * 2, 0));
+		if (t == 10) {
+			server->set_scale(Vector3(2, 2, 2));
+			server->set_visible(false);
+		}
+		if (t == 15) {
+			server->set_scale(Vector3(1, 1, 1));
+		}
+		world.poll(1);
+		for (Node3D *c : clients) {
+			CHECK(_same_state(server, c));
+		}
+	}
+
+	const uint64_t plain = _bytes_for_moving_node(false);
+	const uint64_t compressed = _bytes_for_moving_node(true);
+	MESSAGE(vformat("100 ticks, 4 properties, 1 changing: %d bytes plain, %d bytes compressed", (int64_t)plain, (int64_t)compressed));
+	CHECK(compressed * 10 < plain * 8);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Sync delta compression survives loss in both directions") {
+	LoopbackWorld world(1);
+	world.endpoints[0].mp->set_sync_delta_compression(true);
+	Ref<SceneReplicationConfig> cfg = _make_wide_config();
+	Node3D *server = world.add_synced(0, "Thing", cfg);
+	Node3D *client = world.add_synced(1, "Thing", cfg);
+	world.poll();
+
+	uint32_t rng = 12345;
+	auto next = [&rng]() {
+		rng = rng * 1664525u + 1013904223u;
+		return rng >> 8;
+	};
+	for (int t = 0; t < 400; t++) {
+		const uint32_t r = next();
+		if (r % 3 == 0) {
+			server->set_position(Vector3(next() % 7, 0, 0));
+		}
+		if (r % 5 == 0) {
+			server->set_rotation(Vector3(0, (next() % 5) * 0.25, 0));
+		}
+		if (r % 11 == 0) {
+			server->set_scale(Vector3(1 + next() % 3, 1, 1));
+		}
+		if (r % 13 == 0) {
+			server->set_visible(!server->is_visible());
+		}
+		world.endpoints[0].peer->drop_unreliable = next() % 4 == 0;
+		world.endpoints[1].peer->drop_unreliable = next() % 3 == 0;
+		world.poll(1);
+		if (!world.endpoints[0].peer->drop_unreliable) {
+			CHECK_MESSAGE(_same_state(server, client), vformat("Diverged at tick %d.", t));
+		}
+	}
+
+	// Budget-deferred sends age the baselines; visibility toggles must invalidate them.
+	MultiplayerSynchronizer *sync = Object::cast_to<MultiplayerSynchronizer>(server->get_node(NodePath("Sync")));
+	const int client_id = world.endpoints[1].peer->id;
+	world.endpoints[0].mp->set_sync_bandwidth_limit(3000);
+	for (int t = 0; t < 200; t++) {
+		const uint32_t r = next();
+		server->set_position(Vector3(next() % 7, 0, 0));
+		if (r % 4 == 0) {
+			server->set_scale(Vector3(1 + next() % 3, 1, 1));
+		}
+		if (r % 23 == 0) {
+			sync->set_visibility_for(client_id, !sync->get_visibility_for(client_id));
+		}
+		world.endpoints[0].peer->drop_unreliable = next() % 5 == 0;
+		world.endpoints[1].peer->drop_unreliable = next() % 5 == 0;
+		world.poll(1);
+		OS::get_singleton()->delay_usec(1000);
+	}
+	world.endpoints[0].mp->set_sync_bandwidth_limit(0);
+	sync->set_visibility_public(true);
+	sync->set_visibility_for(client_id, true);
+	world.endpoints[0].peer->drop_unreliable = false;
+	world.endpoints[1].peer->drop_unreliable = false;
+	world.poll(3);
+	CHECK(_same_state(server, client));
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Ping measures RTT and syncs network time") {
 	LoopbackWorld world(2);
 	world.poll(4);
@@ -408,10 +529,12 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy radius culls distant peer
 TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Server sync tick vs peers and nodes" * doctest::skip()) {
 	const int client_counts[] = { 1, 8, 32 };
 	const int node_count = 200;
+	const char *mode_names[] = { "always      ", "on_change   ", "4prop plain ", "4prop delta " };
 	for (int clients : client_counts) {
-		for (int mode = 0; mode < 2; mode++) {
+		for (int mode = 0; mode < 4; mode++) {
 			LoopbackWorld world(clients);
-			Ref<SceneReplicationConfig> cfg = _make_config(mode == 0 ? SceneReplicationConfig::REPLICATION_MODE_ALWAYS : SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+			Ref<SceneReplicationConfig> cfg = mode >= 2 ? _make_wide_config() : _make_config(mode == 0 ? SceneReplicationConfig::REPLICATION_MODE_ALWAYS : SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+			world.endpoints[0].mp->set_sync_delta_compression(mode == 3);
 			Vector<Node3D *> server_nodes;
 			for (int n = 0; n < node_count; n++) {
 				const String name = vformat("E%d", n);
@@ -422,10 +545,11 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Server sync tick vs peer
 			}
 			world.poll();
 			for (LoopbackWorld::Endpoint &e : world.endpoints) {
-				e.peer->drop_unreliable = true;
+				e.peer->drop_unreliable = mode < 2;
 			}
 			const int ticks = 60;
 			uint64_t server_usec = 0;
+			const uint64_t bytes_before = world.endpoints[0].peer->bytes_sent;
 			for (int t = 0; t < ticks; t++) {
 				for (int n = 0; n < node_count; n++) {
 					server_nodes[n]->set_position(Vector3(t, n, t * 0.5));
@@ -437,8 +561,9 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Server sync tick vs peer
 					world.endpoints[c].mp->poll();
 				}
 			}
-			MESSAGE(vformat("%s clients=%d nodes=%d: server tick %.1f us",
-					mode == 0 ? "always   " : "on_change", clients, node_count, double(server_usec) / ticks));
+			const double bytes_per_client = double(world.endpoints[0].peer->bytes_sent - bytes_before) / ticks / clients;
+			MESSAGE(vformat("%s clients=%d nodes=%d: server tick %.1f us, %.0f bytes/client/tick",
+					mode_names[mode], clients, node_count, double(server_usec) / ticks, bytes_per_client));
 		}
 	}
 }

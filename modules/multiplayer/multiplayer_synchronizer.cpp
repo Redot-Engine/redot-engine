@@ -495,11 +495,14 @@ Error MultiplayerSynchronizer::set_state(const List<NodePath> &p_properties, Obj
 	return OK;
 }
 
-Error MultiplayerSynchronizer::encode_state_quantized(const Variant **p_variants, const int *p_precisions, int p_count, uint8_t *p_buffer, int &r_len, bool p_allow_object_decoding) {
+Error MultiplayerSynchronizer::encode_state_quantized(const Variant **p_variants, const int *p_precisions, int p_count, uint8_t *p_buffer, int &r_len, bool p_allow_object_decoding, int *r_offsets) {
 	r_len = 0;
 	for (int i = 0; i < p_count; i++) {
+		if (r_offsets) {
+			r_offsets[i] = r_len;
+		}
 		const Variant &v = *p_variants[i];
-		if (p_precisions[i] == SceneReplicationConfig::PRECISION_HALF) {
+		if (p_precisions && p_precisions[i] == SceneReplicationConfig::PRECISION_HALF) {
 			const Variant::Type type = v.get_type();
 			const int nc = _half_float_component_count(type);
 			if (nc > 0) {
@@ -524,15 +527,21 @@ Error MultiplayerSynchronizer::encode_state_quantized(const Variant **p_variants
 		ERR_FAIL_COND_V(err != OK, err);
 		r_len += size;
 	}
+	if (r_offsets) {
+		r_offsets[p_count] = r_len;
+	}
 	return OK;
 }
 
-Error MultiplayerSynchronizer::decode_state_quantized(Vector<Variant> &r_variants, const int *p_precisions, const uint8_t *p_buffer, int p_len, int &r_len, bool p_allow_object_decoding) {
+Error MultiplayerSynchronizer::decode_state_quantized(Vector<Variant> &r_variants, const int *p_precisions, const uint8_t *p_buffer, int p_len, int &r_len, bool p_allow_object_decoding, int *r_offsets) {
 	r_len = 0;
 	const int count = r_variants.size();
 	for (int i = 0; i < count; i++) {
 		ERR_FAIL_COND_V(r_len >= p_len, ERR_INVALID_DATA);
-		if (p_precisions[i] == SceneReplicationConfig::PRECISION_HALF) {
+		if (r_offsets) {
+			r_offsets[i] = r_len;
+		}
+		if (p_precisions && p_precisions[i] == SceneReplicationConfig::PRECISION_HALF) {
 			const Variant::Type type = (Variant::Type)(p_buffer[r_len] & 0x3F);
 			const int nc = _half_float_component_count(type);
 			if (nc > 0) {
@@ -550,6 +559,9 @@ Error MultiplayerSynchronizer::decode_state_quantized(Vector<Variant> &r_variant
 		Error err = MultiplayerAPI::decode_and_decompress_variant(r_variants.write[i], &p_buffer[r_len], p_len - r_len, &vlen, p_allow_object_decoding);
 		ERR_FAIL_COND_V(err != OK, err);
 		r_len += vlen;
+	}
+	if (r_offsets) {
+		r_offsets[count] = r_len;
 	}
 	return OK;
 }

@@ -67,6 +67,49 @@ private:
 		}
 	};
 
+	static constexpr int SYNC_HISTORY = 64;
+	static constexpr int SYNC_SENT_RECORDS = 256;
+
+	struct StateSnapshot {
+		uint32_t tick = 0;
+		bool valid = false;
+		LocalVector<uint8_t> data;
+		LocalVector<int> offsets;
+	};
+
+	struct StateHistory {
+		StateSnapshot slots[SYNC_HISTORY];
+
+		const StateSnapshot *find(uint32_t p_tick) const {
+			const StateSnapshot &s = slots[p_tick % SYNC_HISTORY];
+			return s.valid && s.tick == p_tick ? &s : nullptr;
+		}
+		StateSnapshot &write(uint32_t p_tick) {
+			StateSnapshot &s = slots[p_tick % SYNC_HISTORY];
+			s.tick = p_tick;
+			s.valid = true;
+			return s;
+		}
+	};
+
+	struct SentEntry {
+		uint32_t slot = 0;
+		uint32_t tick = 0;
+		uint32_t epoch = 0;
+	};
+
+	struct SyncBaseline {
+		uint32_t acked_tick = 0;
+		uint32_t epoch = 0;
+		bool has_ack = false;
+	};
+
+	struct SentRecord {
+		uint16_t seq = 0;
+		bool valid = false;
+		LocalVector<SentEntry> entries;
+	};
+
 	struct PeerInfo {
 		HashSet<ObjectID> sync_nodes;
 		HashSet<ObjectID> spawn_nodes;
@@ -77,6 +120,17 @@ private:
 		HashMap<ObjectID, float> sync_pending;
 		double sync_tokens = 0;
 		uint64_t sync_budget_usec = 0;
+
+		// Delta compression, sending side.
+		uint16_t sync_send_seq = 0;
+		LocalVector<SentRecord> sent_records;
+		LocalVector<SyncBaseline> baselines; ///< Indexed by synchronizer replication slot.
+
+		// Delta compression, receiving side.
+		bool ack_started = false;
+		bool ack_dirty = false;
+		uint16_t ack_latest = 0;
+		uint32_t ack_bits = 0;
 	};
 
 	struct RankedSync {
@@ -90,6 +144,8 @@ private:
 		uint64_t indexes = 0;
 		bool valid = false;
 		Vector<uint8_t> data;
+		LocalVector<int> offsets;
+		StateHistory *history = nullptr;
 	};
 
 	/// Replication state.
@@ -122,6 +178,13 @@ private:
 	LocalVector<ObjectID> sync_order_scratch;
 	LocalVector<RankedSync> ranked_scratch;
 	int sync_bandwidth_limit = 0;
+	bool sync_delta_compression = false;
+	uint32_t sync_slot_count = 0;
+	LocalVector<uint32_t> free_sync_slots;
+	HashMap<ObjectID, StateHistory> sync_history;
+	HashMap<ObjectID, StateHistory> recv_history;
+	LocalVector<uint8_t> delta_scratch;
+	LocalVector<uint8_t> rebuild_scratch;
 	HashMap<ObjectID, EncodedState> sync_state_cache;
 	HashMap<ObjectID, EncodedState> delta_state_cache;
 	HashSet<ObjectID> interpolating_syncs;
@@ -141,6 +204,15 @@ private:
 	const EncodedState *_get_delta_state(MultiplayerSynchronizer *p_sync, uint64_t p_indexes);
 	void _send_sync(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint16_t p_sync_net_time, uint64_t p_usec);
 	void _send_delta(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
+	static int _encode_varint(uint32_t p_value, uint8_t *p_buffer);
+	static int _decode_varint(const uint8_t *p_buffer, int p_len, uint32_t &r_value);
+	SentRecord &_begin_sent_record(PeerInfo &p_info);
+	void _forget_sync_baseline(PeerInfo &p_info, uint32_t p_slot);
+	int _write_sync_delta(const EncodedState &p_state, const StateSnapshot &p_base, uint8_t p_age);
+	void _record_received_sync(int p_from, uint16_t p_seq);
+	void _apply_sync_ack(PeerInfo &p_info, uint16_t p_seq);
+	Error _on_sync_ack(int p_from, const uint8_t *p_buffer, int p_buffer_len);
+	void _send_sync_acks();
 	const LocalVector<ObjectID> &_prioritize_syncs(PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
 	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len);
 	Error _make_despawn_packet(Node *p_node, int &r_len);
@@ -183,6 +255,8 @@ public:
 	int get_max_sync_packet_size() const;
 	void set_sync_bandwidth_limit(int p_bytes_per_second);
 	int get_sync_bandwidth_limit() const;
+	void set_sync_delta_compression(bool p_enabled);
+	bool is_sync_delta_compression_enabled() const;
 
 	void set_max_delta_packet_size(int p_size);
 	int get_max_delta_packet_size() const;
