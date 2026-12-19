@@ -51,8 +51,15 @@
 #include "scene/animation/animation_player.h"
 #include "scene/animation/animation_tree.h"
 #include "scene/audio/audio_stream_player.h"
+#include "scene/gui/button.h"
+#include "scene/gui/check_box.h"
+#include "scene/gui/color_rect.h"
 #include "scene/gui/control.h"
 #include "scene/gui/label.h"
+#include "scene/gui/line_edit.h"
+#include "scene/gui/option_button.h"
+#include "scene/gui/scroll_container.h"
+#include "scene/gui/slider.h"
 #include "scene/gui/texture_rect.h"
 #include "scene/resources/3d/box_shape_3d.h"
 #include "scene/resources/3d/capsule_shape_3d.h"
@@ -462,10 +469,6 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 
 		script.instantiate();
 		script->set_path(res_path);
-		const String dump_dir = OS::get_singleton()->get_environment("REDOT_UNITY_DEBUG_SCRIPTS");
-		if (!dump_dir.is_empty()) {
-			ProjectImportUtils::write_text(dump_dir.path_join(file_name), code);
-		}
 		script->set_source_code(code);
 		if (script->reload(true) != OK) {
 			// The C# converter is best-effort. Rather than losing the script
@@ -818,6 +821,8 @@ public:
 		bool has_character_controller = false;
 		Ref<GDScript> attached_script;
 		String script_base;
+		String ui_widget_type;
+		int ui_widget_priority = 0;
 
 		for (const UnityYamlDocument *component : components) {
 			if (component->class_id == UNITY_CLASS_RIGIDBODY) {
@@ -841,15 +846,55 @@ public:
 				if (node_type == "Control") {
 					// Unity UI components are MonoBehaviours from a package, so
 					// they have no convertible script. Their serialized fields
-					// still identify the concrete widget.
+					// still identify the concrete widget; pick the most specific
+					// one when several components share a GameObject (e.g. an
+					// Image that is also a Button).
 					const Dictionary ui_body = component->body;
-					if (ui_body.has("m_Text") && (ui_body.has("m_FontData") || ui_body.has("m_Font"))) {
-						node_type = "Label";
+					String candidate;
+					int candidate_priority = 0;
+					if (ui_body.has("m_Content") && ui_body.has("m_Viewport") && (ui_body.has("m_Horizontal") || ui_body.has("m_Vertical"))) {
+						candidate = "ScrollContainer";
+						candidate_priority = 100;
+					} else if (ui_body.has("m_Options") && ui_body.has("m_CaptionText")) {
+						candidate = "OptionButton";
+						candidate_priority = 95;
+					} else if (ui_body.has("m_TextComponent") && (ui_body.has("m_CharacterLimit") || ui_body.has("m_ContentType") || ui_body.has("m_LineType") || ui_body.has("m_OnValueChanged"))) {
+						candidate = "LineEdit";
+						candidate_priority = 90;
+					} else if (ui_body.has("m_FillRect") && ui_body.has("m_HandleRect") && (ui_body.has("m_MinValue") || ui_body.has("m_MaxValue"))) {
+						candidate = "HSlider";
+						candidate_priority = 85;
+					} else if (ui_body.has("m_IsOn") && (ui_body.has("m_Graphic") || ui_body.has("m_ToggleTransition") || ui_body.has("m_Group"))) {
+						candidate = "CheckBox";
+						candidate_priority = 80;
+					} else if (ui_body.has("m_OnClick") && (ui_body.has("m_Interactable") || ui_body.has("m_TargetGraphic") || ui_body.has("m_Transition"))) {
+						candidate = "Button";
+						candidate_priority = 75;
+					} else if (ui_body.has("m_Text") && (ui_body.has("m_FontData") || ui_body.has("m_Font"))) {
+						candidate = "Label";
+						candidate_priority = 50;
+					} else if (ui_body.has("m_text") || (ui_body.has("m_fontAsset") && ui_body.has("m_Text"))) {
+						// TextMeshPro UGUI text.
+						candidate = "Label";
+						candidate_priority = 50;
 					} else if (ui_body.has("m_Sprite") && (ui_body.has("m_Type") || ui_body.has("m_PreserveAspect") || ui_body.has("m_FillMethod"))) {
-						node_type = "TextureRect";
+						const String sprite_guid = UnityYaml::ref_guid(ui_body.get("m_Sprite", Variant()));
+						candidate = sprite_guid.is_empty() ? "ColorRect" : "TextureRect";
+						candidate_priority = 40;
+					} else if (ui_body.has("m_Texture") && ui_body.has("m_UVRect")) {
+						const String texture_guid = UnityYaml::ref_guid(ui_body.get("m_Texture", Variant()));
+						candidate = texture_guid.is_empty() ? "ColorRect" : "TextureRect";
+						candidate_priority = 40;
+					}
+					if (candidate_priority > ui_widget_priority) {
+						ui_widget_type = candidate;
+						ui_widget_priority = candidate_priority;
 					}
 				}
 			}
+		}
+		if (!ui_widget_type.is_empty() && node_type == "Control") {
+			node_type = ui_widget_type;
 		}
 
 		if (has_rigidbody) {
@@ -1076,33 +1121,37 @@ private:
 
 	void apply_ui_component(BuildContext &p_ctx, Node *p_node, const UnityYamlDocument *p_component) {
 		const Dictionary body = p_component->body;
-		const Color color = UnityYaml::get_color(body, "m_Color", Color(1, 1, 1));
+		const Color color = UnityYaml::get_color(body, "m_Color", Color(1, 1, 1, 1));
 
 		if (TextureRect *texture_rect = Object::cast_to<TextureRect>(p_node)) {
 			const String sprite_guid = UnityYaml::ref_guid(body.get("m_Sprite", Variant()));
-			if (!sprite_guid.is_empty()) {
-				const Variant texture = _load_asset_reference(p_ctx, sprite_guid);
-				Object *object = texture;
-				Texture2D *texture_ptr = Object::cast_to<Texture2D>(object);
-				if (texture_ptr) {
-					texture_rect->set_texture(Ref<Texture2D>(texture_ptr));
-				}
+			const String texture_guid = UnityYaml::ref_guid(body.get("m_Texture", Variant()));
+			const Variant texture = _load_asset_reference(p_ctx, sprite_guid.is_empty() ? texture_guid : sprite_guid);
+			Object *object = texture;
+			Texture2D *texture_ptr = Object::cast_to<Texture2D>(object);
+			if (texture_ptr) {
+				texture_rect->set_texture(Ref<Texture2D>(texture_ptr));
 			}
 			if (UnityYaml::get_bool(body, "m_PreserveAspect", false)) {
 				texture_rect->set_stretch_mode(TextureRect::STRETCH_KEEP_ASPECT_CENTERED);
 			}
 			texture_rect->set_modulate(color);
-			return;
-		}
-
-		if (Label *label = Object::cast_to<Label>(p_node)) {
-			label->set_text(body.get("m_Text", String()));
-			label->add_theme_color_override("font_color", color);
+		} else if (ColorRect *color_rect = Object::cast_to<ColorRect>(p_node)) {
+			color_rect->set_color(color);
+		} else if (Label *label = Object::cast_to<Label>(p_node)) {
+			const String text = body.has("m_Text") ? String(body.get("m_Text", String())) : String(body.get("m_text", String()));
+			label->set_text(text);
+			const Color text_color = body.has("m_fontColor") ? UnityYaml::get_color(body, "m_fontColor", color) : color;
+			label->add_theme_color_override("font_color", text_color);
 
 			const Variant font_data_value = body.get("m_FontData", Variant());
+			int font_size = 14;
+			bool has_font_data = false;
 			if (font_data_value.get_type() == Variant::DICTIONARY) {
+				has_font_data = true;
 				const Dictionary font_data = font_data_value;
-				label->add_theme_font_size_override("font_size", MAX(1, (int)UnityYaml::get_int(font_data, "m_FontSize", 14)));
+				font_size = MAX(1, (int)UnityYaml::get_int(font_data, "m_FontSize", 14));
+				label->add_theme_font_size_override("font_size", font_size);
 				const String font_guid = UnityYaml::ref_guid(font_data.get("m_Font", Variant()));
 				if (!font_guid.is_empty()) {
 					const Variant font_value = _load_asset_reference(p_ctx, font_guid);
@@ -1119,6 +1168,66 @@ private:
 				label->set_horizontal_alignment(horizontal == 1 ? HORIZONTAL_ALIGNMENT_CENTER : (horizontal == 2 ? HORIZONTAL_ALIGNMENT_RIGHT : HORIZONTAL_ALIGNMENT_LEFT));
 				const int vertical = alignment / 3;
 				label->set_vertical_alignment(vertical == 1 ? VERTICAL_ALIGNMENT_CENTER : (vertical == 2 ? VERTICAL_ALIGNMENT_BOTTOM : VERTICAL_ALIGNMENT_TOP));
+			}
+			if (!has_font_data && body.has("m_fontSize")) {
+				font_size = MAX(1, (int)UnityYaml::get_number(body, "m_fontSize", 14.0));
+				label->add_theme_font_size_override("font_size", font_size);
+			}
+			if (body.has("m_HorizontalAlignment")) {
+				const int alignment = (int)UnityYaml::get_int(body, "m_HorizontalAlignment", 0);
+				label->set_horizontal_alignment(alignment == 2 ? HORIZONTAL_ALIGNMENT_CENTER : (alignment == 4 ? HORIZONTAL_ALIGNMENT_RIGHT : HORIZONTAL_ALIGNMENT_LEFT));
+			}
+		} else if (Button *button = Object::cast_to<Button>(p_node)) {
+			button->set_disabled(!UnityYaml::get_bool(body, "m_Interactable", true));
+		} else if (CheckBox *check_box = Object::cast_to<CheckBox>(p_node)) {
+			check_box->set_pressed_no_signal(UnityYaml::get_bool(body, "m_IsOn", false));
+			check_box->set_disabled(!UnityYaml::get_bool(body, "m_Interactable", true));
+			check_box->set_modulate(color);
+		} else if (Slider *slider = Object::cast_to<Slider>(p_node)) {
+			slider->set_min(UnityYaml::get_number(body, "m_MinValue", 0.0));
+			slider->set_max(MAX(slider->get_min() + 0.0001, UnityYaml::get_number(body, "m_MaxValue", 1.0)));
+			slider->set_step(UnityYaml::get_bool(body, "m_WholeNumbers", false) ? 1.0 : 0.0);
+			slider->set_value(UnityYaml::get_number(body, "m_Value", 0.0));
+			slider->set_editable(UnityYaml::get_bool(body, "m_Interactable", true));
+		} else if (LineEdit *line_edit = Object::cast_to<LineEdit>(p_node)) {
+			line_edit->set_text(body.get("m_Text", String()));
+			const int limit = (int)UnityYaml::get_int(body, "m_CharacterLimit", 0);
+			if (limit > 0) {
+				line_edit->set_max_length(limit);
+			}
+			line_edit->set_editable(UnityYaml::get_bool(body, "m_Interactable", true));
+		} else if (OptionButton *option_button = Object::cast_to<OptionButton>(p_node)) {
+			const Variant options_value = body.get("m_Options", Variant());
+			if (options_value.get_type() == Variant::ARRAY) {
+				const Array options = options_value;
+				for (int i = 0; i < options.size(); i++) {
+					if (options[i].get_type() == Variant::DICTIONARY) {
+						const Dictionary option = options[i];
+						option_button->add_item(String(option.get("m_Text", String())));
+					} else {
+						option_button->add_item(String(options[i]));
+					}
+				}
+			}
+			if (option_button->get_item_count() > 0) {
+				const int selected = CLAMP((int)UnityYaml::get_int(body, "m_Value", 0), 0, option_button->get_item_count() - 1);
+				option_button->select(selected);
+			}
+			option_button->set_disabled(!UnityYaml::get_bool(body, "m_Interactable", true));
+		} else if (ScrollContainer *scroll = Object::cast_to<ScrollContainer>(p_node)) {
+			scroll->set_horizontal_scroll_mode(UnityYaml::get_bool(body, "m_Horizontal", true) ? ScrollContainer::SCROLL_MODE_AUTO : ScrollContainer::SCROLL_MODE_DISABLED);
+			scroll->set_vertical_scroll_mode(UnityYaml::get_bool(body, "m_Vertical", true) ? ScrollContainer::SCROLL_MODE_AUTO : ScrollContainer::SCROLL_MODE_DISABLED);
+		}
+
+		if (Control *control = Object::cast_to<Control>(p_node)) {
+			if (body.has("m_Alpha") && body.has("m_BlocksRaycasts")) {
+				const double alpha = CLAMP(UnityYaml::get_number(body, "m_Alpha", 1.0), 0.0, 1.0);
+				Color modulate = control->get_modulate();
+				modulate.a = (float)alpha;
+				control->set_modulate(modulate);
+				if (!UnityYaml::get_bool(body, "m_BlocksRaycasts", true)) {
+					control->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+				}
 			}
 		}
 	}
