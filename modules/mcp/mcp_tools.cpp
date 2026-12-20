@@ -497,8 +497,12 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		if (err != OK) {
 			result.set_error("Failed to save scene: " + itos(err));
 		} else {
-			MCPServer::register_generated_uid_after_save(normalized_scene, captured_uid);
-			result.add_text("Scene created: " + normalized_scene);
+			Error uid_err = MCPServer::register_generated_uid_after_save(normalized_scene, captured_uid);
+			if (uid_err != OK) {
+				result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+			} else {
+				result.add_text("Scene created: " + normalized_scene);
+			}
 		}
 		return result;
 	}
@@ -724,7 +728,10 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 				ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized_scene);
 				err = ResourceSaver::save(new_scene, normalized_scene);
 				if (err == OK) {
-					MCPServer::register_generated_uid_after_save(normalized_scene, captured_uid);
+					Error uid_err = MCPServer::register_generated_uid_after_save(normalized_scene, captured_uid);
+					if (uid_err != OK) {
+						result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+					}
 				}
 			}
 			if (err != OK) {
@@ -783,8 +790,12 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			if (err != OK) {
 				result.set_error("Failed to save resource: " + itos(err));
 			} else {
-				MCPServer::register_generated_uid_after_save(normalized, captured_uid);
-				result.add_text("Created resource at " + normalized);
+				Error uid_err = MCPServer::register_generated_uid_after_save(normalized, captured_uid);
+				if (uid_err != OK) {
+					result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+				} else {
+					result.add_text("Created resource at " + normalized);
+				}
 			}
 		}
 		return result;
@@ -818,8 +829,12 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 		if (err != OK) {
 			result.set_error("Failed to save modified resource: " + itos(err));
 		} else {
-			MCPServer::register_generated_uid_after_save(normalized, captured_uid);
-			result.add_text("Modified resource");
+			Error uid_err = MCPServer::register_generated_uid_after_save(normalized, captured_uid);
+			if (uid_err != OK) {
+				result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+			} else {
+				result.add_text("Modified resource");
+			}
 		}
 	} else if (action == "duplicate") {
 		String np = p_args.get("new_path", "");
@@ -835,8 +850,12 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			if (err != OK) {
 				result.set_error("Failed to save duplicated resource: " + itos(err));
 			} else {
-				MCPServer::register_generated_uid_after_save(normalized_np, captured_uid);
-				result.add_text("Duplicated resource");
+				Error uid_err = MCPServer::register_generated_uid_after_save(normalized_np, captured_uid);
+				if (uid_err != OK) {
+					result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+				} else {
+					result.add_text("Duplicated resource");
+				}
 			}
 		}
 	}

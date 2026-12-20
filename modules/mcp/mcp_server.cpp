@@ -111,20 +111,25 @@ ResourceUID::ID MCPServer::capture_resource_header_uid(const String &p_res_path)
 	return uid;
 }
 
-void MCPServer::register_generated_uid_after_save(const String &p_res_path, ResourceUID::ID p_captured_uid) {
+Error MCPServer::register_generated_uid_after_save(const String &p_res_path, ResourceUID::ID p_captured_uid) {
 	if (p_captured_uid != ResourceUID::INVALID_ID) {
-		return; // Overwrite kept the file's original uid; nothing new was generated.
+		// Overwrite kept the file's original uid; nothing new was generated.
+		return ResourceUID::get_singleton()->update_cache();
 	}
 	String local_path = ProjectSettings::get_singleton()->localize_path(p_res_path);
 	ResourceUID::ID written = ResourceLoader::get_resource_uid(local_path);
 	if (written == ResourceUID::INVALID_ID || ResourceUID::get_singleton()->has_id(written)) {
-		return;
+		return ResourceUID::get_singleton()->update_cache();
 	}
 	// create_id_for_path() does not register the ids it allocates; registering
 	// the uid actually written here keeps ResourceUID's uniqueness check
 	// effective for subsequent generations. Keyed on the localized res:// form,
 	// matching the capture stash.
 	ResourceUID::get_singleton()->add_id(written, local_path);
+	// add_id is memory-only; flush pending registrations to the uid cache so
+	// later processes load them at startup. update_cache() is a no-op when
+	// nothing changed, so this also re-attempts a previously failed flush.
+	return ResourceUID::get_singleton()->update_cache();
 }
 
 MCPServer::MCPServer() {
