@@ -444,12 +444,19 @@ static void _mark_instance_roots_editable(Node *p_target, Node *p_scene_root) {
 // Returns true when p_target is provided by an inherited or instantiated base
 // scene rather than added locally, using the engine's own baseline
 // discriminator: PropertyUtils::get_node_states_stack, the same call
-// PackedScene::_parse_node makes when packing. Nodes carrying their own
-// scene_file_path are instance roots and are excluded: operations on them act
-// on this scene's local instance reference.
+// SceneState::_parse_node makes when packing. Instance roots (nodes with
+// their own scene_file_path) are local references only when this scene owns
+// them as added instances -- mirroring the condition SceneState::_parse_node
+// uses to write an instance record -- or when they are the scene root, whose
+// name and property overrides pack always writes.
 static bool _is_inherited_node(Node *p_target, Node *p_scene_root) {
 	if (!p_target->get_scene_file_path().is_empty()) {
-		return false;
+		if (p_target == p_scene_root) {
+			return false;
+		}
+		bool instantiated_by_owner = true;
+		PropertyUtils::get_node_states_stack(p_target, p_scene_root, &instantiated_by_owner);
+		return !(p_target->get_owner() == p_scene_root && instantiated_by_owner);
 	}
 	return !PropertyUtils::get_node_states_stack(p_target, p_scene_root).is_empty();
 }
