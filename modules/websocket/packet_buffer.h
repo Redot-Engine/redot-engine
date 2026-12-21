@@ -91,7 +91,10 @@ public:
 		_queued -= 1;
 
 		ERR_FAIL_COND_V(_payload.data_left() < (int)p.size, ERR_BUG);
-		ERR_FAIL_COND_V(p_bytes < (int)p.size, ERR_OUT_OF_MEMORY);
+		if (p_bytes < (int)p.size) {
+			_payload.advance_read(p.size);
+			ERR_FAIL_V_MSG(ERR_OUT_OF_MEMORY, "Packet too large. Dropping data.");
+		}
 
 		r_read = p.size;
 		memcpy(r_info, &p.info, sizeof(T));

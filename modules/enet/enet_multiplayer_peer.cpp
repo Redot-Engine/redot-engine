@@ -227,7 +227,7 @@ void ENetMultiplayerPeer::poll() {
 					emit_signal(SNAME("peer_connected"), id);
 				} else if (ret == ENetConnection::EVENT_DISCONNECT) {
 					int id = event.peer->get_meta(SNAME("_net_id"));
-					if (!peers.has(id)) {
+					if (!peers.has(id) || peers[id] != event.peer) {
 						// Never fully connected.
 						continue;
 					}

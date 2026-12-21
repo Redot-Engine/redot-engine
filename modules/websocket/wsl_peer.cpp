@@ -242,7 +242,11 @@ Error WSLPeer::_do_server_handshake() {
 	if (pending_request) {
 		int read = 0;
 		while (true) {
-			ERR_FAIL_COND_V_MSG(handshake_buffer->get_available_bytes() < 1, ERR_OUT_OF_MEMORY, "WebSocket response headers are too big.");
+			if (handshake_buffer->get_available_bytes() < 1) {
+				print_verbose("WebSocket request headers are too big.");
+				close(-1);
+				return ERR_OUT_OF_MEMORY;
+			}
 			int pos = handshake_buffer->get_position();
 			uint8_t byte;
 			Error err = connection->get_partial_data(&byte, 1, read);
@@ -602,9 +606,10 @@ ssize_t WSLPeer::_wsl_recv_callback(wslay_event_context_ptr ctx, uint8_t *data, 
 void WSLPeer::_wsl_recv_start_callback(wslay_event_context_ptr ctx, const struct wslay_event_on_frame_recv_start_arg *arg, void *user_data) {
 	WSLPeer *peer = (WSLPeer *)user_data;
 	uint8_t op = arg->opcode;
+	PendingMessage &pm = peer->pending_message;
+	pm.data_frame = op == WSLAY_TEXT_FRAME || op == WSLAY_BINARY_FRAME || op == WSLAY_CONTINUATION_FRAME;
 	if (op == WSLAY_TEXT_FRAME || op == WSLAY_BINARY_FRAME) {
 		// Get ready to process a data package.
-		PendingMessage &pm = peer->pending_message;
 		pm.opcode = op;
 	}
 }
@@ -612,7 +617,7 @@ void WSLPeer::_wsl_recv_start_callback(wslay_event_context_ptr ctx, const struct
 void WSLPeer::_wsl_frame_recv_chunk_callback(wslay_event_context_ptr ctx, const struct wslay_event_on_frame_recv_chunk_arg *arg, void *user_data) {
 	WSLPeer *peer = (WSLPeer *)user_data;
 	PendingMessage &pm = peer->pending_message;
-	if (pm.opcode != 0) {
+	if (pm.opcode != 0 && pm.data_frame) {
 		// Only write the payload.
 		peer->in_buffer.write_packet(arg->data, arg->data_length, nullptr);
 		pm.payload_size += arg->data_length;
@@ -751,6 +756,13 @@ void WSLPeer::poll() {
 			close(-1);
 			return;
 		}
+		if (wslay_event_get_queued_msg_count(wsl_ctx) > (uint32_t)max_queued_packets * 2) {
+			print_verbose("Websocket (wslay) outbound queue overflow, closing.");
+			wslay_event_context_free(wsl_ctx);
+			wsl_ctx = nullptr;
+			close(-1);
+			return;
+		}
 		if (wslay_event_get_close_sent(wsl_ctx)) {
 			if (wslay_event_get_close_received(wsl_ctx)) {
 				// Clean close.
@@ -824,7 +836,10 @@ Error WSLPeer::get_packet(const uint8_t **r_buffer, int &r_buffer_size) {
 
 	int read = 0;
 	uint8_t *rw = packet_buffer.ptrw();
-	in_buffer.read_packet(rw, packet_buffer.size(), &was_string, read);
+	Error err = in_buffer.read_packet(rw, packet_buffer.size(), &was_string, read);
+	if (err != OK) {
+		return err;
+	}
 
 	*r_buffer = rw;
 	r_buffer_size = read;

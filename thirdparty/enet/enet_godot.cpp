@@ -259,8 +259,13 @@ class ENetDTLSServer : public ENetGodotSocket {
 	Ref<DTLSServer> server;
 	Ref<UDPServer> udp_server;
 	HashMap<String, Ref<PacketPeerDTLS>> peers;
+	HashMap<String, uint64_t> handshaking;
+	uint32_t scan_offset = 0;
 	int last_service = 0;
 	IPAddress local_address;
+
+	static constexpr int MAX_HANDSHAKING = 128;
+	static constexpr uint64_t HANDSHAKE_TIMEOUT_MSEC = 10000;
 
 public:
 	ENetDTLSServer(ENetUDP *p_base, Ref<TLSOptions> p_options) {
@@ -322,34 +327,53 @@ public:
 
 	Error recvfrom(uint8_t *p_buffer, int p_len, int &r_read, IPAddress &r_ip, uint16_t &r_port) {
 		udp_server->poll();
-		// TODO limits? Maybe we can better enforce allowed connections!
+		const uint64_t now = OS::get_singleton()->get_ticks_msec();
 		if (udp_server->is_connection_available()) {
 			Ref<PacketPeerUDP> udp = udp_server->take_connection();
-			IPAddress peer_ip = udp->get_packet_address();
-			int peer_port = udp->get_packet_port();
-			Ref<PacketPeerDTLS> peer = server->take_connection(udp);
-			PacketPeerDTLS::Status status = peer->get_status();
-			if (status == PacketPeerDTLS::STATUS_HANDSHAKING || status == PacketPeerDTLS::STATUS_CONNECTED) {
-				String key = String(peer_ip) + ":" + itos(peer_port);
-				peers[key] = peer;
+			if (handshaking.size() < MAX_HANDSHAKING) {
+				IPAddress peer_ip = udp->get_packet_address();
+				int peer_port = udp->get_packet_port();
+				Ref<PacketPeerDTLS> peer = server->take_connection(udp);
+				PacketPeerDTLS::Status status = peer->get_status();
+				if (status == PacketPeerDTLS::STATUS_HANDSHAKING || status == PacketPeerDTLS::STATUS_CONNECTED) {
+					String key = String(peer_ip) + ":" + itos(peer_port);
+					peers[key] = peer;
+					if (status == PacketPeerDTLS::STATUS_HANDSHAKING) {
+						handshaking[key] = now;
+					}
+				}
 			}
 		}
 
 		List<String> remove;
 		Error err = ERR_BUSY;
-		// TODO this needs to be fair!
 
-		for (KeyValue<String, Ref<PacketPeerDTLS>> &E : peers) {
+		const uint32_t count = peers.size();
+		const uint32_t start = count ? scan_offset % count : 0;
+		HashMap<String, Ref<PacketPeerDTLS>>::Iterator it = peers.begin();
+		for (uint32_t i = 0; i < start; i++) {
+			++it;
+		}
+		for (uint32_t i = 0; i < count; i++, ++it) {
+			if (it == peers.end()) {
+				it = peers.begin();
+			}
+			KeyValue<String, Ref<PacketPeerDTLS>> &E = *it;
 			Ref<PacketPeerDTLS> peer = E.value;
 			peer->poll();
 
 			if (peer->get_status() == PacketPeerDTLS::STATUS_HANDSHAKING) {
+				const uint64_t *started = handshaking.getptr(E.key);
+				if (started && now - *started > HANDSHAKE_TIMEOUT_MSEC) {
+					remove.push_back(E.key);
+				}
 				continue;
 			} else if (peer->get_status() != PacketPeerDTLS::STATUS_CONNECTED) {
 				// Peer disconnected, removing it.
 				remove.push_back(E.key);
 				continue;
 			}
+			handshaking.erase(E.key);
 
 			if (peer->get_available_packet_count() > 0) {
 				const uint8_t *buffer;
@@ -368,6 +392,7 @@ public:
 				memcpy(p_buffer, buffer, r_read);
 				r_ip = s[0];
 				r_port = s[1].to_int();
+				scan_offset = start + i + 1;
 				break; // err = OK
 			}
 		}
@@ -375,6 +400,7 @@ public:
 		// Remove disconnected peers from map.
 		for (String &E : remove) {
 			peers.erase(E);
+			handshaking.erase(E);
 		}
 
 		return err; // OK, ERR_BUSY, or possibly an error.
@@ -389,6 +415,7 @@ public:
 			E.value->disconnect_from_peer();
 		}
 		peers.clear();
+		handshaking.clear();
 		udp_server->stop();
 		server->stop();
 		local_address.clear();
