@@ -34,6 +34,7 @@
 
 #include "tests/test_macros.h"
 
+#include "../multiplayer_spawner.h"
 #include "../multiplayer_synchronizer.h"
 #include "../scene_multiplayer.h"
 #include "../scene_replication_config.h"
@@ -70,6 +71,8 @@ public:
 	uint64_t packets_sent = 0;
 	bool drop_unreliable = false;
 	Vector<uint8_t> last_sent;
+	int capture_command = -1;
+	Vector<uint8_t> captured;
 
 	static void link(LoopbackMultiplayerPeer *p_a, LoopbackMultiplayerPeer *p_b) {
 		p_a->links[p_b->id] = p_b;
@@ -101,6 +104,9 @@ public:
 		const TransferMode mode = get_transfer_mode();
 		last_sent.resize(p_buffer_size);
 		memcpy(last_sent.ptrw(), p_buffer, p_buffer_size);
+		if (p_buffer_size > 0 && (p_buffer[0] & SceneMultiplayer::CMD_MASK) == capture_command) {
+			captured = last_sent;
+		}
 		for (KeyValue<int, LoopbackMultiplayerPeer *> &E : links) {
 			if (target > 0 && E.key != target) {
 				continue;
@@ -714,6 +720,77 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Malformed RPC arguments do not invo
 	world.endpoints[0].peer->deliver(world.endpoints[1].peer->id, packet.ptr(), packet.size(), MultiplayerPeer::TRANSFER_MODE_RELIABLE, 0);
 	world.poll();
 	CHECK(int(targets[0]->get_meta("k", 0)) == 7);
+}
+
+static int test_spawn_calls = 0;
+static Node *_test_spawn_node(const Variant &p_data) {
+	test_spawn_calls++;
+	return memnew(Node);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Spawn receive rejects replays, bad sizes and limit overflow") {
+	LoopbackWorld world(1);
+	world.poll();
+	test_spawn_calls = 0;
+	MultiplayerSpawner *spawners[2];
+	Node *containers[2];
+	for (int i = 0; i < 2; i++) {
+		containers[i] = memnew(Node);
+		containers[i]->set_name("Spawned");
+		world.endpoints[i].root->add_child(containers[i]);
+		spawners[i] = memnew(MultiplayerSpawner);
+		spawners[i]->set_name("Spawner");
+		spawners[i]->set_spawn_function(callable_mp_static(&_test_spawn_node));
+		containers[i]->add_child(spawners[i]);
+		spawners[i]->set_spawn_path(NodePath(".."));
+	}
+	spawners[1]->set_spawn_limit(2);
+	world.poll();
+
+	LoopbackMultiplayerPeer *server_peer = world.endpoints[0].peer.ptr();
+	LoopbackMultiplayerPeer *client_peer = world.endpoints[1].peer.ptr();
+	const int server_id = server_peer->id;
+	server_peer->capture_command = SceneMultiplayer::NETWORK_COMMAND_SPAWN;
+	Node *first = spawners[0]->spawn(0);
+	world.poll();
+	REQUIRE(server_peer->captured.size() > 18);
+	CHECK(containers[1]->get_child_count() == 2);
+	CHECK(test_spawn_calls == 2);
+
+	const Vector<uint8_t> packet = server_peer->captured;
+	Vector<uint8_t> renamed = packet;
+	const uint32_t name_end = 18 + decode_uint32(packet.ptr() + 10) * 4 + decode_uint32(packet.ptr() + 14);
+	REQUIRE(name_end <= uint32_t(packet.size()));
+	renamed.write[name_end - 1] = 'x';
+	ERR_PRINT_OFF;
+	client_peer->deliver(server_id, packet.ptr(), packet.size(), MultiplayerPeer::TRANSFER_MODE_RELIABLE, 0);
+	client_peer->deliver(server_id, renamed.ptr(), renamed.size(), MultiplayerPeer::TRANSFER_MODE_RELIABLE, 0);
+	world.poll();
+
+	Vector<uint8_t> wrapped = packet;
+	encode_uint32(0x40000000, wrapped.ptrw() + 10);
+	client_peer->deliver(server_id, wrapped.ptr(), wrapped.size(), MultiplayerPeer::TRANSFER_MODE_RELIABLE, 0);
+	world.poll();
+	ERR_PRINT_ON;
+	CHECK(containers[1]->get_child_count() == 2);
+	CHECK(test_spawn_calls == 2);
+
+	spawners[0]->spawn(0);
+	ERR_PRINT_OFF;
+	spawners[0]->spawn(0);
+	world.poll();
+	ERR_PRINT_ON;
+	CHECK(containers[1]->get_child_count() == 3);
+	CHECK(test_spawn_calls == 5);
+
+	containers[0]->remove_child(first);
+	memdelete(first);
+	world.poll();
+	CHECK(containers[1]->get_child_count() == 2);
+	spawners[0]->spawn(0);
+	world.poll();
+	CHECK(containers[1]->get_child_count() == 3);
+	CHECK(test_spawn_calls == 7);
 }
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Ping measures RTT and syncs network time") {

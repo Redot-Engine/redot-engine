@@ -153,6 +153,7 @@ private:
 	HashMap<int, PeerInfo> peers_info;
 	uint32_t last_net_id = 0;
 	HashMap<ObjectID, TrackedNode> tracked_nodes;
+	HashMap<ObjectID, uint32_t> remote_spawn_counts;
 	RBSet<ObjectID> spawned_nodes;
 	HashSet<ObjectID> sync_nodes;
 	/// @}

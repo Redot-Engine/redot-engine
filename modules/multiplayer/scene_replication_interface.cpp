@@ -72,6 +72,13 @@ void SceneReplicationInterface::_untrack(const ObjectID &p_id) {
 	}
 	uint32_t net_id = tracked_nodes[p_id].net_id;
 	uint32_t peer = tracked_nodes[p_id].remote_peer;
+	if (peer) {
+		const ObjectID spawner_id = tracked_nodes[p_id].spawner;
+		uint32_t *count = remote_spawn_counts.getptr(spawner_id);
+		if (count && --(*count) == 0) {
+			remote_spawn_counts.erase(spawner_id);
+		}
+	}
 	tracked_nodes.erase(p_id);
 	// If it was spawned by a remote, remove it from the received nodes.
 	if (peer && peers_info.has(peer)) {
@@ -132,6 +139,7 @@ void SceneReplicationInterface::on_reset() {
 	sync_state_cache.clear();
 	delta_state_cache.clear();
 	interpolating_syncs.clear();
+	remote_spawn_counts.clear();
 	rewound_syncs.clear();
 	input_senders.clear();
 	authority_net_ids.clear();
@@ -673,7 +681,8 @@ Error SceneReplicationInterface::on_spawn_receive(int p_from, const uint8_t *p_b
 	ofs += 4;
 	uint32_t name_len = decode_uint32(&p_buffer[ofs]);
 	ofs += 4;
-	ERR_FAIL_COND_V_MSG(name_len + (sync_len * 4) > uint32_t(p_buffer_len - ofs), ERR_INVALID_DATA, vformat("Invalid spawn packet size: %d, wants: %d", p_buffer_len, ofs + name_len + (sync_len * 4)));
+	const uint64_t wants = uint64_t(name_len) + uint64_t(sync_len) * 4;
+	ERR_FAIL_COND_V_MSG(wants > uint64_t(p_buffer_len - ofs), ERR_INVALID_DATA, vformat("Invalid spawn packet size: %d, wants: %d", p_buffer_len, uint64_t(ofs) + wants));
 	List<uint32_t> sync_ids;
 	for (uint32_t i = 0; i < sync_len; i++) {
 		sync_ids.push_back(decode_uint32(&p_buffer[ofs]));
@@ -690,6 +699,11 @@ Error SceneReplicationInterface::on_spawn_receive(int p_from, const uint8_t *p_b
 	Node *parent = spawner->get_node_or_null(spawner->get_spawn_path());
 	ERR_FAIL_NULL_V(parent, ERR_UNCONFIGURED);
 	ERR_FAIL_COND_V(parent->has_node(name), ERR_INVALID_DATA);
+	ERR_FAIL_COND_V(!peers_info.has(p_from), ERR_UNAVAILABLE);
+	ERR_FAIL_COND_V(peers_info[p_from].recv_nodes.has(net_id), ERR_ALREADY_IN_USE);
+	const ObjectID spawner_id = spawner->get_instance_id();
+	const uint32_t limit = spawner->get_spawn_limit();
+	ERR_FAIL_COND_V_MSG(limit && remote_spawn_counts.has(spawner_id) && remote_spawn_counts[spawner_id] >= limit, ERR_OUT_OF_MEMORY, "Spawn limit reached!");
 
 	Node *node = nullptr;
 	if (scene_id == MultiplayerSpawner::INVALID_ID) {
@@ -711,11 +725,10 @@ Error SceneReplicationInterface::on_spawn_receive(int p_from, const uint8_t *p_b
 	node->set_name(name);
 
 	// Add and track remote
-	ERR_FAIL_COND_V(!peers_info.has(p_from), ERR_UNAVAILABLE);
-	ERR_FAIL_COND_V(peers_info[p_from].recv_nodes.has(net_id), ERR_ALREADY_IN_USE);
 	ObjectID oid = node->get_instance_id();
 	TrackedNode &tobj = _track(oid);
-	tobj.spawner = spawner->get_instance_id();
+	tobj.spawner = spawner_id;
+	remote_spawn_counts[spawner_id]++;
 	tobj.net_id = net_id;
 	tobj.remote_peer = p_from;
 	peers_info[p_from].recv_nodes[net_id] = oid;
