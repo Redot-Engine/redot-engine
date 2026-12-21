@@ -5747,6 +5747,147 @@ String _fix_lambda_calls(const String &p_code) {
 	return code;
 }
 
+// Converts top-level and nested C# `enum` declarations into GDScript `enum`
+// blocks. The converter emits them before fields so member initializers can
+// reference enum values.
+String _convert_csharp_enums(const String &p_source) {
+	String masked = p_source;
+	bool in_string = false;
+	bool in_single = false;
+	bool in_comment = false;
+	for (int i = 0; i < p_source.length(); i++) {
+		const char32_t c = p_source[i];
+		if (in_comment) {
+			if (c == '\n') {
+				in_comment = false;
+				masked[i] = c;
+			} else {
+				masked[i] = ' ';
+			}
+			continue;
+		}
+		if (in_string || in_single) {
+			if (c == '\\' && i + 1 < p_source.length()) {
+				masked[i] = ' ';
+				masked[i + 1] = ' ';
+				i++;
+				continue;
+			}
+			if ((in_string && c == '"') || (in_single && c == '\'')) {
+				in_string = false;
+				in_single = false;
+			}
+			masked[i] = ' ';
+			continue;
+		}
+		if (c == '/' && i + 1 < p_source.length() && p_source[i + 1] == '/') {
+			in_comment = true;
+			masked[i] = ' ';
+			masked[i + 1] = ' ';
+			i++;
+		} else if (c == '"') {
+			in_string = true;
+			masked[i] = ' ';
+		} else if (c == '\'') {
+			in_single = true;
+			masked[i] = ' ';
+		}
+	}
+
+	String result;
+	int search = 0;
+	while (true) {
+		const int pos = masked.find("enum ", search);
+		if (pos == -1) {
+			break;
+		}
+		if (pos > 0 && _is_identifier_char(masked[pos - 1])) {
+			search = pos + 5;
+			continue;
+		}
+		int name_start = pos + 5;
+		while (name_start < masked.length() && (masked[name_start] == ' ' || masked[name_start] == '\t')) {
+			name_start++;
+		}
+		int name_end = name_start;
+		while (name_end < masked.length() && _is_identifier_char(masked[name_end])) {
+			name_end++;
+		}
+		const String name = masked.substr(name_start, name_end - name_start);
+		if (name.is_empty() || !name.is_valid_identifier()) {
+			search = pos + 5;
+			continue;
+		}
+		const int brace = masked.find("{", name_end);
+		if (brace == -1) {
+			break;
+		}
+		const String between = masked.substr(name_end, brace - name_end).strip_edges();
+		if (!between.is_empty() && !between.begins_with(":")) {
+			search = brace + 1;
+			continue;
+		}
+		const int close = _find_matching_brace_string(masked, brace);
+		if (close == -1) {
+			break;
+		}
+		String inner = p_source.substr(brace + 1, close - brace - 1);
+		// Strip comments inside the enum body.
+		String cleaned;
+		const Vector<String> lines = inner.split("\n");
+		for (int line_index = 0; line_index < lines.size(); line_index++) {
+			String line = lines[line_index];
+			const int line_comment = line.find("//");
+			if (line_comment != -1) {
+				line = line.substr(0, line_comment);
+			}
+			if (!cleaned.is_empty()) {
+				cleaned += "\n";
+			}
+			cleaned += line;
+		}
+		const Array entries = _split_top_level(cleaned, ',');
+		String values;
+		for (int entry_index = 0; entry_index < entries.size(); entry_index++) {
+			String entry = String(entries[entry_index]).strip_edges();
+			if (entry.begins_with("[")) {
+				const int attribute_close = entry.find("]");
+				if (attribute_close != -1) {
+					entry = entry.substr(attribute_close + 1).strip_edges();
+				}
+			}
+			if (entry.is_empty()) {
+				continue;
+			}
+			const int equals = entry.find("=");
+			const String entry_name = (equals == -1 ? entry : entry.substr(0, equals)).strip_edges();
+			if (!entry_name.is_valid_identifier()) {
+				continue;
+			}
+			String value = equals == -1 ? String() : entry.substr(equals + 1).strip_edges();
+			static const char *const casts[] = { "(int)", "(uint)", "(long)", "(ulong)", "(short)", "(ushort)", "(byte)", "(sbyte)" };
+			for (const char *cast : casts) {
+				if (value.begins_with(cast)) {
+					value = value.substr(String(cast).length()).strip_edges();
+					break;
+				}
+			}
+			if (!values.is_empty()) {
+				values += ", ";
+			}
+			values += entry_name;
+			if (!value.is_empty()) {
+				values += " = " + value;
+			}
+		}
+		if (!values.is_empty()) {
+			result += vformat("enum %s { %s }\n", name, values);
+		}
+		search = close + 1;
+	}
+	return result;
+}
+
 String _declare_unknown_symbols(const String &p_code) {
 	// Mask strings and comments while keeping length and newlines aligned.
 	String masked = p_code;
@@ -5831,6 +5972,26 @@ String _declare_unknown_symbols(const String &p_code) {
 		}
 		if (is_declarator && t + 1 < tokens.size()) {
 			declared.insert(tokens[t + 1].text);
+			if (text == "enum") {
+				// Enum members are declared inside the following braces.
+				const int brace = masked.find("{", tokens[t + 1].end);
+				const int close = brace != -1 ? _find_matching_brace_string(masked, brace) : -1;
+				if (close != -1) {
+					int scan = brace + 1;
+					while (scan < close) {
+						if (_is_identifier_start(masked[scan])) {
+							int end = scan;
+							while (end < close && _is_identifier_char(masked[end])) {
+								end++;
+							}
+							declared.insert(masked.substr(scan, end - scan));
+							scan = end;
+						} else {
+							scan++;
+						}
+					}
+				}
+			}
 		}
 		// Parameters of functions and lambdas: identifiers inside the directly
 		// following parenthesised list.
@@ -6010,11 +6171,20 @@ String _declare_unknown_symbols(const String &p_code) {
 
 	String code = p_code;
 	if (!declarations.is_empty()) {
-		const int first_func = code.find("\nfunc ");
-		if (first_func == -1) {
+		// Declare stand-ins before fields so field initializers can reference
+		// them; insert right before the first field if there is one.
+		int insert_pos = code.find("\n@export ");
+		const int var_pos = code.find("\nvar ");
+		if (insert_pos == -1 || (var_pos != -1 && var_pos < insert_pos)) {
+			insert_pos = var_pos;
+		}
+		if (insert_pos == -1) {
+			insert_pos = code.find("\nfunc ");
+		}
+		if (insert_pos == -1) {
 			code += declarations;
 		} else {
-			code = code.substr(0, first_func + 1) + declarations + code.substr(first_func + 1);
+			code = code.substr(0, insert_pos + 1) + declarations + code.substr(insert_pos + 1);
 		}
 	}
 	if (!stub_methods.is_empty()) {
@@ -6301,6 +6471,10 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 	code += vformat("extends %s\n", base_type);
 	if (class_name.is_valid_identifier() && !class_name.is_empty()) {
 		code += vformat("class_name %s\n", class_name);
+	}
+	const String enum_declarations = _convert_csharp_enums(source);
+	if (!enum_declarations.is_empty()) {
+		code += enum_declarations;
 	}
 	code += "\n";
 

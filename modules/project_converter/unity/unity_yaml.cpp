@@ -518,9 +518,11 @@ Variant UnityYaml::parse_scalar(const String &p_text) {
 	}
 	// Unity file IDs are 64-bit values that routinely have 19 digits. Parsing
 	// them as a float first would silently round the ID and break every
-	// reference to that object, so parse integers before floats without a
-	// length limit.
-	if (text.is_valid_int()) {
+	// reference to that object, so parse integers before floats. Only accept
+	// values that actually fit in a signed 64-bit integer; longer digit runs
+	// (serialized GUID strings, for example) must stay as text.
+	const bool negative = text.begins_with("-");
+	if (text.is_valid_int() && text.length() <= (negative ? 20 : 19)) {
 		return text.to_int();
 	}
 	if (text.is_valid_float()) {

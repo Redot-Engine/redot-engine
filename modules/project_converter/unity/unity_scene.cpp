@@ -224,7 +224,10 @@ Quaternion _unity_rotation(const Dictionary &p_body, const String &p_key) {
 	Quaternion value = UnityYaml::get_quaternion(p_body, p_key, Quaternion());
 	value.y = -value.y;
 	value.z = -value.z;
-	return value;
+	if (value.length_squared() < 0.000001 || !Math::is_finite(value.length_squared())) {
+		return Quaternion();
+	}
+	return value.normalized();
 }
 
 Quaternion _local_flip() {
@@ -1491,9 +1494,20 @@ private:
 		if (!guid.is_empty() && ctx.project.is_valid()) {
 			const String path = ctx.project->get_path_for_guid(guid);
 			if (!path.is_empty()) {
-				const Ref<Resource> resource = ResourceLoader::load(ctx.project->localize(path));
-				if (resource.is_valid() && Object::cast_to<Texture2D>(resource.ptr())) {
-					sprite->set_texture(resource);
+				Ref<Texture2D> texture;
+				if (ctx.options.direct_open) {
+					const Ref<Resource> resource = ResourceLoader::load(ctx.project->localize(path));
+					if (resource.is_valid() && Object::cast_to<Texture2D>(resource.ptr())) {
+						texture = resource;
+					}
+				} else {
+					const Variant loaded = _load_asset_reference(ctx, guid);
+					if (loaded.get_type() == Variant::OBJECT) {
+						texture = loaded;
+					}
+				}
+				if (texture.is_valid()) {
+					sprite->set_texture(texture);
 				}
 			}
 		}
@@ -1743,6 +1757,11 @@ private:
 			return;
 		}
 		const Array modifications = modifications_value;
+		// Rotation components arrive one axis at a time. Applying `w = 0`
+		// before `y = 1` would briefly create a zero quaternion, so collect
+		// them per node and commit a normalized rotation once all axes are in.
+		HashMap<Node *, Quaternion> pending_rotations;
+		Vector<Node *> rotation_nodes;
 		for (int i = 0; i < modifications.size(); i++) {
 			if (modifications[i].get_type() != Variant::DICTIONARY) {
 				continue;
@@ -1798,7 +1817,11 @@ private:
 			} else if (property.begins_with("m_LocalRotation.")) {
 				Node3D *node_3d = Object::cast_to<Node3D>(node);
 				if (node_3d) {
-					Quaternion rotation = node_3d->get_quaternion();
+					if (!pending_rotations.has(node)) {
+						pending_rotations[node] = node_3d->get_transform().basis.get_rotation_quaternion();
+						rotation_nodes.push_back(node);
+					}
+					Quaternion rotation = pending_rotations[node];
 					const String axis = property.substr(property.length() - 1);
 					double component = value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT ? (double)value : String(value).to_float();
 					if (axis == "y" || axis == "z") {
@@ -1813,7 +1836,7 @@ private:
 					} else if (axis == "w") {
 						rotation.w = component;
 					}
-					node_3d->set_quaternion(rotation);
+					pending_rotations[node] = rotation;
 				}
 			} else if (property.begins_with("m_Materials.Array.data[")) {
 				MeshInstance3D *mesh_instance = Object::cast_to<MeshInstance3D>(node);
@@ -1828,6 +1851,20 @@ private:
 					}
 				}
 			}
+		}
+		for (int i = 0; i < rotation_nodes.size(); i++) {
+			Node *node = rotation_nodes[i];
+			Node3D *node_3d = Object::cast_to<Node3D>(node);
+			if (!node_3d) {
+				continue;
+			}
+			Quaternion rotation = pending_rotations[node];
+			if (!Math::is_finite(rotation.length_squared()) || rotation.length_squared() < 0.000001) {
+				rotation = Quaternion();
+			} else {
+				rotation = rotation.normalized();
+			}
+			node_3d->set_quaternion(rotation);
 		}
 	}
 };
