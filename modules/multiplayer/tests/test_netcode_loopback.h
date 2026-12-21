@@ -69,6 +69,7 @@ public:
 	uint64_t bytes_sent = 0;
 	uint64_t packets_sent = 0;
 	bool drop_unreliable = false;
+	Vector<uint8_t> last_sent;
 
 	static void link(LoopbackMultiplayerPeer *p_a, LoopbackMultiplayerPeer *p_b) {
 		p_a->links[p_b->id] = p_b;
@@ -98,6 +99,8 @@ public:
 	}
 	virtual Error put_packet(const uint8_t *p_buffer, int p_buffer_size) override {
 		const TransferMode mode = get_transfer_mode();
+		last_sent.resize(p_buffer_size);
+		memcpy(last_sent.ptrw(), p_buffer, p_buffer_size);
 		for (KeyValue<int, LoopbackMultiplayerPeer *> &E : links) {
 			if (target > 0 && E.key != target) {
 				continue;
@@ -677,6 +680,40 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Client prediction reconciles with s
 	CHECK_MESSAGE(client->get_position() == Vector3(submitted, 7, 0), "Server corrections must reach the predicted client.");
 	CHECK(client_sync->get_unacknowledged_input_count() == 0);
 	CHECK(harness.replays > 0);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Malformed RPC arguments do not invoke the method") {
+	LoopbackWorld world(1);
+	world.poll();
+	Dictionary rpc_cfg;
+	rpc_cfg["rpc_mode"] = MultiplayerAPI::RPC_MODE_ANY_PEER;
+	Node *targets[2];
+	for (int i = 0; i < 2; i++) {
+		targets[i] = memnew(Node);
+		targets[i]->set_name("Target");
+		targets[i]->rpc_config("set_meta", rpc_cfg);
+		world.endpoints[i].root->add_child(targets[i]);
+	}
+	world.poll();
+	targets[1]->rpc_id(1, "set_meta", "k", 1);
+	world.poll();
+	CHECK(int(targets[0]->get_meta("k", 0)) == 1);
+
+	targets[1]->rpc_id(1, "set_meta", "k", 7);
+	const Vector<uint8_t> packet = world.endpoints[1].peer->last_sent;
+	world.poll();
+	CHECK(int(targets[0]->get_meta("k", 0)) == 7);
+
+	targets[0]->set_meta("k", 5);
+	ERR_PRINT_OFF;
+	world.endpoints[0].peer->deliver(world.endpoints[1].peer->id, packet.ptr(), packet.size() - 1, MultiplayerPeer::TRANSFER_MODE_RELIABLE, 0);
+	world.poll();
+	ERR_PRINT_ON;
+	CHECK(int(targets[0]->get_meta("k", 0)) == 5);
+
+	world.endpoints[0].peer->deliver(world.endpoints[1].peer->id, packet.ptr(), packet.size(), MultiplayerPeer::TRANSFER_MODE_RELIABLE, 0);
+	world.poll();
+	CHECK(int(targets[0]->get_meta("k", 0)) == 7);
 }
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Ping measures RTT and syncs network time") {
