@@ -588,6 +588,9 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 				}
 				parent->add_child(new_node);
 				new_node->set_owner(root);
+				// If the parent lives inside an instantiated sub-scene, mark its
+				// instance roots editable so the added node survives the re-pack.
+				_mark_instance_roots_editable(parent, root);
 				should_save = true;
 				result.add_text("Added node '" + new_node->get_name() + "' to '" + parent_path + "'");
 			}
