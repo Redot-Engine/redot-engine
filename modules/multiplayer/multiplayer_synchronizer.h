@@ -52,6 +52,11 @@ public:
 		VISIBILITY_PROCESS_NONE,
 	};
 
+	struct InputEntry {
+		uint32_t seq = 0;
+		Variant input;
+	};
+
 private:
 	struct Snapshot {
 		double time_ms = 0;
@@ -88,6 +93,21 @@ private:
 	int64_t sender_time_ms = 0;
 	uint32_t last_sender_ms = 0;
 	bool sender_clock_valid = false;
+	double view_time_ms = -1;
+
+	LocalVector<Snapshot> lag_history;
+	double lag_window_ms = 0;
+	Vector<Variant> rewind_saved;
+	bool rewound = false;
+
+	int input_authority = 0;
+	LocalVector<InputEntry> pending_inputs;
+	uint32_t next_input_seq = 1;
+	uint32_t input_net_id = 0;
+	bool inputs_dirty = false;
+	LocalVector<InputEntry> input_queue;
+	uint32_t last_received_input = 0;
+	uint32_t last_processed_input = 0;
 
 	real_t relevancy_radius = 0;
 	float replication_priority = 1.0;
@@ -116,6 +136,33 @@ public:
 	Error apply_sync_state(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, bool p_has_time, uint32_t p_sender_ms, uint64_t p_local_usec);
 	bool process_interpolation(uint64_t p_local_usec);
 	void reset_interpolation();
+	double get_view_time() const;
+
+	void record_lag_history(uint64_t p_usec, double p_window);
+	void clear_lag_history();
+	bool rewind(double p_time);
+	void restore();
+	bool is_rewound() const { return rewound; }
+
+	static constexpr int MAX_PENDING_INPUTS = 256;
+	static constexpr int MAX_QUEUED_INPUTS = 64;
+
+	void set_input_authority(int p_peer);
+	int get_input_authority() const { return input_authority; }
+	bool is_input_authority() const;
+	int submit_input(const Variant &p_input);
+	Variant pop_input();
+	int get_pending_input_count() const { return input_queue.size(); }
+	int get_unacknowledged_input_count() const { return pending_inputs.size(); }
+	void clear_inputs();
+
+	const LocalVector<InputEntry> &get_pending_inputs() const { return pending_inputs; }
+	bool take_inputs_dirty();
+	uint32_t get_input_net_id() const { return input_net_id; }
+	void set_input_net_id(uint32_t p_id) { input_net_id = p_id; }
+	void queue_input(uint32_t p_seq, const Variant &p_input);
+	uint32_t get_last_processed_input() const { return last_processed_input; }
+	Error reconcile(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, uint32_t p_ack);
 	void set_interpolation_delay(double p_delay);
 	double get_interpolation_delay() const;
 

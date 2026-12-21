@@ -522,6 +522,163 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Ranged precision works with sync de
 	}
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Lag compensation rewinds to what the client sees") {
+	LoopbackWorld world(1);
+	SceneMultiplayer *server_mp = world.endpoints[0].mp.ptr();
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	cfg->property_set_interpolation(NodePath(".:position"), SceneReplicationConfig::INTERPOLATION_LINEAR);
+	Node3D *server[2] = { world.add_synced(0, "A", cfg), world.add_synced(0, "B", cfg) };
+	Node3D *client[2] = { world.add_synced(1, "A", cfg), world.add_synced(1, "B", cfg) };
+	MultiplayerSynchronizer *client_sync = Object::cast_to<MultiplayerSynchronizer>(client[0]->get_node(NodePath("Sync")));
+	Object::cast_to<MultiplayerSynchronizer>(client[1]->get_node(NodePath("Sync")))->set_interpolation_delay(0.05);
+	client_sync->set_interpolation_delay(0.05);
+	CHECK(server_mp->rewind(0) == 0);
+	server_mp->set_lag_compensation_window(0.2);
+	CHECK(client_sync->get_view_time() < 0);
+
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	auto pos_at = [start]() {
+		return Vector3((OS::get_singleton()->get_ticks_usec() - start) / 10000.0, 0, 0);
+	};
+	while (OS::get_singleton()->get_ticks_usec() - start < 400000) {
+		server[0]->set_position(pos_at());
+		server[1]->set_position(-pos_at());
+		world.poll(1);
+		OS::get_singleton()->delay_usec(3000);
+	}
+	const Vector3 live[2] = { server[0]->get_position(), server[1]->get_position() };
+
+	const double view = client_sync->get_view_time();
+	const Vector3 seen[2] = { client[0]->get_position(), client[1]->get_position() };
+	REQUIRE(view > 0);
+	CHECK(server_mp->rewind(view) == 2);
+	CHECK_MESSAGE(server[0]->get_position().distance_to(seen[0]) < 0.1, vformat("Rewound %s, client saw %s.", server[0]->get_position(), seen[0]));
+	CHECK_MESSAGE(server[1]->get_position().distance_to(seen[1]) < 0.1, vformat("Rewound %s, client saw %s.", server[1]->get_position(), seen[1]));
+	CHECK(server[0]->get_position().x < live[0].x - 2);
+	server_mp->restore();
+	CHECK(server[0]->get_position() == live[0]);
+	CHECK(server[1]->get_position() == live[1]);
+
+	Array exclude;
+	exclude.push_back(server[1]);
+	CHECK(server_mp->rewind(view, exclude) == 1);
+	CHECK(server[1]->get_position() == live[1]);
+	server_mp->restore();
+
+	const double now = server_mp->get_network_time();
+	server_mp->rewind(now - 0.2);
+	const Vector3 oldest = server[0]->get_position();
+	server_mp->rewind(now - 30);
+	CHECK_MESSAGE(server[0]->get_position().distance_to(oldest) < 0.5, "Rewind must clamp to the window.");
+	CHECK(server[0]->get_position().x > live[0].x - 22);
+	server_mp->rewind(now + 30);
+	CHECK(server[0]->get_position().distance_to(live[0]) < 0.5);
+	server_mp->restore();
+	CHECK(server[0]->get_position() == live[0]);
+
+	CHECK(world.endpoints[1].mp->rewind(view) == 0);
+
+	server_mp->rewind(view);
+	ERR_PRINT_OFF;
+	world.poll(1);
+	ERR_PRINT_ON;
+	CHECK_MESSAGE(server[0]->get_position() == live[0], "Forgotten restore must be undone at the next tick.");
+
+	server_mp->set_lag_compensation_window(0);
+	CHECK(server_mp->rewind(view) == 0);
+}
+
+struct PredictionHarness : public Object {
+	Node3D *node = nullptr;
+	int replays = 0;
+	void replay(const Variant &p_input) {
+		node->set_position(node->get_position() + Vector3(p_input, 0, 0));
+		replays++;
+	}
+};
+
+static MultiplayerSynchronizer *_sync_of(Node *p_node) {
+	return Object::cast_to<MultiplayerSynchronizer>(p_node->get_node(NodePath("Sync")));
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Client prediction reconciles with server state") {
+	bool compress = false;
+	SUBCASE("Plain sync") {}
+	SUBCASE("Delta compression") {
+		compress = true;
+	}
+	LoopbackWorld world(2);
+	world.endpoints[0].mp->set_sync_delta_compression(compress);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const int client_id = world.endpoints[1].peer->id;
+	const int other_id = world.endpoints[2].peer->id;
+	Node3D *server = world.add_synced(0, "Player", cfg);
+	Node3D *client = world.add_synced(1, "Player", cfg);
+	Node3D *other = world.add_synced(2, "Player", cfg);
+	MultiplayerSynchronizer *server_sync = _sync_of(server);
+	MultiplayerSynchronizer *client_sync = _sync_of(client);
+	MultiplayerSynchronizer *other_sync = _sync_of(other);
+	server_sync->set_input_authority(client_id);
+	client_sync->set_input_authority(client_id);
+	other_sync->set_input_authority(other_id);
+	PredictionHarness harness;
+	harness.node = client;
+	client_sync->connect("replay_input", callable_mp(&harness, &PredictionHarness::replay));
+	world.poll();
+
+	CHECK_FALSE(server_sync->is_input_authority());
+	CHECK(client_sync->is_input_authority());
+	ERR_PRINT_OFF;
+	CHECK(server_sync->submit_input(1.0) == 0);
+	ERR_PRINT_ON;
+	CHECK(server_sync->pop_input().get_type() == Variant::NIL);
+
+	uint32_t rng = 4242;
+	auto next = [&rng]() {
+		rng = rng * 1664525u + 1013904223u;
+		return rng >> 8;
+	};
+	int submitted = 0;
+	int processed = 0;
+	for (int t = 0; t < 300; t++) {
+		const bool lossy = t >= 100 && t < 200;
+		world.endpoints[0].peer->drop_unreliable = lossy && next() % 4 == 0;
+		world.endpoints[1].peer->drop_unreliable = lossy && next() % 4 == 0;
+
+		CHECK(client_sync->submit_input(1.0) == submitted + 1);
+		client->set_position(client->get_position() + Vector3(1, 0, 0));
+		submitted++;
+		other_sync->submit_input(1000.0);
+
+		const Variant input = server_sync->pop_input();
+		if (input.get_type() != Variant::NIL) {
+			server->set_position(server->get_position() + Vector3(input, 0, 0));
+			processed++;
+		}
+		if (t == 250) {
+			server->set_position(server->get_position() + Vector3(0, 7, 0));
+		}
+		world.poll(1);
+		if (t < 250) {
+			CHECK_MESSAGE(client->get_position().x == submitted, vformat("Tick %d: predicted %f, submitted %d.", t, client->get_position().x, submitted));
+		}
+	}
+	world.endpoints[0].peer->drop_unreliable = false;
+	world.endpoints[1].peer->drop_unreliable = false;
+	world.poll(1);
+	CHECK(server_sync->get_pending_input_count() <= 8);
+	while (server_sync->pop_input().get_type() != Variant::NIL) {
+		server->set_position(server->get_position() + Vector3(1, 0, 0));
+		processed++;
+	}
+	world.poll(3);
+	CHECK_MESSAGE(processed == submitted, "Redundant sends must survive loss.");
+	CHECK_MESSAGE(server->get_position().x == submitted, "Inputs from a peer that is not the input authority must be ignored.");
+	CHECK_MESSAGE(client->get_position() == Vector3(submitted, 7, 0), "Server corrections must reach the predicted client.");
+	CHECK(client_sync->get_unacknowledged_input_count() == 0);
+	CHECK(harness.replays > 0);
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Ping measures RTT and syncs network time") {
 	LoopbackWorld world(2);
 	world.poll(4);

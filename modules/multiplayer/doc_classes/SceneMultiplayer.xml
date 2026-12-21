@@ -73,6 +73,30 @@
 				Returns [code]true[/code] if [method get_network_time] is reliable: always on the server, and on clients after the first ping round trip.
 			</description>
 		</method>
+		<method name="restore">
+			<return type="void" />
+			<description>
+				Restores every synchronizer rewound by [method rewind]. If not called, synchronizers are restored at the next network tick with a warning.
+			</description>
+		</method>
+		<method name="rewind">
+			<return type="int" />
+			<param index="0" name="time" type="float" />
+			<param index="1" name="exclude" type="Array" default="[]" />
+			<description>
+				Rewinds every [MultiplayerSynchronizer] this peer has authority over to its recorded state at the given network [param time] (see [method MultiplayerSynchronizer.rewind]), skipping synchronizers or root nodes listed in [param exclude]. Returns the number of synchronizers rewound. Use this for server-side lag compensation:
+				[codeblock]
+				@rpc("any_peer")
+				func fire(view_time: float, origin: Vector3, direction: Vector3):
+				var mp := multiplayer as SceneMultiplayer
+				mp.rewind(view_time, [shooter])
+				var hit = get_world_3d().direct_space_state.intersect_ray(
+				PhysicsRayQueryParameters3D.create(origin, origin + direction * 100.0))
+				mp.restore()
+				[/codeblock]
+				The client gets [param view_time] from [method MultiplayerSynchronizer.get_view_time].
+			</description>
+		</method>
 		<method name="send_auth">
 			<return type="int" enum="Error" />
 			<param index="0" name="id" type="int" />
@@ -110,6 +134,9 @@
 		</member>
 		<member name="auth_timeout" type="float" setter="set_auth_timeout" getter="get_auth_timeout" default="3.0">
 			If set to a value greater than [code]0.0[/code], the maximum duration in seconds peers can stay in the authenticating state, after which the authentication will automatically fail. See the [signal peer_authenticating] and [signal peer_authentication_failed] signals.
+		</member>
+		<member name="lag_compensation_window" type="float" setter="set_lag_compensation_window" getter="get_lag_compensation_window" default="0.0">
+			How far back in time, in seconds, [method rewind] can go. When greater than [code]0[/code], each [MultiplayerSynchronizer] this peer has authority over records its synchronized properties every time they are sent. Requests older than this are clamped, which also limits how far a client can rewind the server. [code]0[/code] disables recording.
 		</member>
 		<member name="max_delta_packet_size" type="int" setter="set_max_delta_packet_size" getter="get_max_delta_packet_size" default="65535">
 			Maximum size of each delta packet. Higher values increase the chance of receiving full updates in a single frame, but also the chance of causing networking congestion (higher latency, disconnections). See [MultiplayerSynchronizer].

@@ -779,6 +779,33 @@ bool SceneMultiplayer::is_sync_delta_compression_enabled() const {
 	return replicator->is_sync_delta_compression_enabled();
 }
 
+void SceneMultiplayer::set_lag_compensation_window(double p_seconds) {
+	replicator->set_lag_compensation_window(p_seconds);
+}
+
+double SceneMultiplayer::get_lag_compensation_window() const {
+	return replicator->get_lag_compensation_window();
+}
+
+int SceneMultiplayer::rewind(double p_time, const Array &p_exclude) {
+	HashSet<ObjectID> exclude;
+	for (const Variant &v : p_exclude) {
+		const Object *obj = v.get_validated_object();
+		if (obj) {
+			exclude.insert(obj->get_instance_id());
+		}
+	}
+	return replicator->rewind(p_time, exclude);
+}
+
+void SceneMultiplayer::restore() {
+	replicator->restore();
+}
+
+void SceneMultiplayer::notify_input_submitted(MultiplayerSynchronizer *p_sync) {
+	replicator->notify_input_submitted(p_sync);
+}
+
 void SceneMultiplayer::set_max_delta_packet_size(int p_size) {
 	replicator->set_max_delta_packet_size(p_size);
 }
@@ -817,6 +844,10 @@ void SceneMultiplayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_sync_bandwidth_limit", "bytes_per_second"), &SceneMultiplayer::set_sync_bandwidth_limit);
 	ClassDB::bind_method(D_METHOD("set_sync_delta_compression", "enabled"), &SceneMultiplayer::set_sync_delta_compression);
 	ClassDB::bind_method(D_METHOD("is_sync_delta_compression_enabled"), &SceneMultiplayer::is_sync_delta_compression_enabled);
+	ClassDB::bind_method(D_METHOD("set_lag_compensation_window", "seconds"), &SceneMultiplayer::set_lag_compensation_window);
+	ClassDB::bind_method(D_METHOD("get_lag_compensation_window"), &SceneMultiplayer::get_lag_compensation_window);
+	ClassDB::bind_method(D_METHOD("rewind", "time", "exclude"), &SceneMultiplayer::rewind, DEFVAL(Array()));
+	ClassDB::bind_method(D_METHOD("restore"), &SceneMultiplayer::restore);
 	ClassDB::bind_method(D_METHOD("get_max_delta_packet_size"), &SceneMultiplayer::get_max_delta_packet_size);
 	ClassDB::bind_method(D_METHOD("set_max_delta_packet_size", "size"), &SceneMultiplayer::set_max_delta_packet_size);
 
@@ -838,6 +869,7 @@ void SceneMultiplayer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_sync_packet_size"), "set_max_sync_packet_size", "get_max_sync_packet_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "sync_bandwidth_limit", PROPERTY_HINT_RANGE, "0,10000000,1,or_greater,suffix:B/s"), "set_sync_bandwidth_limit", "get_sync_bandwidth_limit");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sync_delta_compression"), "set_sync_delta_compression", "is_sync_delta_compression_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lag_compensation_window", PROPERTY_HINT_RANGE, "0,2,0.01,or_greater,suffix:s"), "set_lag_compensation_window", "get_lag_compensation_window");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_delta_packet_size"), "set_max_delta_packet_size", "get_max_delta_packet_size");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ping_interval", PROPERTY_HINT_RANGE, "0,10,0.01,or_greater,suffix:s"), "set_ping_interval", "get_ping_interval");
 

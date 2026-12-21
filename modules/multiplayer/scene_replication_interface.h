@@ -188,6 +188,10 @@ private:
 	HashMap<ObjectID, EncodedState> sync_state_cache;
 	HashMap<ObjectID, EncodedState> delta_state_cache;
 	HashSet<ObjectID> interpolating_syncs;
+	HashSet<ObjectID> input_senders;
+	HashMap<uint32_t, ObjectID> authority_net_ids;
+	double lag_compensation_window = 0;
+	LocalVector<ObjectID> rewound_syncs;
 	int sync_mtu = 1350; ///< Highly dependent on underlying protocol.
 	int delta_mtu = 65535;
 	/// @}
@@ -217,6 +221,8 @@ private:
 	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len);
 	Error _make_despawn_packet(Node *p_node, int &r_len);
 	Error _send_raw(const uint8_t *p_buffer, int p_size, int p_peer, bool p_reliable);
+	void _send_inputs();
+	Error _on_sync_input(int p_from, const uint8_t *p_buffer, int p_buffer_len);
 
 	void _visibility_changed(int p_peer, ObjectID p_oid);
 	Error _update_sync_visibility(int p_peer, MultiplayerSynchronizer *p_sync);
@@ -257,6 +263,12 @@ public:
 	int get_sync_bandwidth_limit() const;
 	void set_sync_delta_compression(bool p_enabled);
 	bool is_sync_delta_compression_enabled() const;
+
+	void set_lag_compensation_window(double p_seconds);
+	double get_lag_compensation_window() const;
+	int rewind(double p_time, const HashSet<ObjectID> &p_exclude);
+	void restore();
+	void notify_input_submitted(MultiplayerSynchronizer *p_sync);
 
 	void set_max_delta_packet_size(int p_size);
 	int get_max_delta_packet_size() const;

@@ -227,6 +227,11 @@ public:
 	int get_sync_bandwidth_limit() const;
 	void set_sync_delta_compression(bool p_enabled);
 	bool is_sync_delta_compression_enabled() const;
+	void set_lag_compensation_window(double p_seconds);
+	double get_lag_compensation_window() const;
+	int rewind(double p_time, const Array &p_exclude = Array());
+	void restore();
+	void notify_input_submitted(MultiplayerSynchronizer *p_sync);
 
 	void set_max_delta_packet_size(int p_size);
 	int get_max_delta_packet_size() const;
