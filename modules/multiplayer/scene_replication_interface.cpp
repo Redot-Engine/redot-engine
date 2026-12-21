@@ -1246,7 +1246,7 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 	const LocalVector<ObjectID> &order = limited ? _prioritize_syncs(p_peer, *info, p_synchronizers, p_usec) : p_synchronizers;
 	const bool use_delta = sync_delta_compression;
 	const uint32_t tick = uint32_t(network_tick);
-	MAKE_ROOM(/* header */ 13 + /* element */ 4 + 4 + sync_mtu);
+	MAKE_ROOM(/* header */ 13 + /* element */ 4 + 4 + 6 + sync_mtu);
 	uint8_t *ptr = packet_cache.ptrw();
 	ptr[0] = SceneMultiplayer::NETWORK_COMMAND_SYNC | (1 << SceneMultiplayer::CMD_FLAG_1_SHIFT);
 	int ofs = 1;
@@ -1304,7 +1304,7 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 			}
 		}
 		const bool with_ack = sync->get_input_authority() == p_peer;
-		if (ofs + 4 + 4 + 5 + size > sync_mtu) {
+		if (ofs + 4 + 4 + 6 + size > sync_mtu) {
 			// Send what we got, and reset write.
 			_send_raw(packet_cache.ptr(), ofs, p_peer, false);
 			ofs = header_size;
@@ -1326,6 +1326,7 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 			}
 			if (with_ack) {
 				ofs += _encode_varint(sync->get_last_processed_input(), &ptr[ofs]);
+				ptr[ofs++] = uint8_t(sync->take_input_buffer_report());
 			}
 			memcpy(&ptr[ofs], payload, size);
 			ofs += size;
@@ -1551,10 +1552,13 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 			size &= 0x7FFFFFFF;
 		}
 		uint32_t input_ack = 0;
+		int8_t buffer_report = 0;
 		if (has_ack) {
 			const int len = _decode_varint(&p_buffer[ofs], p_buffer_len - ofs, input_ack);
 			ERR_FAIL_COND_V(len == 0, ERR_INVALID_DATA);
 			ofs += len;
+			ERR_FAIL_COND_V(ofs >= p_buffer_len, ERR_INVALID_DATA);
+			buffer_report = int8_t(p_buffer[ofs++]);
 		}
 		ERR_FAIL_COND_V(size > uint32_t(p_buffer_len - ofs), ERR_INVALID_DATA);
 		ERR_FAIL_COND_V(is_delta_entry && (!has_seq || size < 1), ERR_INVALID_DATA);
@@ -1651,6 +1655,9 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 		const bool predicted = sync->get_input_authority() != 0 && sync->get_input_authority() == multiplayer->get_unique_id();
 		if (predicted) {
 			sync->set_input_net_id(net_id);
+			if (has_ack) {
+				sync->receive_input_buffer_report(buffer_report);
+			}
 			err = sync->reconcile(props, node, vars, input_ack, local_usec);
 			if (err == OK && sync->is_correcting()) {
 				correcting_syncs.insert(sync->get_instance_id());

@@ -114,6 +114,11 @@ private:
 	int input_window_pops = 0;
 	int input_window_min = INT_MAX;
 	bool input_window_starved = false;
+	float input_report_sum = 0;
+	int input_report_count = 0;
+	int8_t input_report = 0;
+	float input_buffer_offset = 0;
+	float input_time_integral = 0;
 
 	double correction_smoothing = 0;
 	real_t correction_snap_distance = 0;
@@ -169,6 +174,7 @@ public:
 	static constexpr int MAX_QUEUED_INPUTS = 64;
 	static constexpr int MAX_INPUT_BUFFER_TARGET = 16;
 	static constexpr int INPUT_BUFFER_WINDOW = 64;
+	static constexpr float INPUT_BUFFER_SETPOINT = 0.5f;
 
 	void set_input_authority(int p_peer);
 	int get_input_authority() const { return input_authority; }
@@ -179,6 +185,10 @@ public:
 	void set_adaptive_input_buffer(bool p_enabled);
 	bool is_adaptive_input_buffer() const { return adaptive_input_buffer; }
 	int get_input_buffer_target() const { return input_buffer_target; }
+	int8_t take_input_buffer_report();
+	void receive_input_buffer_report(int8_t p_report);
+	float get_input_buffer_offset() const { return input_buffer_offset; }
+	float get_input_time_scale() const;
 	int get_unacknowledged_input_count() const { return pending_inputs.size(); }
 	void clear_inputs();
 

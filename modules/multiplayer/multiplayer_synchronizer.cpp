@@ -592,6 +592,8 @@ int MultiplayerSynchronizer::submit_input(const Variant &p_input) {
 }
 
 Variant MultiplayerSynchronizer::pop_input() {
+	input_report_sum += float(input_queue.size()) - float(adaptive_input_buffer ? input_buffer_target : 1);
+	input_report_count++;
 	if (adaptive_input_buffer) {
 		const int depth = input_queue.size();
 		if (depth == 0 && !input_refilling) {
@@ -641,6 +643,29 @@ void MultiplayerSynchronizer::clear_inputs() {
 	input_window_pops = 0;
 	input_window_min = INT_MAX;
 	input_window_starved = false;
+	input_report_sum = 0;
+	input_report_count = 0;
+	input_report = 0;
+	input_buffer_offset = 0;
+	input_time_integral = 0;
+}
+
+int8_t MultiplayerSynchronizer::take_input_buffer_report() {
+	if (input_report_count > 0) {
+		input_report = int8_t(CLAMP(Math::round(input_report_sum / input_report_count * 16.0f), -127.0f, 127.0f));
+		input_report_sum = 0;
+		input_report_count = 0;
+	}
+	return input_report;
+}
+
+void MultiplayerSynchronizer::receive_input_buffer_report(int8_t p_report) {
+	input_buffer_offset = Math::lerp(input_buffer_offset, p_report / 16.0f, 0.1f);
+	input_time_integral = CLAMP(input_time_integral + (p_report / 16.0f - INPUT_BUFFER_SETPOINT) * 0.002f, -0.05f, 0.05f);
+}
+
+float MultiplayerSynchronizer::get_input_time_scale() const {
+	return 1.0f - CLAMP((input_buffer_offset - INPUT_BUFFER_SETPOINT) * 0.02f + input_time_integral, -0.05f, 0.05f);
 }
 
 void MultiplayerSynchronizer::set_adaptive_input_buffer(bool p_enabled) {
@@ -1170,6 +1195,8 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_adaptive_input_buffer", "enabled"), &MultiplayerSynchronizer::set_adaptive_input_buffer);
 	ClassDB::bind_method(D_METHOD("is_adaptive_input_buffer"), &MultiplayerSynchronizer::is_adaptive_input_buffer);
 	ClassDB::bind_method(D_METHOD("get_input_buffer_target"), &MultiplayerSynchronizer::get_input_buffer_target);
+	ClassDB::bind_method(D_METHOD("get_input_buffer_offset"), &MultiplayerSynchronizer::get_input_buffer_offset);
+	ClassDB::bind_method(D_METHOD("get_input_time_scale"), &MultiplayerSynchronizer::get_input_time_scale);
 	ClassDB::bind_method(D_METHOD("get_unacknowledged_input_count"), &MultiplayerSynchronizer::get_unacknowledged_input_count);
 	ClassDB::bind_method(D_METHOD("set_correction_smoothing", "time"), &MultiplayerSynchronizer::set_correction_smoothing);
 	ClassDB::bind_method(D_METHOD("get_correction_smoothing"), &MultiplayerSynchronizer::get_correction_smoothing);

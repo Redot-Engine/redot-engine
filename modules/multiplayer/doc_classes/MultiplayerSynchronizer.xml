@@ -21,10 +21,33 @@
 				[param filter] should take a peer ID [int] and return a [bool].
 			</description>
 		</method>
+		<method name="get_input_buffer_offset" qualifiers="const">
+			<return type="float" />
+			<description>
+				On the [member input_authority], returns how many inputs, on average, the multiplayer authority has queued beyond what it needs, as reported with synchronized state and smoothed over time. Positive values mean inputs wait on the authority (added latency), negative values mean it runs out of inputs. See [method get_input_time_scale].
+			</description>
+		</method>
 		<method name="get_input_buffer_target" qualifiers="const">
 			<return type="int" />
 			<description>
 				On the multiplayer authority, returns the number of inputs the [member adaptive_input_buffer] currently keeps queued before [method pop_input] resumes after running out.
+			</description>
+		</method>
+		<method name="get_input_time_scale" qualifiers="const">
+			<return type="float" />
+			<description>
+				On the [member input_authority], returns a factor between [code]0.95[/code] and [code]1.05[/code] to apply to the rate at which inputs are submitted, derived from [method get_input_buffer_offset]. Submitting inputs at this rate keeps the authority's input queue short without running out, compensating for clock drift and changes in latency.
+				[codeblock]
+				var input_time := 0.0
+
+				func _physics_process(delta):
+				    input_time += $Sync.get_input_time_scale()
+				    while input_time &gt;= 1.0:
+				        input_time -= 1.0
+				        var input = read_input()
+				        $Sync.submit_input(input)
+				        simulate(input)
+				[/codeblock]
 			</description>
 		</method>
 		<method name="get_pending_input_count" qualifiers="const">

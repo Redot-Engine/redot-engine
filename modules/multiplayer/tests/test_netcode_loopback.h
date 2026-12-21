@@ -825,6 +825,59 @@ TEST_CASE("[Multiplayer][Netcode] Adaptive input buffer absorbs jitter and drain
 	memdelete(sync);
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Input time scale keeps the server input queue short") {
+	bool slow_server = true;
+	SUBCASE("Client ahead of server") {}
+	SUBCASE("Client behind server") {
+		slow_server = false;
+	}
+	for (int dilate = 0; dilate < 2; dilate++) {
+		LoopbackWorld world(1);
+		Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+		const int client_id = world.endpoints[1].peer->id;
+		Node3D *server = world.add_synced(0, "Player", cfg);
+		Node3D *client = world.add_synced(1, "Player", cfg);
+		MultiplayerSynchronizer *server_sync = _sync_of(server);
+		MultiplayerSynchronizer *client_sync = _sync_of(client);
+		server_sync->set_input_authority(client_id);
+		client_sync->set_input_authority(client_id);
+		world.poll();
+
+		const double client_rate = slow_server ? 1.0 : 0.975;
+		double input_time = 0;
+		int max_late_queue = 0;
+		int late_starved = 0;
+		for (int t = 0; t < 3000; t++) {
+			input_time += client_rate * (dilate ? client_sync->get_input_time_scale() : 1.0);
+			while (input_time >= 1.0) {
+				input_time -= 1.0;
+				client_sync->submit_input(1.0);
+			}
+			if (!slow_server || t % 40 != 0) {
+				const bool starved = server_sync->pop_input().get_type() == Variant::NIL;
+				late_starved += t >= 1500 && starved;
+			}
+			world.poll(1);
+			if (t >= 1500) {
+				max_late_queue = MAX(max_late_queue, server_sync->get_pending_input_count());
+			}
+		}
+		if (slow_server && dilate) {
+			CHECK_MESSAGE(max_late_queue <= 4, vformat("Queue reached %d inputs with time dilation.", max_late_queue));
+			CHECK(client_sync->get_input_time_scale() < 1.0);
+		} else if (slow_server) {
+			CHECK_MESSAGE(max_late_queue > 20, vformat("Queue only reached %d inputs without time dilation.", max_late_queue));
+			CHECK(client_sync->get_input_buffer_offset() > 2);
+		} else if (dilate) {
+			CHECK_MESSAGE(late_starved < 10, vformat("Server starved %d times with time dilation.", late_starved));
+			CHECK(client_sync->get_input_time_scale() > 1.0);
+		} else {
+			CHECK_MESSAGE(late_starved > 25, vformat("Server only starved %d times without time dilation.", late_starved));
+			CHECK(client_sync->get_input_buffer_offset() < 0);
+		}
+	}
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Prediction corrections are smoothed on the visual node") {
 	LoopbackWorld world(1);
 	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
