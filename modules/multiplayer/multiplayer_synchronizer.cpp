@@ -305,6 +305,7 @@ void MultiplayerSynchronizer::reset() {
 	reset_interpolation();
 	clear_lag_history();
 	clear_inputs();
+	_end_correction();
 }
 
 static Variant _interpolate_value(const Variant &p_a, const Variant &p_b, real_t p_weight, int p_mode) {
@@ -628,7 +629,28 @@ void MultiplayerSynchronizer::queue_input(uint32_t p_seq, const Variant &p_input
 	input_queue.push_back({ p_seq, p_input });
 }
 
-Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, uint32_t p_ack) {
+Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, uint32_t p_ack, uint64_t p_usec) {
+	Node *visual = correction_smoothing > 0 ? _get_correction_node() : nullptr;
+	const ObjectID visual_id = visual ? visual->get_instance_id() : ObjectID();
+	Node2D *visual_2d = Object::cast_to<Node2D>(visual);
+#ifndef _3D_DISABLED
+	Node3D *visual_3d = Object::cast_to<Node3D>(visual);
+	Transform3D global_3d;
+	if (visual_3d) {
+		if (!correcting) {
+			correction_rest_3d = visual_3d->get_transform();
+		}
+		global_3d = visual_3d->get_global_transform();
+	}
+#endif
+	Transform2D global_2d;
+	if (visual_2d) {
+		if (!correcting) {
+			correction_rest_2d = visual_2d->get_transform();
+		}
+		global_2d = visual_2d->get_global_transform();
+	}
+
 	Error err = set_state(p_properties, p_obj, p_state);
 	ERR_FAIL_COND_V(err != OK, err);
 	uint32_t drop = 0;
@@ -644,7 +666,114 @@ Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Obj
 	for (uint32_t i = 0; i < pending_inputs.size(); i++) {
 		emit_signal(SNAME("replay_input"), pending_inputs[i].input);
 	}
+
+	if (!visual || !ObjectDB::get_instance(visual_id)) {
+		return OK;
+	}
+#ifndef _3D_DISABLED
+	if (visual_3d) {
+		visual_3d->set_global_transform(global_3d);
+		const Transform3D local = visual_3d->get_transform();
+		if (correction_snap_distance > 0 && local.origin.distance_to(correction_rest_3d.origin) > correction_snap_distance) {
+			_restore_correction_rest(visual);
+		} else if (!local.is_equal_approx(correction_rest_3d)) {
+			correcting = true;
+			correction_usec = p_usec;
+		}
+	}
+#endif
+	if (visual_2d) {
+		visual_2d->set_global_transform(global_2d);
+		const Transform2D local = visual_2d->get_transform();
+		if (correction_snap_distance > 0 && local.get_origin().distance_to(correction_rest_2d.get_origin()) > correction_snap_distance) {
+			_restore_correction_rest(visual);
+		} else if (!local.is_equal_approx(correction_rest_2d)) {
+			correcting = true;
+			correction_usec = p_usec;
+		}
+	}
 	return OK;
+}
+
+Node *MultiplayerSynchronizer::_get_correction_node() const {
+	if (correction_node.is_empty() || !is_inside_tree()) {
+		return nullptr;
+	}
+	return get_node_or_null(correction_node);
+}
+
+void MultiplayerSynchronizer::_restore_correction_rest(Node *p_visual) {
+	Node2D *visual_2d = Object::cast_to<Node2D>(p_visual);
+	if (visual_2d) {
+		visual_2d->set_transform(correction_rest_2d);
+	}
+#ifndef _3D_DISABLED
+	Node3D *visual_3d = Object::cast_to<Node3D>(p_visual);
+	if (visual_3d) {
+		visual_3d->set_transform(correction_rest_3d);
+	}
+#endif
+	correcting = false;
+}
+
+void MultiplayerSynchronizer::_end_correction() {
+	if (correcting) {
+		_restore_correction_rest(_get_correction_node());
+	}
+}
+
+bool MultiplayerSynchronizer::process_correction(uint64_t p_usec) {
+	if (!correcting) {
+		return false;
+	}
+	Node *visual = correction_smoothing > 0 ? _get_correction_node() : nullptr;
+	if (!visual) {
+		correcting = false;
+		return false;
+	}
+	const double dt = p_usec > correction_usec ? double(p_usec - correction_usec) / 1000000.0 : 0.0;
+	correction_usec = p_usec;
+	const real_t weight = 1.0 - Math::exp(-dt * 3.0 / correction_smoothing);
+	bool done = true;
+	Node2D *visual_2d = Object::cast_to<Node2D>(visual);
+	if (visual_2d) {
+		const Transform2D local = visual_2d->get_transform().interpolate_with(correction_rest_2d, weight);
+		done = local.is_equal_approx(correction_rest_2d);
+		visual_2d->set_transform(done ? correction_rest_2d : local);
+	}
+#ifndef _3D_DISABLED
+	Node3D *visual_3d = Object::cast_to<Node3D>(visual);
+	if (visual_3d) {
+		const Transform3D local = visual_3d->get_transform().interpolate_with(correction_rest_3d, weight);
+		done = local.is_equal_approx(correction_rest_3d);
+		visual_3d->set_transform(done ? correction_rest_3d : local);
+	}
+#endif
+	if (done) {
+		correcting = false;
+	}
+	return !done;
+}
+
+void MultiplayerSynchronizer::set_correction_smoothing(double p_time) {
+	ERR_FAIL_COND_MSG(p_time < 0, "Correction smoothing must be greater or equal to 0 (where 0 disables it).");
+	correction_smoothing = p_time;
+	if (p_time == 0) {
+		_end_correction();
+	}
+}
+
+void MultiplayerSynchronizer::set_correction_snap_distance(real_t p_distance) {
+	ERR_FAIL_COND_MSG(p_distance < 0, "Correction snap distance must be greater or equal to 0 (where 0 disables it).");
+	correction_snap_distance = p_distance;
+}
+
+void MultiplayerSynchronizer::set_correction_node(const NodePath &p_path) {
+	if (correction_node == p_path) {
+		return;
+	}
+	_end_correction();
+	correction_node = p_path;
 }
 
 void MultiplayerSynchronizer::set_interpolation_delay(double p_delay) {
@@ -993,6 +1122,12 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("pop_input"), &MultiplayerSynchronizer::pop_input);
 	ClassDB::bind_method(D_METHOD("get_pending_input_count"), &MultiplayerSynchronizer::get_pending_input_count);
 	ClassDB::bind_method(D_METHOD("get_unacknowledged_input_count"), &MultiplayerSynchronizer::get_unacknowledged_input_count);
+	ClassDB::bind_method(D_METHOD("set_correction_smoothing", "time"), &MultiplayerSynchronizer::set_correction_smoothing);
+	ClassDB::bind_method(D_METHOD("get_correction_smoothing"), &MultiplayerSynchronizer::get_correction_smoothing);
+	ClassDB::bind_method(D_METHOD("set_correction_snap_distance", "distance"), &MultiplayerSynchronizer::set_correction_snap_distance);
+	ClassDB::bind_method(D_METHOD("get_correction_snap_distance"), &MultiplayerSynchronizer::get_correction_snap_distance);
+	ClassDB::bind_method(D_METHOD("set_correction_node", "path"), &MultiplayerSynchronizer::set_correction_node);
+	ClassDB::bind_method(D_METHOD("get_correction_node"), &MultiplayerSynchronizer::get_correction_node);
 	ClassDB::bind_method(D_METHOD("rewind", "time"), &MultiplayerSynchronizer::rewind);
 	ClassDB::bind_method(D_METHOD("restore"), &MultiplayerSynchronizer::restore);
 	ClassDB::bind_method(D_METHOD("is_rewound"), &MultiplayerSynchronizer::is_rewound);
@@ -1011,6 +1146,9 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "interpolation_delay", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:s"), "set_interpolation_delay", "get_interpolation_delay");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "relevancy_radius", PROPERTY_HINT_RANGE, "0,10000,0.1,or_greater"), "set_relevancy_radius", "get_relevancy_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "input_authority", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_input_authority", "get_input_authority");
+	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "correction_node", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node2D,Node3D"), "set_correction_node", "get_correction_node");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "correction_smoothing", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:s"), "set_correction_smoothing", "get_correction_smoothing");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "correction_snap_distance", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater"), "set_correction_snap_distance", "get_correction_snap_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "replication_priority", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater"), "set_replication_priority", "get_replication_priority");
 
 	BIND_ENUM_CONSTANT(VISIBILITY_PROCESS_IDLE);

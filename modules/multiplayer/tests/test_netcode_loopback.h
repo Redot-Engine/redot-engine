@@ -692,6 +692,60 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Client prediction reconciles with s
 	CHECK(harness.replays > 0);
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Prediction corrections are smoothed on the visual node") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const int client_id = world.endpoints[1].peer->id;
+	Node3D *server = world.add_synced(0, "Player", cfg);
+	Node3D *client = world.add_synced(1, "Player", cfg);
+	Node3D *visual = memnew(Node3D);
+	visual->set_name("Visual");
+	visual->set_position(Vector3(0, 1, 0));
+	client->add_child(visual);
+	MultiplayerSynchronizer *client_sync = _sync_of(client);
+	_sync_of(server)->set_input_authority(client_id);
+	client_sync->set_input_authority(client_id);
+	client_sync->set_correction_node(NodePath("../Visual"));
+	client_sync->set_correction_smoothing(0.1);
+	world.poll(2);
+	CHECK_FALSE(client_sync->is_correcting());
+
+	server->set_position(Vector3(4, 0, 0));
+	world.poll(1);
+	CHECK_MESSAGE(client->get_position() == Vector3(4, 0, 0), "Simulation state must be corrected immediately.");
+	CHECK(client_sync->is_correcting());
+	CHECK(visual->get_global_position().distance_to(Vector3(0, 1, 0)) < 0.1);
+
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	CHECK(client_sync->process_correction(now + 33000));
+	const real_t offset = visual->get_position().x;
+	CHECK(offset < -1);
+	CHECK(offset > -4);
+	CHECK(visual->get_position().y == doctest::Approx(1));
+
+	server->set_position(Vector3(5, 0, 0));
+	world.poll(1);
+	CHECK_MESSAGE(visual->get_position().x == doctest::Approx(offset - 1).epsilon(0.02), "A new correction must keep the remaining offset.");
+
+	CHECK_FALSE(client_sync->process_correction(now + 2000000));
+	CHECK_FALSE(client_sync->is_correcting());
+	CHECK(visual->get_position() == Vector3(0, 1, 0));
+
+	client_sync->set_correction_snap_distance(5);
+	server->set_position(Vector3(25, 0, 0));
+	world.poll(1);
+	CHECK(client->get_position() == Vector3(25, 0, 0));
+	CHECK_MESSAGE(visual->get_position() == Vector3(0, 1, 0), "Corrections past the snap distance must not be smoothed.");
+	CHECK_FALSE(client_sync->is_correcting());
+
+	server->set_position(Vector3(24, 0, 0));
+	world.poll(1);
+	CHECK(client_sync->is_correcting());
+	client_sync->set_correction_smoothing(0);
+	CHECK(visual->get_position() == Vector3(0, 1, 0));
+	CHECK_FALSE(client_sync->is_correcting());
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Malformed RPC arguments do not invoke the method") {
 	LoopbackWorld world(1);
 	world.poll();

@@ -128,6 +128,15 @@
 		</method>
 	</methods>
 	<members>
+		<member name="correction_node" type="NodePath" setter="set_correction_node" getter="get_correction_node" default="NodePath(&quot;&quot;)">
+			A [Node2D] or [Node3D] child of the [member root_path] node holding the visuals of a predicted node, such as a mesh or sprite. When a server correction moves the predicted node on the [member input_authority], this node keeps its global transform and then returns to its original local transform over [member correction_smoothing], hiding the snap. Synchronized properties are corrected immediately, so the simulation stays exact. Its local transform should not be changed by other code while predicting.
+		</member>
+		<member name="correction_smoothing" type="float" setter="set_correction_smoothing" getter="get_correction_smoothing" default="0.0">
+			Time, in seconds, for the [member correction_node] to catch up with a server correction on the [member input_authority]. [code]0[/code] disables smoothing.
+		</member>
+		<member name="correction_snap_distance" type="float" setter="set_correction_snap_distance" getter="get_correction_snap_distance" default="0.0">
+			Corrections that move the [member correction_node] further than this distance are applied immediately instead of smoothed, for example on teleports. [code]0[/code] smooths every correction.
+		</member>
 		<member name="delta_interval" type="float" setter="set_delta_interval" getter="get_delta_interval" default="0.0">
 			Time interval between delta synchronizations. Used when the replication is set to [constant SceneReplicationConfig.REPLICATION_MODE_ON_CHANGE]. If set to [code]0.0[/code] (the default), delta synchronizations happen every network process frame.
 		</member>

@@ -210,6 +210,7 @@ private:
 	HashMap<ObjectID, EncodedState> sync_state_cache;
 	HashMap<ObjectID, EncodedState> delta_state_cache;
 	HashSet<ObjectID> interpolating_syncs;
+	HashSet<ObjectID> correcting_syncs;
 	HashSet<ObjectID> input_senders;
 	HashMap<uint32_t, ObjectID> authority_net_ids;
 	double lag_compensation_window = 0;

@@ -109,6 +109,14 @@ private:
 	uint32_t last_received_input = 0;
 	uint32_t last_processed_input = 0;
 
+	double correction_smoothing = 0;
+	real_t correction_snap_distance = 0;
+	NodePath correction_node;
+	bool correcting = false;
+	Transform3D correction_rest_3d;
+	Transform2D correction_rest_2d;
+	uint64_t correction_usec = 0;
+
 	real_t relevancy_radius = 0;
 	float replication_priority = 1.0;
 	HashSet<int> relevant_peers;
@@ -117,6 +125,9 @@ private:
 	bool relevancy_frozen = false;
 
 	bool _is_relevant_to(int p_peer);
+	Node *_get_correction_node() const;
+	void _restore_correction_rest(Node *p_visual);
+	void _end_correction();
 	void _apply_interpolated(const Vector<Variant> &p_from, const Vector<Variant> *p_to, real_t p_weight);
 
 	static Object *_get_prop_target(Object *p_obj, const NodePath &p_prop);
@@ -165,7 +176,15 @@ public:
 	void set_input_net_id(uint32_t p_id) { input_net_id = p_id; }
 	void queue_input(uint32_t p_seq, const Variant &p_input);
 	uint32_t get_last_processed_input() const { return last_processed_input; }
-	Error reconcile(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, uint32_t p_ack);
+	Error reconcile(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, uint32_t p_ack, uint64_t p_usec = 0);
+	bool process_correction(uint64_t p_usec);
+	bool is_correcting() const { return correcting; }
+	void set_correction_smoothing(double p_time);
+	double get_correction_smoothing() const { return correction_smoothing; }
+	void set_correction_snap_distance(real_t p_distance);
+	real_t get_correction_snap_distance() const { return correction_snap_distance; }
+	void set_correction_node(const NodePath &p_path);
+	NodePath get_correction_node() const { return correction_node; }
 	void set_interpolation_delay(double p_delay);
 	double get_interpolation_delay() const;
 

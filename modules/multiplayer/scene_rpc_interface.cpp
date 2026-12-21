@@ -112,14 +112,14 @@ const SceneRPCInterface::RPCConfigCache &SceneRPCInterface::_get_node_config(con
 	const ObjectID oid = p_node->get_instance_id();
 	const uint32_t version = p_node->get_node_rpc_config_version();
 	const ScriptInstance *si = p_node->get_script_instance();
-	const ObjectID script = si && si->get_script().is_valid() ? si->get_script()->get_instance_id() : ObjectID();
+	const ObjectID script_id = si && si->get_script().is_valid() ? si->get_script()->get_instance_id() : ObjectID();
 	RPCConfigCache *existing = rpc_cache.getptr(oid);
-	if (existing && existing->node_version == version && existing->script == script) {
+	if (existing && existing->node_version == version && existing->script == script_id) {
 		return *existing;
 	}
 	RPCConfigCache cache;
 	cache.node_version = version;
-	cache.script = script;
+	cache.script = script_id;
 	_parse_rpc_config(p_node->get_node_rpc_config(), true, cache);
 	if (si) {
 		_parse_rpc_config(si->get_rpc_config(), false, cache);

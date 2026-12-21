@@ -143,6 +143,7 @@ void SceneReplicationInterface::on_reset() {
 	sync_state_cache.clear();
 	delta_state_cache.clear();
 	interpolating_syncs.clear();
+	correcting_syncs.clear();
 	remote_spawn_counts.clear();
 	rewound_syncs.clear();
 	input_senders.clear();
@@ -190,6 +191,14 @@ void SceneReplicationInterface::on_network_process() {
 		++I;
 		if (!sync || !sync->process_interpolation(usec)) {
 			interpolating_syncs.erase(sid);
+		}
+	}
+	for (HashSet<ObjectID>::Iterator I = correcting_syncs.begin(); I;) {
+		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(*I);
+		const ObjectID sid = *I;
+		++I;
+		if (!sync || !sync->process_correction(usec)) {
+			correcting_syncs.erase(sid);
 		}
 	}
 	for (KeyValue<int, PeerInfo> &E : peers_info) {
@@ -349,6 +358,7 @@ Error SceneReplicationInterface::on_replication_stop(Object *p_obj, Variant p_co
 	sync_state_cache.erase(sid);
 	delta_state_cache.erase(sid);
 	interpolating_syncs.erase(sid);
+	correcting_syncs.erase(sid);
 	rewound_syncs.erase(sid);
 	input_senders.erase(sid);
 	const ObjectID *auth_sid = authority_net_ids.getptr(sync->get_net_id());
@@ -1614,7 +1624,10 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 		const bool predicted = sync->get_input_authority() != 0 && sync->get_input_authority() == multiplayer->get_unique_id();
 		if (predicted) {
 			sync->set_input_net_id(net_id);
-			err = sync->reconcile(props, node, vars, input_ack);
+			err = sync->reconcile(props, node, vars, input_ack, local_usec);
+			if (err == OK && sync->is_correcting()) {
+				correcting_syncs.insert(sync->get_instance_id());
+			}
 		} else {
 			err = sync->apply_sync_state(props, node, vars, has_time, sender_ms, local_usec);
 		}
