@@ -39,8 +39,11 @@
 #include "../scene_multiplayer.h"
 #include "../scene_replication_config.h"
 
+#include "core/io/marshalls.h"
 #include "core/math/random_pcg.h"
 #include "core/os/os.h"
+#include "core/variant/struct.h"
+#include "core/variant/struct_info.h"
 #include "scene/3d/node_3d.h"
 #include "scene/main/multiplayer_peer.h"
 #include "scene/main/scene_tree.h"
@@ -269,6 +272,78 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Loopback delta reaches every client
 	for (int i = 1; i < nodes.size(); i++) {
 		CHECK(nodes[i]->get_rotation().is_equal_approx(Vector3(0, 1, 0)));
 		CHECK(nodes[i]->get_position() == Vector3(4, 5, 6));
+	}
+}
+
+static Variant _nested_arrays(int p_depth) {
+	Variant v = Array();
+	for (int i = 0; i < p_depth; i++) {
+		Array a;
+		a.push_back(v);
+		v = a;
+	}
+	return v;
+}
+
+TEST_CASE("[Multiplayer][Netcode] Network decoding limits nesting depth") {
+	for (int depth : { MultiplayerAPI::MAX_NETWORK_VARIANT_DEPTH, 1000 }) {
+		const Variant v = _nested_arrays(depth);
+		int len = 0;
+		REQUIRE(MultiplayerAPI::encode_and_compress_variant(v, nullptr, len, false) == OK);
+		Vector<uint8_t> buf;
+		buf.resize(len);
+		MultiplayerAPI::encode_and_compress_variant(v, buf.ptrw(), len, false);
+		Variant out;
+		int used = 0;
+		ERR_PRINT_OFF;
+		const Error err = MultiplayerAPI::decode_and_decompress_variant(out, buf.ptr(), len, &used, false);
+		ERR_PRINT_ON;
+		if (depth == MultiplayerAPI::MAX_NETWORK_VARIANT_DEPTH) {
+			CHECK(err == OK);
+			int levels = 0;
+			while (out.get_type() == Variant::ARRAY && Array(out).size() == 1) {
+				out = Array(out)[0];
+				levels++;
+			}
+			CHECK(levels == depth);
+		} else {
+			CHECK_MESSAGE(err != OK, "Deeply nested network data must be rejected.");
+		}
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode] Structs require object decoding") {
+	StructInfoBuilder b;
+	b.set_logical_type_id("Vec2");
+	StructInfo::Field f;
+	f.name = "x";
+	f.type = Variant::STRING;
+	f.is_typed = true;
+	b.add_field(f);
+	const Variant s = Struct(b.build());
+	Array nested;
+	nested.push_back(1);
+	nested.push_back(s);
+
+	for (const Variant &v : { s, Variant(nested) }) {
+		int len = 0;
+		ERR_PRINT_OFF;
+		CHECK(MultiplayerAPI::encode_and_compress_variant(v, nullptr, len, false) == ERR_UNAUTHORIZED);
+		ERR_PRINT_ON;
+		REQUIRE(MultiplayerAPI::encode_and_compress_variant(v, nullptr, len, true) == OK);
+
+		REQUIRE(encode_variant(v, nullptr, len, false) == OK);
+		Vector<uint8_t> buf;
+		buf.resize(len);
+		encode_variant(v, buf.ptrw(), len, false);
+		Variant out;
+		int used = 0;
+		ERR_PRINT_OFF;
+		CHECK(MultiplayerAPI::decode_and_decompress_variant(out, buf.ptr(), len, &used, false) == ERR_UNAUTHORIZED);
+		ERR_PRINT_ON;
+		CHECK(out.get_type() == Variant::NIL);
+		CHECK(MultiplayerAPI::decode_and_decompress_variant(out, buf.ptr(), len, &used, true) == OK);
+		CHECK(out.get_type() == v.get_type());
 	}
 }
 

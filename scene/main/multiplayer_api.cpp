@@ -69,9 +69,41 @@ Ref<MultiplayerAPI> MultiplayerAPI::create_default_interface() {
 #define ENCODE_16 1 << 6
 #define ENCODE_32 2 << 6
 #define ENCODE_64 3 << 6
+static bool _contains_struct(const Variant &p_variant, int p_depth = 0) {
+	ERR_FAIL_COND_V(p_depth > Variant::MAX_RECURSION_DEPTH, true);
+	switch (p_variant.get_type()) {
+		case Variant::STRUCT:
+			return true;
+		case Variant::ARRAY: {
+			const Array arr = p_variant;
+			if (arr.is_typed() && arr.get_typed_builtin() != Variant::STRUCT && arr.get_typed_builtin() != Variant::ARRAY && arr.get_typed_builtin() != Variant::DICTIONARY) {
+				return false;
+			}
+			for (const Variant &v : arr) {
+				if (_contains_struct(v, p_depth + 1)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		case Variant::DICTIONARY: {
+			const Dictionary dict = p_variant;
+			for (const KeyValue<Variant, Variant> &kv : dict) {
+				if (_contains_struct(kv.key, p_depth + 1) || _contains_struct(kv.value, p_depth + 1)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		default:
+			return false;
+	}
+}
+
 Error MultiplayerAPI::encode_and_compress_variant(const Variant &p_variant, uint8_t *r_buffer, int &r_len, bool p_allow_object_decoding) {
 	// Unreachable because `VARIANT_MAX` == 38 and `ENCODE_VARIANT_MASK` == 77
 	CRASH_COND(p_variant.get_type() > VARIANT_META_TYPE_MASK);
+	ERR_FAIL_COND_V_MSG(!p_allow_object_decoding && _contains_struct(p_variant), ERR_UNAUTHORIZED, "Structs can only be sent when object decoding is allowed.");
 
 	uint8_t *buf = r_buffer;
 	r_len = 0;
@@ -203,9 +235,13 @@ Error MultiplayerAPI::decode_and_decompress_variant(Variant &r_variant, const ui
 			}
 		} break;
 		default:
-			Error err = decode_variant(r_variant, p_buffer, p_len, r_len, p_allow_object_decoding);
+			Error err = decode_variant(r_variant, p_buffer, p_len, r_len, p_allow_object_decoding, Variant::MAX_RECURSION_DEPTH - MAX_NETWORK_VARIANT_DEPTH);
 			if (err != OK) {
 				return err;
+			}
+			if (!p_allow_object_decoding && _contains_struct(r_variant)) {
+				r_variant = Variant();
+				ERR_FAIL_V_MSG(ERR_UNAUTHORIZED, "Received a struct while object decoding is not allowed.");
 			}
 	}
 
