@@ -738,42 +738,6 @@ Array _split_top_level_types(const String &p_text, char32_t p_separator) {
 	return result;
 }
 
-// Removes generic type arguments from a declaration type (`List<Vector3>`,
-// `Dictionary<string, List<int>>`) while leaving array brackets intact.
-String _strip_type_generics(const String &p_text) {
-	String out;
-	int i = 0;
-	while (i < p_text.length()) {
-		if (p_text[i] == '<' && i > 0 && _is_identifier_char(p_text[i - 1])) {
-			int depth = 0;
-			int j = i;
-			bool valid = true;
-			for (; j < p_text.length(); j++) {
-				const char32_t c = p_text[j];
-				if (c == '<') {
-					depth++;
-				} else if (c == '>') {
-					depth--;
-					if (depth == 0) {
-						break;
-					}
-				} else if (!(_is_identifier_char(c) || c == ',' || c == '.' || c == '[' || c == ']' ||
-								   c == '?' || c == ' ' || c == '\t' || c == '*')) {
-					valid = false;
-					break;
-				}
-			}
-			if (valid && j < p_text.length()) {
-				i = j + 1;
-				continue;
-			}
-		}
-		out += p_text[i];
-		i++;
-	}
-	return out;
-}
-
 // Splits a declaration (`Dictionary<string, Transform> map`) into its type and
 // declared name, only breaking at whitespace outside `<...>`, `[...]` and
 // `(...)`. Returns false when there is no separate type and name.
@@ -4494,8 +4458,6 @@ String _strip_object_initializers(const String &p_source) {
 		if (c == 'n' && p_source.substr(i, 4) == "new " && (i == 0 || !_is_identifier_char(p_source[i - 1]))) {
 			int j = i + 4;
 			int angle = 0;
-			int paren_open = -1;
-			int paren_close = -1;
 			int brace = -1;
 			bool ok = true;
 			while (j < p_source.length()) {
@@ -4508,9 +4470,6 @@ String _strip_object_initializers(const String &p_source) {
 					}
 				} else if (angle == 0) {
 					if (d == '(') {
-						if (paren_open == -1) {
-							paren_open = j;
-						}
 						int depth = 1;
 						j++;
 						while (j < p_source.length() && depth > 0) {
@@ -4520,9 +4479,6 @@ String _strip_object_initializers(const String &p_source) {
 								depth--;
 							}
 							j++;
-						}
-						if (paren_open != -1) {
-							paren_close = j - 1;
 						}
 						continue;
 					}
