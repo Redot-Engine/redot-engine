@@ -104,10 +104,8 @@ void _reset_owner_recursive(Node *p_node, Node *p_owner) {
 	}
 }
 
-constexpr int UNITY_CLASS_GAMEOBJECT = 1;
 constexpr int UNITY_CLASS_TRANSFORM = 4;
 constexpr int UNITY_CLASS_CAMERA = 20;
-constexpr int UNITY_CLASS_MATERIAL = 21;
 constexpr int UNITY_CLASS_MESHRENDERER = 23;
 constexpr int UNITY_CLASS_MESHFILTER = 33;
 constexpr int UNITY_CLASS_RIGIDBODY = 54;
@@ -131,7 +129,6 @@ constexpr int UNITY_CLASS_FIXEDJOINT = 129;
 constexpr int UNITY_CLASS_CHARACTERJOINT = 144;
 constexpr int UNITY_CLASS_CONFIGURABLEJOINT = 156;
 constexpr int UNITY_CLASS_PARTICLESYSTEM = 198;
-constexpr int UNITY_CLASS_PARTICLERENDERER = 199;
 constexpr int UNITY_CLASS_PREFABINSTANCE = 1001;
 
 struct DocumentSet {
