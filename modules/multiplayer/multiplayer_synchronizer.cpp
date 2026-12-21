@@ -300,6 +300,8 @@ void MultiplayerSynchronizer::reset() {
 	sync_started = false;
 	watchers.clear();
 	relevant_peers.clear();
+	fast_relevant_peers.clear();
+	fast_relevancy_synced = false;
 	reset_interpolation();
 	clear_lag_history();
 	clear_inputs();
@@ -661,6 +663,8 @@ void MultiplayerSynchronizer::set_relevancy_radius(real_t p_radius) {
 	ERR_FAIL_COND_MSG(p_radius < 0, "Relevancy radius must be greater or equal to 0 (where 0 disables it).");
 	relevancy_radius = p_radius;
 	relevant_peers.clear();
+	fast_relevant_peers.clear();
+	fast_relevancy_synced = false;
 	_update_process();
 }
 
@@ -688,6 +692,9 @@ bool MultiplayerSynchronizer::_is_relevant_to(int p_peer) {
 		if (!b2) {
 			return true;
 		}
+		if (relevancy_frozen) {
+			return fast_relevant_peers.has(p_peer);
+		}
 		dist_sq = a2->get_global_position().distance_squared_to(b2->get_global_position());
 	}
 #ifndef _3D_DISABLED
@@ -695,6 +702,9 @@ bool MultiplayerSynchronizer::_is_relevant_to(int p_peer) {
 		Node3D *b3 = Object::cast_to<Node3D>(viewer);
 		if (!b3) {
 			return true;
+		}
+		if (relevancy_frozen) {
+			return fast_relevant_peers.has(p_peer);
 		}
 		dist_sq = a3->get_global_position().distance_squared_to(b3->get_global_position());
 	}

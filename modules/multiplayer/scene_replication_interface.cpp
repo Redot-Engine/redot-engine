@@ -42,7 +42,11 @@
 
 #include "core/debugger/engine_debugger.h"
 #include "core/io/marshalls.h"
+#include "scene/2d/node_2d.h"
 #include "scene/main/node.h"
+#ifndef _3D_DISABLED
+#include "scene/3d/node_3d.h"
+#endif
 
 #define MAKE_ROOM(m_amount)             \
 	if (packet_cache.size() < m_amount) \
@@ -149,6 +153,7 @@ void SceneReplicationInterface::on_reset() {
 }
 
 void SceneReplicationInterface::on_network_process() {
+	relevancy_grid.dirty = true;
 	// Prevent endless stalling in case of unforeseen spawn errors.
 	if (spawn_queue.size()) {
 		ERR_PRINT("An error happened during last spawn, this usually means the 'ready' signal was not emitted by the spawned node.");
@@ -376,11 +381,164 @@ void SceneReplicationInterface::_visibility_changed(int p_peer, ObjectID p_sid) 
 	ERR_FAIL_NULL(sync); // Bug.
 	Node *node = sync->get_root_node();
 	ERR_FAIL_NULL(node); // Bug.
+	if (p_peer == 0 && _update_relevancy_fast(sync)) {
+		return;
+	}
 	const ObjectID oid = node->get_instance_id();
 	if (spawned_nodes.has(oid) && p_peer != multiplayer->get_unique_id()) {
 		_update_spawn_visibility(p_peer, oid);
 	}
 	_update_sync_visibility(p_peer, sync);
+}
+
+void SceneReplicationInterface::_rebuild_relevancy_grid() {
+	for (RelevancyGrid::Layer &layer : relevancy_grid.layers) {
+		layer.cells.clear();
+		layer.always.clear();
+	}
+	const real_t cell = relevancy_grid.cell;
+	for (const KeyValue<int, PeerInfo> &E : peers_info) {
+		Node *viewer = multiplayer->get_peer_view_node(E.key);
+		int layer = -1;
+		Vector3 pos;
+		if (Node2D *v2 = Object::cast_to<Node2D>(viewer)) {
+			const Vector2 p = v2->get_global_position();
+			pos = Vector3(p.x, p.y, 0);
+			layer = 0;
+		}
+#ifndef _3D_DISABLED
+		else if (Node3D *v3 = Object::cast_to<Node3D>(viewer)) {
+			pos = v3->get_global_position();
+			layer = 1;
+		}
+#endif
+		for (int i = 0; i < 2; i++) {
+			if (i != layer) {
+				relevancy_grid.layers[i].always.insert(E.key);
+			}
+		}
+		if (layer >= 0) {
+			const Vector3i key(Math::floor(pos.x / cell), Math::floor(pos.y / cell), Math::floor(pos.z / cell));
+			relevancy_grid.layers[layer].cells[key].push_back({ E.key, pos });
+		}
+	}
+	relevancy_grid.peer_count = peers_info.size();
+	relevancy_grid.dirty = false;
+}
+
+bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *p_sync) {
+	const real_t radius = p_sync->get_relevancy_radius();
+	if (radius <= 0 || p_sync->has_visibility_filters() || !p_sync->is_visibility_public() || !_has_authority(p_sync)) {
+		return false;
+	}
+	Node *root = p_sync->get_root_node();
+	int layer;
+	Vector3 pos;
+	if (Node2D *n2 = Object::cast_to<Node2D>(root)) {
+		const Vector2 p = n2->get_global_position();
+		pos = Vector3(p.x, p.y, 0);
+		layer = 0;
+	}
+#ifndef _3D_DISABLED
+	else if (Node3D *n3 = Object::cast_to<Node3D>(root)) {
+		pos = n3->get_global_position();
+		layer = 1;
+	}
+#endif
+	else {
+		return false;
+	}
+
+	const real_t reach = radius * 1.1f;
+	if (reach > relevancy_grid.cell) {
+		relevancy_grid.cell = reach;
+		relevancy_grid.dirty = true;
+	}
+	if (relevancy_grid.dirty || relevancy_grid.peer_count != peers_info.size()) {
+		_rebuild_relevancy_grid();
+	}
+
+	const real_t cell = relevancy_grid.cell;
+	const RelevancyGrid::Layer &grid = relevancy_grid.layers[layer];
+	HashSet<int> &relevant = p_sync->get_fast_relevant_peers();
+	relevancy_desired.clear();
+	const real_t reach_z = layer ? reach : 0;
+	const Vector3i lo(Math::floor((pos.x - reach) / cell), Math::floor((pos.y - reach) / cell), Math::floor((pos.z - reach_z) / cell));
+	const Vector3i hi(Math::floor((pos.x + reach) / cell), Math::floor((pos.y + reach) / cell), Math::floor((pos.z + reach_z) / cell));
+	for (int x = lo.x; x <= hi.x; x++) {
+		for (int y = lo.y; y <= hi.y; y++) {
+			for (int z = lo.z; z <= hi.z; z++) {
+				const LocalVector<RelevancyGrid::Entry> *bucket = grid.cells.getptr(Vector3i(x, y, z));
+				if (!bucket) {
+					continue;
+				}
+				for (const RelevancyGrid::Entry &e : *bucket) {
+					const real_t r = relevant.has(e.peer) ? reach : radius;
+					if (pos.distance_squared_to(e.position) <= r * r) {
+						relevancy_desired.insert(e.peer);
+					}
+				}
+			}
+		}
+	}
+
+	relevancy_changed.clear();
+	if (!p_sync->is_fast_relevancy_synced()) {
+		relevant = relevancy_desired;
+		for (const KeyValue<int, PeerInfo> &E : peers_info) {
+			relevancy_changed.push_back(E.key);
+		}
+	}
+	for (const int p : relevant) {
+		if (!relevancy_desired.has(p)) {
+			relevancy_changed.push_back(p);
+		}
+	}
+	for (const int p : relevancy_changed) {
+		relevant.erase(p);
+	}
+	for (const int p : relevancy_desired) {
+		if (!relevant.has(p)) {
+			relevant.insert(p);
+			relevancy_changed.push_back(p);
+		}
+	}
+
+	HashSet<int> &live = p_sync->get_relevant_peers();
+	for (const int p : relevancy_changed) {
+		if (relevant.has(p)) {
+			live.insert(p);
+		} else {
+			live.erase(p);
+		}
+	}
+
+	const ObjectID sid = p_sync->get_instance_id();
+	const ObjectID oid = root->get_instance_id();
+	const bool spawned = spawned_nodes.has(oid);
+	p_sync->set_relevancy_frozen(true);
+	for (const int p : relevancy_changed) {
+		if (!peers_info.has(p)) {
+			continue;
+		}
+		if (spawned) {
+			_update_spawn_visibility(p, oid);
+		}
+		_update_sync_visibility(p, p_sync);
+	}
+	for (const int p : grid.always) {
+		const PeerInfo *pinfo = peers_info.getptr(p);
+		if (!pinfo || (pinfo->sync_nodes.has(sid) && (!spawned || pinfo->spawn_nodes.has(oid)))) {
+			continue;
+		}
+		if (spawned) {
+			_update_spawn_visibility(p, oid);
+		}
+		_update_sync_visibility(p, p_sync);
+	}
+	p_sync->set_relevancy_frozen(false);
+	p_sync->set_fast_relevancy_synced(true);
+	return true;
 }
 
 bool SceneReplicationInterface::is_rpc_visible(const ObjectID &p_oid, int p_peer) const {
@@ -428,6 +586,9 @@ Error SceneReplicationInterface::_update_sync_visibility(int p_peer, Multiplayer
 		return OK;
 	}
 
+	if (!p_sync->is_relevancy_frozen()) {
+		p_sync->set_fast_relevancy_synced(false);
+	}
 	const ObjectID &sid = p_sync->get_instance_id();
 	bool is_visible = p_sync->is_visible_to(p_peer);
 	if (p_peer == 0) {
@@ -480,6 +641,9 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 		ERR_CONTINUE(!sync);
 		if (!_has_authority(sync)) {
 			continue;
+		}
+		if (!sync->is_relevancy_frozen()) {
+			sync->set_fast_relevancy_synced(false);
 		}
 		// Spawn visibility is composed using OR when multiple synchronizers are present.
 		if (sync->is_visible_to(p_peer)) {

@@ -39,6 +39,7 @@
 #include "../scene_multiplayer.h"
 #include "../scene_replication_config.h"
 
+#include "core/math/random_pcg.h"
 #include "core/os/os.h"
 #include "scene/3d/node_3d.h"
 #include "scene/main/multiplayer_peer.h"
@@ -941,6 +942,172 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy radius culls distant peer
 
 	world.endpoints[0].mp->set_peer_view_node(client_id, nullptr);
 	CHECK_MESSAGE(sync->is_visible_to(client_id), "No view node means relevant.");
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy grid matches distance checks") {
+	const int clients = 3;
+	const int node_count = 60;
+	const real_t radius = 30;
+	LoopbackWorld world(clients);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	RandomPCG rng(42);
+	Vector<Node3D *> server_nodes;
+	Vector<MultiplayerSynchronizer *> syncs;
+	Vector<Vector<Node3D *>> client_nodes;
+	client_nodes.resize(clients + 1);
+	for (int n = 0; n < node_count; n++) {
+		const String name = vformat("R%d", n);
+		Node3D *node = world.add_synced(0, name, cfg);
+		MultiplayerSynchronizer *sync = Object::cast_to<MultiplayerSynchronizer>(node->get_node(NodePath("Sync")));
+		sync->set_relevancy_radius(radius);
+		server_nodes.push_back(node);
+		syncs.push_back(sync);
+		for (int c = 1; c <= clients; c++) {
+			client_nodes.write[c].push_back(world.add_synced(c, name, cfg));
+		}
+	}
+	Vector<Node3D *> viewers;
+	for (int c = 1; c < clients; c++) {
+		Node3D *viewer = memnew(Node3D);
+		world.endpoints[0].root->add_child(viewer);
+		world.endpoints[0].mp->set_peer_view_node(world.endpoints[c].peer->id, viewer);
+		viewers.push_back(viewer);
+	}
+	world.poll();
+
+	int checked_in = 0;
+	int checked_out = 0;
+	for (int f = 0; f < 40; f++) {
+		for (Node3D *viewer : viewers) {
+			viewer->set_position(Vector3(rng.random(-100.0f, 100.0f), rng.random(-10.0f, 10.0f), rng.random(-100.0f, 100.0f)));
+		}
+		for (int n = 0; n < node_count; n++) {
+			server_nodes[n]->set_position(Vector3(rng.random(-100.0f, 100.0f), rng.random(-10.0f, 10.0f), rng.random(-100.0f, 100.0f)));
+		}
+		for (MultiplayerSynchronizer *sync : syncs) {
+			sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+		}
+		world.poll();
+		for (int n = 0; n < node_count; n++) {
+			const Vector3 pos = server_nodes[n]->get_position();
+			for (int c = 1; c <= clients; c++) {
+				const bool received = client_nodes[c][n]->get_position() == pos;
+				if (c == clients) {
+					CHECK_MESSAGE(received, "A peer without a view node always receives state.");
+					continue;
+				}
+				const real_t dist = viewers[c - 1]->get_position().distance_to(pos);
+				if (dist <= radius) {
+					CHECK(received);
+					checked_in++;
+				} else if (dist > radius * 1.1f) {
+					CHECK_FALSE(received);
+					checked_out++;
+				}
+			}
+		}
+	}
+	CHECK(checked_in > 50);
+	CHECK(checked_out > 1000);
+	CHECK_MESSAGE(syncs[0]->is_fast_relevancy_synced(), "Public relevancy-only synchronizers use the grid.");
+}
+
+static Node *_test_spawn_relevant(const Variant &p_data) {
+	Node3D *node = memnew(Node3D);
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(_make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS));
+	sync->set_relevancy_radius(10);
+	node->add_child(sync);
+	return node;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy spawns and despawns through the grid") {
+	LoopbackWorld world(1);
+	world.poll();
+	MultiplayerSpawner *spawners[2];
+	Node *containers[2];
+	for (int i = 0; i < 2; i++) {
+		containers[i] = memnew(Node);
+		containers[i]->set_name("Spawned");
+		world.endpoints[i].root->add_child(containers[i]);
+		spawners[i] = memnew(MultiplayerSpawner);
+		spawners[i]->set_name("Spawner");
+		spawners[i]->set_spawn_function(callable_mp_static(&_test_spawn_relevant));
+		containers[i]->add_child(spawners[i]);
+		spawners[i]->set_spawn_path(NodePath(".."));
+	}
+	Node3D *viewer = memnew(Node3D);
+	world.endpoints[0].root->add_child(viewer);
+	viewer->set_position(Vector3(100, 0, 0));
+	world.endpoints[0].mp->set_peer_view_node(world.endpoints[1].peer->id, viewer);
+	world.poll();
+
+	Node3D *spawned = Object::cast_to<Node3D>(spawners[0]->spawn(0));
+	REQUIRE(spawned);
+	MultiplayerSynchronizer *sync = Object::cast_to<MultiplayerSynchronizer>(spawned->get_node(NodePath("Sync")));
+	world.poll();
+	CHECK(containers[1]->get_child_count() == 1);
+
+	viewer->set_position(Vector3(5, 0, 0));
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	CHECK(containers[1]->get_child_count() == 2);
+	CHECK(sync->is_fast_relevancy_synced());
+
+	spawned->set_position(Vector3(3, 0, 0));
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	Node3D *remote = Object::cast_to<Node3D>(containers[1]->get_child(1));
+	REQUIRE(remote);
+	CHECK(remote->get_position() == Vector3(3, 0, 0));
+
+	viewer->set_position(Vector3(50, 0, 0));
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	CHECK(containers[1]->get_child_count() == 1);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Relevancy update cost vs peers and nodes" * doctest::skip()) {
+	const int client_counts[] = { 8, 32, 64 };
+	const int node_count = 1000;
+	for (int clients : client_counts) {
+		LoopbackWorld world(clients);
+		Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+		RandomPCG rng(1234);
+		Vector<MultiplayerSynchronizer *> syncs;
+		for (int n = 0; n < node_count; n++) {
+			Node3D *node = world.add_synced(0, vformat("E%d", n), cfg);
+			node->set_position(Vector3(rng.random(0.0f, 2000.0f), 0, rng.random(0.0f, 2000.0f)));
+			MultiplayerSynchronizer *sync = Object::cast_to<MultiplayerSynchronizer>(node->get_node(NodePath("Sync")));
+			sync->set_relevancy_radius(100);
+			syncs.push_back(sync);
+		}
+		Vector<Node3D *> viewers;
+		for (int c = 1; c <= clients; c++) {
+			Node3D *viewer = memnew(Node3D);
+			world.endpoints[0].root->add_child(viewer);
+			world.endpoints[0].mp->set_peer_view_node(world.endpoints[c].peer->id, viewer);
+			viewers.push_back(viewer);
+		}
+		const int frames = 60;
+		uint64_t usec = 0;
+		uint64_t poll_usec = 0;
+		for (int f = 0; f < frames; f++) {
+			for (Node3D *viewer : viewers) {
+				viewer->set_position(Vector3(rng.random(0.0f, 2000.0f), 0, rng.random(0.0f, 2000.0f)));
+			}
+			const uint64_t begin = OS::get_singleton()->get_ticks_usec();
+			for (MultiplayerSynchronizer *sync : syncs) {
+				sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+			}
+			const uint64_t mid = OS::get_singleton()->get_ticks_usec();
+			world.endpoints[0].mp->poll();
+			usec += mid - begin;
+			poll_usec += OS::get_singleton()->get_ticks_usec() - mid;
+		}
+		MESSAGE(vformat("relevancy clients=%d nodes=%d: visibility %.1f us/frame, poll %.1f us/frame", clients, node_count, double(usec) / frames, double(poll_usec) / frames));
+	}
 }
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Server sync tick vs peers and nodes" * doctest::skip()) {

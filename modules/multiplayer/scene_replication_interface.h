@@ -158,6 +158,27 @@ private:
 	HashSet<ObjectID> sync_nodes;
 	/// @}
 
+	struct RelevancyGrid {
+		struct Entry {
+			int peer = 0;
+			Vector3 position;
+		};
+		struct Layer {
+			HashMap<Vector3i, LocalVector<Entry>> cells;
+			HashSet<int> always;
+		};
+		Layer layers[2]; // 2D, 3D.
+		real_t cell = 0;
+		uint32_t peer_count = 0;
+		bool dirty = true;
+	};
+	RelevancyGrid relevancy_grid;
+	HashSet<int> relevancy_desired;
+	LocalVector<int> relevancy_changed;
+
+	void _rebuild_relevancy_grid();
+	bool _update_relevancy_fast(MultiplayerSynchronizer *p_sync);
+
 	/// Pending local spawn information (handles spawning nested nodes during ready).
 	HashSet<ObjectID> spawn_queue;
 
@@ -240,6 +261,7 @@ private:
 #endif
 
 public:
+	void mark_relevancy_dirty() { relevancy_grid.dirty = true; }
 	static void make_default();
 
 	void on_reset();

@@ -471,6 +471,7 @@ void SceneMultiplayer::set_peer_view_node(int p_peer, Node *p_node) {
 	} else {
 		peer_view_nodes.erase(p_peer);
 	}
+	replicator->mark_relevancy_dirty();
 }
 
 Node *SceneMultiplayer::get_peer_view_node(int p_peer) const {
