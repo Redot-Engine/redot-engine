@@ -932,6 +932,40 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Prediction corrections are smoothed
 	CHECK_FALSE(client_sync->is_correcting());
 }
 
+struct AuthSink : public Object {
+	void on_auth(int p_peer, const PackedByteArray &p_data) {}
+};
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Authenticating peers are capped") {
+	LoopbackWorld world(0);
+	AuthSink sink;
+	world.endpoints[0].mp->set_auth_callback(callable_mp(&sink, &AuthSink::on_auth));
+	world.endpoints[0].mp->set_max_auth_pending(2);
+	Vector<Ref<LoopbackMultiplayerPeer>> clients;
+	for (int i = 0; i < 3; i++) {
+		Ref<LoopbackMultiplayerPeer> c;
+		c.instantiate();
+		c->id = 2000 + i;
+		LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), c.ptr());
+		clients.push_back(c);
+	}
+	CHECK(world.endpoints[0].mp->get_authenticating_peer_ids().size() == 2);
+	CHECK(clients[0]->links.has(1));
+	CHECK(clients[1]->links.has(1));
+	CHECK_FALSE_MESSAGE(clients[2]->links.has(1), "Peers past the limit must be disconnected.");
+
+	world.endpoints[0].mp->disconnect_peer(clients[0]->id);
+	Ref<LoopbackMultiplayerPeer> late;
+	late.instantiate();
+	late->id = 2100;
+	LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), late.ptr());
+	CHECK_MESSAGE(late->links.has(1), "A freed slot must admit a new peer.");
+	for (Ref<LoopbackMultiplayerPeer> &c : clients) {
+		c->close();
+	}
+	late->close();
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Malformed RPC arguments do not invoke the method") {
 	LoopbackWorld world(1);
 	world.poll();

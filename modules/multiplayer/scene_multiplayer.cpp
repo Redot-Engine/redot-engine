@@ -512,6 +512,11 @@ bool SceneMultiplayer::is_network_time_synced() const {
 
 void SceneMultiplayer::_add_peer(int p_id) {
 	if (auth_callback.is_valid()) {
+		if (int(pending_peers.size()) >= max_auth_pending) {
+			print_verbose(vformat("Disconnecting peer %d: too many peers authenticating.", p_id));
+			multiplayer_peer->disconnect_peer(p_id);
+			return;
+		}
 		pending_peers[p_id] = PendingPeer();
 		pending_peers[p_id].time = OS::get_singleton()->get_ticks_msec();
 		emit_signal(SNAME("peer_authenticating"), p_id);
@@ -667,6 +672,11 @@ Callable SceneMultiplayer::get_auth_callback() const {
 void SceneMultiplayer::set_auth_timeout(double p_timeout) {
 	ERR_FAIL_COND_MSG(p_timeout < 0, "Timeout must be greater or equal to 0 (where 0 means no timeout)");
 	auth_timeout = uint64_t(p_timeout * 1000);
+}
+
+void SceneMultiplayer::set_max_auth_pending(int p_count) {
+	ERR_FAIL_COND_MSG(p_count < 1, "Maximum authenticating peers must be at least 1.");
+	max_auth_pending = p_count;
 }
 
 double SceneMultiplayer::get_auth_timeout() const {
@@ -880,6 +890,8 @@ void SceneMultiplayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_auth_callback"), &SceneMultiplayer::get_auth_callback);
 	ClassDB::bind_method(D_METHOD("set_auth_timeout", "timeout"), &SceneMultiplayer::set_auth_timeout);
 	ClassDB::bind_method(D_METHOD("get_auth_timeout"), &SceneMultiplayer::get_auth_timeout);
+	ClassDB::bind_method(D_METHOD("set_max_auth_pending", "count"), &SceneMultiplayer::set_max_auth_pending);
+	ClassDB::bind_method(D_METHOD("get_max_auth_pending"), &SceneMultiplayer::get_max_auth_pending);
 
 	ClassDB::bind_method(D_METHOD("set_refuse_new_connections", "refuse"), &SceneMultiplayer::set_refuse_new_connections);
 	ClassDB::bind_method(D_METHOD("is_refusing_new_connections"), &SceneMultiplayer::is_refusing_new_connections);
@@ -915,6 +927,7 @@ void SceneMultiplayer::_bind_methods() {
 
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "root_path"), "set_root_path", "get_root_path");
 	ADD_PROPERTY(PropertyInfo(Variant::CALLABLE, "auth_callback"), "set_auth_callback", "get_auth_callback");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_auth_pending", PROPERTY_HINT_RANGE, "1,1024,1,or_greater"), "set_max_auth_pending", "get_max_auth_pending");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "auth_timeout", PROPERTY_HINT_RANGE, "0,30,0.1,or_greater,suffix:s"), "set_auth_timeout", "get_auth_timeout");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "allow_object_decoding"), "set_allow_object_decoding", "is_object_decoding_allowed");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "refuse_new_connections"), "set_refuse_new_connections", "is_refusing_new_connections");

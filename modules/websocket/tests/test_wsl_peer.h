@@ -36,6 +36,7 @@
 
 #include "tests/test_macros.h"
 
+#include "../websocket_multiplayer_peer.h"
 #include "../websocket_peer.h"
 
 #include "core/io/stream_peer_tcp.h"
@@ -180,6 +181,85 @@ TEST_CASE("[Network][WebSocket] Server only accepts allowed origins") {
 		CHECK(p.server->get_ready_state() == expected[i]);
 		p.stop();
 	}
+}
+
+static int _start_ws_server(Ref<WebSocketMultiplayerPeer> &r_server) {
+	r_server.instantiate();
+	for (int i = 0; i < 20; i++) {
+		const int candidate = 30000 + (int)(OS::get_singleton()->get_ticks_usec() % 20000) + i;
+		if (r_server->create_server(candidate, IPAddress("127.0.0.1"), Ref<TLSOptions>()) == OK) {
+			return candidate;
+		}
+	}
+	return 0;
+}
+
+static void _pump_ws(Ref<WebSocketMultiplayerPeer> p_server, Vector<Ref<WebSocketPeer>> &p_clients, int p_rounds = 100) {
+	for (int i = 0; i < p_rounds; i++) {
+		p_server->poll();
+		for (Ref<WebSocketPeer> &c : p_clients) {
+			c->poll();
+		}
+		OS::get_singleton()->delay_usec(1000);
+	}
+}
+
+static int _count_open(const Vector<Ref<WebSocketPeer>> &p_clients) {
+	int open = 0;
+	for (const Ref<WebSocketPeer> &c : p_clients) {
+		open += c->get_ready_state() == WebSocketPeer::STATE_OPEN;
+	}
+	return open;
+}
+
+TEST_CASE("[Network][WebSocket] Server limits peers and pending handshakes") {
+	Ref<WebSocketMultiplayerPeer> server;
+	const int port = _start_ws_server(server);
+	REQUIRE(port != 0);
+	const String url = vformat("ws://127.0.0.1:%d", port);
+
+	SUBCASE("Peers") {
+		server->set_max_peers(2);
+		Vector<Ref<WebSocketPeer>> clients;
+		for (int i = 0; i < 3; i++) {
+			Ref<WebSocketPeer> c = Ref<WebSocketPeer>(WebSocketPeer::create());
+			REQUIRE(c->connect_to_url(url) == OK);
+			clients.push_back(c);
+		}
+		_pump_ws(server, clients);
+		CHECK(_count_open(clients) == 2);
+		for (Ref<WebSocketPeer> &c : clients) {
+			if (c->get_ready_state() == WebSocketPeer::STATE_OPEN) {
+				c->close();
+				break;
+			}
+		}
+		_pump_ws(server, clients, 200);
+		CHECK_MESSAGE(_count_open(clients) == 2, "A freed slot must admit the waiting peer.");
+	}
+
+	SUBCASE("Pending handshakes") {
+		server->set_max_pending_handshakes(2);
+		server->set_handshake_timeout(0.3);
+		Vector<Ref<StreamPeerTCP>> idle;
+		for (int i = 0; i < 2; i++) {
+			Ref<StreamPeerTCP> t;
+			t.instantiate();
+			REQUIRE(t->connect_to_host(IPAddress("127.0.0.1"), port) == OK);
+			idle.push_back(t);
+		}
+		Vector<Ref<WebSocketPeer>> none;
+		_pump_ws(server, none, 20);
+		Vector<Ref<WebSocketPeer>> clients;
+		Ref<WebSocketPeer> c = Ref<WebSocketPeer>(WebSocketPeer::create());
+		REQUIRE(c->connect_to_url(url) == OK);
+		clients.push_back(c);
+		_pump_ws(server, clients, 100);
+		CHECK_MESSAGE(_count_open(clients) == 0, "Idle connections must hold every handshake slot.");
+		_pump_ws(server, clients, 400);
+		CHECK_MESSAGE(_count_open(clients) == 1, "The handshake must proceed once idle connections time out.");
+	}
+	server->close();
 }
 
 } // namespace TestWSLPeer

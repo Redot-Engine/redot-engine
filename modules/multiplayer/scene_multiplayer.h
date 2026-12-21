@@ -130,6 +130,7 @@ private:
 	HashMap<int, PendingPeer> pending_peers; ///< `true` if locally finalized.
 	Callable auth_callback;
 	uint64_t auth_timeout = 3000;
+	int max_auth_pending = 64;
 	HashSet<int> connected_peers;
 
 	struct PeerClock {
@@ -215,6 +216,8 @@ public:
 	Callable get_auth_callback() const;
 	void set_auth_timeout(double p_timeout);
 	double get_auth_timeout() const;
+	void set_max_auth_pending(int p_count);
+	int get_max_auth_pending() const { return max_auth_pending; }
 	Vector<int> get_authenticating_peer_ids();
 
 	Error send_command(int p_to, const uint8_t *p_packet, int p_packet_len); ///< Used internally to relay packets when needed.

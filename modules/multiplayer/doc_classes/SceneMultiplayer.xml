@@ -138,6 +138,9 @@
 		<member name="lag_compensation_window" type="float" setter="set_lag_compensation_window" getter="get_lag_compensation_window" default="0.0">
 			How far back in time, in seconds, [method rewind] can go. When greater than [code]0[/code], each [MultiplayerSynchronizer] this peer has authority over records its synchronized properties every time they are sent. Requests older than this are clamped, which also limits how far a client can rewind the server. [code]0[/code] disables recording.
 		</member>
+		<member name="max_auth_pending" type="int" setter="set_max_auth_pending" getter="get_max_auth_pending" default="64">
+			The maximum number of peers that can be authenticating at the same time when [member auth_callback] is set. Peers connecting while this many are authenticating are disconnected immediately.
+		</member>
 		<member name="max_delta_packet_size" type="int" setter="set_max_delta_packet_size" getter="get_max_delta_packet_size" default="65535">
 			Maximum size of each delta packet. Higher values increase the chance of receiving full updates in a single frame, but also the chance of causing networking congestion (higher latency, disconnections). See [MultiplayerSynchronizer].
 		</member>
