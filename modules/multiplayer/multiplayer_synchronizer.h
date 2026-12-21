@@ -108,6 +108,12 @@ private:
 	LocalVector<InputEntry> input_queue;
 	uint32_t last_received_input = 0;
 	uint32_t last_processed_input = 0;
+	bool adaptive_input_buffer = false;
+	int input_buffer_target = 1;
+	bool input_refilling = true;
+	int input_window_pops = 0;
+	int input_window_min = INT_MAX;
+	bool input_window_starved = false;
 
 	double correction_smoothing = 0;
 	real_t correction_snap_distance = 0;
@@ -160,6 +166,8 @@ public:
 
 	static constexpr int MAX_PENDING_INPUTS = 256;
 	static constexpr int MAX_QUEUED_INPUTS = 64;
+	static constexpr int MAX_INPUT_BUFFER_TARGET = 16;
+	static constexpr int INPUT_BUFFER_WINDOW = 64;
 
 	void set_input_authority(int p_peer);
 	int get_input_authority() const { return input_authority; }
@@ -167,6 +175,9 @@ public:
 	int submit_input(const Variant &p_input);
 	Variant pop_input();
 	int get_pending_input_count() const { return input_queue.size(); }
+	void set_adaptive_input_buffer(bool p_enabled);
+	bool is_adaptive_input_buffer() const { return adaptive_input_buffer; }
+	int get_input_buffer_target() const { return input_buffer_target; }
 	int get_unacknowledged_input_count() const { return pending_inputs.size(); }
 	void clear_inputs();
 

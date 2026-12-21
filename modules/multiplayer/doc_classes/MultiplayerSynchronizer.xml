@@ -21,6 +21,12 @@
 				[param filter] should take a peer ID [int] and return a [bool].
 			</description>
 		</method>
+		<method name="get_input_buffer_target" qualifiers="const">
+			<return type="int" />
+			<description>
+				On the multiplayer authority, returns the number of inputs the [member adaptive_input_buffer] currently keeps queued before [method pop_input] resumes after running out.
+			</description>
+		</method>
 		<method name="get_pending_input_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -61,7 +67,7 @@
 		<method name="pop_input">
 			<return type="Variant" />
 			<description>
-				On the multiplayer authority, removes and returns the oldest received input, or [code]null[/code] if none is waiting. The sequence number of the returned input is sent back with the next synchronized state so the input authority can reconcile. Call it once per simulation tick and apply the input the same way the input authority does.
+				On the multiplayer authority, removes and returns the oldest received input, or [code]null[/code] if none is waiting. The sequence number of the returned input is sent back with the next synchronized state so the input authority can reconcile. Call it once per simulation tick and apply the input the same way the input authority does. See also [member adaptive_input_buffer].
 			</description>
 		</method>
 		<method name="remove_visibility_filter">
@@ -128,6 +134,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="adaptive_input_buffer" type="bool" setter="set_adaptive_input_buffer" getter="is_adaptive_input_buffer" default="false">
+			If [code]true[/code], [method pop_input] on the multiplayer authority absorbs network jitter and keeps input latency low. After running out of inputs, it returns [code]null[/code] until [method get_input_buffer_target] inputs are queued again, and the target grows each time the queue runs out. When the queue never runs out and always holds spare inputs for 64 calls in a row, the oldest input is discarded and the target shrinks, removing latency built up by a client running ahead. Discarded inputs are acknowledged like processed ones, so the input authority reconciles them away.
+		</member>
 		<member name="correction_node" type="NodePath" setter="set_correction_node" getter="get_correction_node" default="NodePath(&quot;&quot;)">
 			A [Node2D] or [Node3D] child of the [member root_path] node holding the visuals of a predicted node, such as a mesh or sprite. When a server correction moves the predicted node on the [member input_authority], this node keeps its global transform and then returns to its original local transform over [member correction_smoothing], hiding the snap. Synchronized properties are corrected immediately, so the simulation stays exact. Its local transform should not be changed by other code while predicting.
 		</member>

@@ -692,6 +692,82 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Client prediction reconciles with s
 	CHECK(harness.replays > 0);
 }
 
+TEST_CASE("[Multiplayer][Netcode] Adaptive input buffer absorbs jitter and drains backlog") {
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	uint32_t rng = 777;
+	auto next = [&rng]() {
+		rng = rng * 1664525u + 1013904223u;
+		return rng >> 8;
+	};
+
+	SUBCASE("Jitter") {
+		double depth[2] = {};
+		int starved[2] = {};
+		for (int adaptive = 0; adaptive < 2; adaptive++) {
+			rng = 777;
+			sync->set_adaptive_input_buffer(adaptive);
+			sync->clear_inputs();
+			uint32_t delivered = 0;
+			int hold = 0;
+			int last = 0;
+			for (int t = 0; t < 6000; t++) {
+				if (hold == 0 && next() % 100 < 2) {
+					hold = 6;
+				}
+				if (hold > 0) {
+					hold--;
+				} else {
+					const uint32_t frontier = MAX(0, t + 1 - int(next() % 3));
+					while (delivered < frontier) {
+						delivered++;
+						sync->queue_input(delivered, int(delivered));
+					}
+				}
+				const Variant input = sync->pop_input();
+				if (input.get_type() != Variant::NIL) {
+					CHECK(int(input) > last);
+					last = input;
+				}
+				if (t >= 1000) {
+					starved[adaptive] += input.get_type() == Variant::NIL;
+					depth[adaptive] += double(delivered - sync->get_last_processed_input()) / 5000.0;
+				}
+			}
+		}
+		CHECK_MESSAGE(depth[1] < depth[0] * 0.5, "Adaptive buffer must keep less input latency.");
+		CHECK_MESSAGE(starved[1] < 5000 * 0.02 * 6, "Adaptive buffer starves at most during loss bursts.");
+		CHECK(sync->get_input_buffer_target() >= 2);
+	}
+
+	SUBCASE("Backlog") {
+		sync->set_adaptive_input_buffer(true);
+		uint32_t seq = 0;
+		for (int i = 0; i < 20; i++) {
+			sync->queue_input(++seq, 0);
+		}
+		for (int t = 0; t < 64 * 30; t++) {
+			sync->queue_input(++seq, 0);
+			sync->pop_input();
+		}
+		CHECK(sync->get_pending_input_count() <= 2);
+		CHECK(sync->get_input_buffer_target() == 1);
+		CHECK(sync->get_last_processed_input() == seq - sync->get_pending_input_count());
+	}
+
+	SUBCASE("Disabled keeps every input") {
+		uint32_t seq = 0;
+		for (int i = 0; i < 20; i++) {
+			sync->queue_input(++seq, 0);
+		}
+		for (int t = 0; t < 64 * 30; t++) {
+			sync->queue_input(++seq, 0);
+			sync->pop_input();
+		}
+		CHECK(sync->get_pending_input_count() == 20);
+	}
+	memdelete(sync);
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Prediction corrections are smoothed on the visual node") {
 	LoopbackWorld world(1);
 	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);

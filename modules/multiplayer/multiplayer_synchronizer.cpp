@@ -592,6 +592,33 @@ int MultiplayerSynchronizer::submit_input(const Variant &p_input) {
 }
 
 Variant MultiplayerSynchronizer::pop_input() {
+	if (adaptive_input_buffer) {
+		const int depth = input_queue.size();
+		if (depth == 0 && !input_refilling) {
+			input_refilling = true;
+			if (!input_window_starved && input_buffer_target < MAX_INPUT_BUFFER_TARGET) {
+				input_buffer_target++;
+			}
+			input_window_starved = true;
+		}
+		if (input_refilling && depth < input_buffer_target) {
+			return Variant();
+		}
+		input_refilling = false;
+		input_window_min = MIN(input_window_min, depth);
+		if (++input_window_pops >= INPUT_BUFFER_WINDOW) {
+			if (!input_window_starved && input_window_min > 1) {
+				last_processed_input = input_queue[0].seq;
+				input_queue.remove_at(0);
+				if (input_buffer_target > 1) {
+					input_buffer_target--;
+				}
+			}
+			input_window_pops = 0;
+			input_window_min = INT_MAX;
+			input_window_starved = false;
+		}
+	}
 	if (input_queue.is_empty()) {
 		return Variant();
 	}
@@ -609,6 +636,20 @@ void MultiplayerSynchronizer::clear_inputs() {
 	input_queue.clear();
 	last_received_input = 0;
 	last_processed_input = 0;
+	input_buffer_target = 1;
+	input_refilling = true;
+	input_window_pops = 0;
+	input_window_min = INT_MAX;
+	input_window_starved = false;
+}
+
+void MultiplayerSynchronizer::set_adaptive_input_buffer(bool p_enabled) {
+	adaptive_input_buffer = p_enabled;
+	input_buffer_target = 1;
+	input_refilling = true;
+	input_window_pops = 0;
+	input_window_min = INT_MAX;
+	input_window_starved = false;
 }
 
 bool MultiplayerSynchronizer::take_inputs_dirty() {
@@ -1121,6 +1162,9 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("submit_input", "input"), &MultiplayerSynchronizer::submit_input);
 	ClassDB::bind_method(D_METHOD("pop_input"), &MultiplayerSynchronizer::pop_input);
 	ClassDB::bind_method(D_METHOD("get_pending_input_count"), &MultiplayerSynchronizer::get_pending_input_count);
+	ClassDB::bind_method(D_METHOD("set_adaptive_input_buffer", "enabled"), &MultiplayerSynchronizer::set_adaptive_input_buffer);
+	ClassDB::bind_method(D_METHOD("is_adaptive_input_buffer"), &MultiplayerSynchronizer::is_adaptive_input_buffer);
+	ClassDB::bind_method(D_METHOD("get_input_buffer_target"), &MultiplayerSynchronizer::get_input_buffer_target);
 	ClassDB::bind_method(D_METHOD("get_unacknowledged_input_count"), &MultiplayerSynchronizer::get_unacknowledged_input_count);
 	ClassDB::bind_method(D_METHOD("set_correction_smoothing", "time"), &MultiplayerSynchronizer::set_correction_smoothing);
 	ClassDB::bind_method(D_METHOD("get_correction_smoothing"), &MultiplayerSynchronizer::get_correction_smoothing);
@@ -1146,6 +1190,7 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "interpolation_delay", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:s"), "set_interpolation_delay", "get_interpolation_delay");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "relevancy_radius", PROPERTY_HINT_RANGE, "0,10000,0.1,or_greater"), "set_relevancy_radius", "get_relevancy_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "input_authority", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_input_authority", "get_input_authority");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "adaptive_input_buffer"), "set_adaptive_input_buffer", "is_adaptive_input_buffer");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "correction_node", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node2D,Node3D"), "set_correction_node", "get_correction_node");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "correction_smoothing", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:s"), "set_correction_smoothing", "get_correction_smoothing");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "correction_snap_distance", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater"), "set_correction_snap_distance", "get_correction_snap_distance");
