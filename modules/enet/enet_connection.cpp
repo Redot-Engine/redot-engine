@@ -45,8 +45,13 @@
 #include "core/variant/typed_array.h"
 
 void ENetConnection::broadcast(enet_uint8 p_channel, ENetPacket *p_packet) {
-	ERR_FAIL_NULL_MSG(host, "The ENetConnection instance isn't currently active.");
-	ERR_FAIL_COND_MSG(p_channel >= host->channelLimit, vformat("Unable to send packet on channel %d, max channels: %d", p_channel, (int)host->channelLimit));
+	if (!host || p_channel >= host->channelLimit) {
+		if (p_packet->referenceCount == 0) {
+			enet_packet_destroy(p_packet);
+		}
+		ERR_FAIL_NULL_MSG(host, "The ENetConnection instance isn't currently active.");
+		ERR_FAIL_MSG(vformat("Unable to send packet on channel %d, max channels: %d", p_channel, (int)host->channelLimit));
+	}
 	enet_host_broadcast(host, p_channel, p_packet);
 }
 

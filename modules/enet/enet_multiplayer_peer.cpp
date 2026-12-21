@@ -72,7 +72,7 @@ Error ENetMultiplayerPeer::create_server(int p_port, int p_max_clients, int p_ma
 	set_refuse_new_connections(false);
 	Ref<ENetConnection> host;
 	host.instantiate();
-	Error err = host->create_host_bound(bind_ip, p_port, p_max_clients, 0, p_max_channels > 0 ? p_max_channels + SYSCH_MAX : 0, p_out_bandwidth);
+	Error err = host->create_host_bound(bind_ip, p_port, p_max_clients, p_max_channels > 0 ? p_max_channels + SYSCH_MAX : 0, p_in_bandwidth, p_out_bandwidth);
 	if (err != OK) {
 		return err;
 	}
@@ -213,7 +213,11 @@ void ENetMultiplayerPeer::poll() {
 						continue;
 					}
 					// Client joined with invalid ID, probably trying to exploit us.
-					if (event.data < 2 || peers.has((int)event.data)) {
+					if (event.data < 2 || event.data > INT32_MAX || peers.has((int)event.data)) {
+						event.peer->reset();
+						continue;
+					}
+					if (event.peer->get_channels() < SYSCH_MAX || (hosts[0]->get_max_channels() < ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT && event.peer->get_channels() < hosts[0]->get_max_channels())) {
 						event.peer->reset();
 						continue;
 					}
@@ -394,12 +398,14 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 			_destroy_unused(packet);
 		} else {
 			peers[target_peer]->send(channel, packet);
+			_destroy_unused(packet);
 		}
 		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
 		_queue_flush(0);
 
 	} else if (active_mode == MODE_CLIENT) {
 		peers[1]->send(channel, packet); // Send to server for broadcast.
+		_destroy_unused(packet);
 		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
 		_queue_flush(0);
 
@@ -417,6 +423,7 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 			_destroy_unused(packet);
 		} else {
 			peers[target_peer]->send(channel, packet);
+			_destroy_unused(packet);
 			ERR_FAIL_COND_V(!hosts.has(target_peer), ERR_BUG);
 			_queue_flush(target_peer);
 		}

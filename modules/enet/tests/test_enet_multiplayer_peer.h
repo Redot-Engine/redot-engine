@@ -217,6 +217,65 @@ TEST_CASE("[Network][ENet][SceneTree] Packets sent in one frame share datagrams"
 	w.stop();
 }
 
+static int _start_server(Ref<ENetMultiplayerPeer> &r_server, int p_channels) {
+	r_server.instantiate();
+	r_server->set_bind_ip(IPAddress("127.0.0.1"));
+	for (int i = 0; i < 20; i++) {
+		int candidate = 30000 + (int)(OS::get_singleton()->get_ticks_usec() % 20000) + i;
+		if (r_server->create_server(candidate, 4, p_channels) == OK) {
+			return candidate;
+		}
+	}
+	return 0;
+}
+
+static int _raw_connect_and_count(Ref<ENetMultiplayerPeer> p_server, int p_port, int p_channels, uint32_t p_id) {
+	Ref<ENetConnection> client;
+	client.instantiate();
+	if (client->create_host(1, 0) != OK) {
+		return -1;
+	}
+	client->connect_to_host("127.0.0.1", p_port, p_channels, p_id);
+	for (int i = 0; i < 200; i++) {
+		p_server->poll();
+		ENetConnection::Event event;
+		while (client->service(0, event) > ENetConnection::EVENT_NONE) {
+			event = ENetConnection::Event();
+		}
+		OS::get_singleton()->delay_usec(1000);
+	}
+	p_server->poll();
+	List<Ref<ENetPacketPeer>> peers;
+	p_server->get_host()->get_peers(peers);
+	client->destroy();
+	return peers.size();
+}
+
+TEST_CASE("[Network][ENet][SceneTree] Server applies the configured channel limit") {
+	Ref<ENetMultiplayerPeer> server;
+	REQUIRE(_start_server(server, 3) != 0);
+	CHECK(server->get_host()->get_max_channels() == 5);
+	server->close();
+}
+
+TEST_CASE("[Network][ENet][SceneTree] Server rejects invalid peer ids and too few channels") {
+	Ref<ENetMultiplayerPeer> server;
+	const int port = _start_server(server, 3);
+	REQUIRE(port != 0);
+	CHECK(_raw_connect_and_count(server, port, 0, 0x80000005u) == 0);
+	CHECK(_raw_connect_and_count(server, port, 1, 12345) == 0);
+	CHECK(_raw_connect_and_count(server, port, 2, 12346) == 0);
+	CHECK(_raw_connect_and_count(server, port, 5, 12347) == 1);
+	server->close();
+
+	Ref<ENetMultiplayerPeer> open_server;
+	const int open_port = _start_server(open_server, 0);
+	REQUIRE(open_port != 0);
+	CHECK(_raw_connect_and_count(open_server, open_port, 1, 12348) == 0);
+	CHECK(_raw_connect_and_count(open_server, open_port, 2, 12349) == 1);
+	open_server->close();
+}
+
 TEST_CASE("[Network][ENet][SceneTree][Benchmark] Server send cost per frame" * doctest::skip(true)) {
 	const int CLIENTS = 32;
 	const int FRAMES = 300;

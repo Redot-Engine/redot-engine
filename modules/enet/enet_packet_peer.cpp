@@ -113,7 +113,11 @@ Error ENetPacketPeer::get_packet(const uint8_t **r_buffer, int &r_buffer_size) {
 Error ENetPacketPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size) {
 	ERR_FAIL_NULL_V(peer, ERR_UNCONFIGURED);
 	ENetPacket *packet = enet_packet_create(p_buffer, p_buffer_size, ENET_PACKET_FLAG_RELIABLE);
-	return send(0, packet) < 0 ? FAILED : OK;
+	if (send(0, packet) < 0) {
+		enet_packet_destroy(packet);
+		return FAILED;
+	}
+	return OK;
 }
 
 IPAddress ENetPacketPeer::get_remote_address() const {
@@ -205,7 +209,11 @@ Error ENetPacketPeer::_send(int p_channel, PackedByteArray p_packet, int p_flags
 	ERR_FAIL_COND_V_MSG(p_channel < 0 || p_channel > (int)peer->channelCount, ERR_INVALID_PARAMETER, "Invalid channel");
 	ERR_FAIL_COND_V_MSG(p_flags & ~FLAG_ALLOWED, ERR_INVALID_PARAMETER, "Invalid flags");
 	ENetPacket *packet = enet_packet_create(p_packet.ptr(), p_packet.size(), p_flags);
-	return send(p_channel, packet) == 0 ? OK : FAILED;
+	if (send(p_channel, packet) < 0) {
+		enet_packet_destroy(packet);
+		return FAILED;
+	}
+	return OK;
 }
 
 void ENetPacketPeer::_bind_methods() {
