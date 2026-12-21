@@ -70,6 +70,7 @@ public:
 	uint64_t bytes_sent = 0;
 	uint64_t packets_sent = 0;
 	bool drop_unreliable = false;
+	bool relay = false;
 	Vector<uint8_t> last_sent;
 	int capture_command = -1;
 	Vector<uint8_t> captured;
@@ -140,6 +141,7 @@ public:
 		emit_signal(SNAME("peer_disconnected"), p_peer);
 	}
 	virtual bool is_server() const override { return id == 1; }
+	virtual bool is_server_relay_supported() const override { return relay; }
 	virtual void poll() override {}
 	virtual void close() override {
 		while (links.size()) {
@@ -159,7 +161,7 @@ struct LoopbackWorld {
 	};
 	LocalVector<Endpoint> endpoints;
 
-	explicit LoopbackWorld(int p_clients) {
+	explicit LoopbackWorld(int p_clients, bool p_relay = false) {
 		GDREGISTER_CLASS(LoopbackMultiplayerPeer);
 		for (int i = 0; i <= p_clients; i++) {
 			Endpoint e;
@@ -169,6 +171,7 @@ struct LoopbackWorld {
 			e.mp.instantiate();
 			e.peer.instantiate();
 			e.peer->id = i == 0 ? 1 : 1000 + i;
+			e.peer->relay = p_relay;
 			e.mp->set_multiplayer_peer(e.peer);
 			SceneTree::get_singleton()->set_multiplayer(e.mp, e.root->get_path());
 			endpoints.push_back(e);
@@ -720,6 +723,101 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Malformed RPC arguments do not invo
 	world.endpoints[0].peer->deliver(world.endpoints[1].peer->id, packet.ptr(), packet.size(), MultiplayerPeer::TRANSFER_MODE_RELIABLE, 0);
 	world.poll();
 	CHECK(int(targets[0]->get_meta("k", 0)) == 7);
+}
+
+static Vector<Node *> _make_rpc_targets(LoopbackWorld &p_world) {
+	Dictionary rpc_cfg;
+	rpc_cfg["rpc_mode"] = MultiplayerAPI::RPC_MODE_ANY_PEER;
+	Vector<Node *> targets;
+	for (uint32_t i = 0; i < p_world.endpoints.size(); i++) {
+		Node *t = memnew(Node);
+		t->set_name("Target");
+		t->rpc_config("set_meta", rpc_cfg);
+		p_world.endpoints[i].root->add_child(t);
+		targets.push_back(t);
+	}
+	p_world.poll();
+	return targets;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Changing rpc_config at runtime takes effect") {
+	LoopbackWorld world(1);
+	world.poll();
+	Vector<Node *> targets = _make_rpc_targets(world);
+	targets[1]->rpc_id(1, "set_meta", "k", 1);
+	world.poll();
+	CHECK(int(targets[0]->get_meta("k", 0)) == 1);
+
+	Dictionary authority_cfg;
+	authority_cfg["rpc_mode"] = MultiplayerAPI::RPC_MODE_AUTHORITY;
+	targets[0]->rpc_config("set_meta", authority_cfg);
+	targets[1]->rpc_id(1, "set_meta", "k", 2);
+	ERR_PRINT_OFF;
+	world.poll();
+	ERR_PRINT_ON;
+	CHECK(int(targets[0]->get_meta("k", 0)) == 1);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] RPC paths cannot leave the multiplayer root") {
+	LoopbackWorld world(1);
+	world.poll();
+	Vector<Node *> targets = _make_rpc_targets(world);
+	targets[1]->rpc_id(1, "set_meta", "k", 3);
+	const Vector<uint8_t> packet = world.endpoints[1].peer->last_sent;
+	world.poll();
+	CHECK(int(targets[0]->get_meta("k", 0)) == 3);
+
+	const uint32_t node_target = decode_uint32(packet.ptr() + 1);
+	REQUIRE((node_target & 0x80000000) != 0);
+	const int path_ofs = node_target & 0x7FFFFFFF;
+	REQUIRE(path_ofs < packet.size());
+	for (const String &path : { String("../Net1/Target"), String("/root/Net1/Target") }) {
+		Vector<uint8_t> crafted = packet.slice(0, path_ofs);
+		const CharString cs = path.utf8();
+		for (int i = 0; i <= cs.length(); i++) {
+			crafted.push_back(cs.get_data()[i]);
+		}
+		ERR_PRINT_OFF;
+		world.endpoints[0].peer->deliver(world.endpoints[1].peer->id, crafted.ptr(), crafted.size(), MultiplayerPeer::TRANSFER_MODE_RELIABLE, 0);
+		world.poll();
+		ERR_PRINT_ON;
+		CHECK_FALSE(targets[1]->has_meta("k"));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Relay bandwidth limit drops excess relayed traffic") {
+	LoopbackWorld world(2, true);
+	world.poll();
+	Vector<Node *> targets = _make_rpc_targets(world);
+	const int other = world.endpoints[2].peer->id;
+	String big;
+	for (int i = 0; i < 600; i++) {
+		big += "x";
+	}
+
+	world.endpoints[0].mp->set_relay_bandwidth_limit(1000);
+	ERR_PRINT_OFF;
+	for (int i = 0; i < 5; i++) {
+		targets[1]->rpc_id(other, "set_meta", vformat("k%d", i), big);
+	}
+	world.poll();
+	ERR_PRINT_ON;
+	int received = 0;
+	for (int i = 0; i < 5; i++) {
+		received += targets[2]->has_meta(vformat("k%d", i)) ? 1 : 0;
+	}
+	CHECK(received == 2);
+
+	world.endpoints[0].mp->set_relay_bandwidth_limit(0);
+	for (int i = 0; i < 5; i++) {
+		targets[1]->rpc_id(other, "set_meta", vformat("j%d", i), big);
+	}
+	world.poll();
+	received = 0;
+	for (int i = 0; i < 5; i++) {
+		received += targets[2]->has_meta(vformat("j%d", i)) ? 1 : 0;
+	}
+	CHECK(received == 5);
 }
 
 static int test_spawn_calls = 0;

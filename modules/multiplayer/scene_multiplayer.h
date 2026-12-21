@@ -115,7 +115,15 @@ private:
 		bool local = false;
 		bool remote = false;
 		uint64_t time = 0;
+		uint32_t packets = 0;
 	};
+
+	struct RelayBudget {
+		double tokens = 0;
+		uint64_t last_usec = 0;
+	};
+
+	static constexpr uint32_t MAX_AUTH_PACKETS = 256;
 
 	Ref<MultiplayerPeer> multiplayer_peer;
 	MultiplayerPeer::ConnectionStatus last_connection_status = MultiplayerPeer::CONNECTION_DISCONNECTED;
@@ -148,7 +156,11 @@ private:
 	NodePath root_path;
 	bool allow_object_decoding = false;
 	bool server_relay = true;
+	int relay_bandwidth_limit = 4194304;
+	HashMap<int, RelayBudget> relay_budgets;
 	Ref<StreamPeerBuffer> relay_buffer;
+
+	bool _consume_relay_budget(int p_from, int p_bytes);
 
 	Ref<SceneCacheInterface> cache;
 	Ref<SceneReplicationInterface> replicator;
@@ -220,6 +232,8 @@ public:
 
 	void set_server_relay_enabled(bool p_enabled);
 	bool is_server_relay_enabled() const;
+	void set_relay_bandwidth_limit(int p_bytes_per_second);
+	int get_relay_bandwidth_limit() const;
 
 	void set_max_sync_packet_size(int p_size);
 	int get_max_sync_packet_size() const;

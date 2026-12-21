@@ -65,6 +65,8 @@ private:
 	struct RPCConfigCache {
 		HashMap<uint16_t, RPCConfig> configs;
 		HashMap<StringName, uint16_t> ids;
+		uint32_t node_version = 0;
+		ObjectID script;
 	};
 
 	struct SortRPCConfig {
@@ -105,6 +107,7 @@ protected:
 
 	void _parse_rpc_config(const Variant &p_config, bool p_for_node, RPCConfigCache &r_cache);
 	const RPCConfigCache &_get_node_config(const Node *p_node);
+	void _node_exited(ObjectID p_oid) { rpc_cache.erase(p_oid); }
 
 public:
 	Error rpcp(Object *p_obj, int p_peer_id, const StringName &p_method, const Variant **p_arg, int p_argcount);

@@ -346,7 +346,10 @@ Error SceneReplicationInterface::on_replication_stop(Object *p_obj, Variant p_co
 	interpolating_syncs.erase(sid);
 	rewound_syncs.erase(sid);
 	input_senders.erase(sid);
-	authority_net_ids.erase(sync->get_net_id());
+	const ObjectID *auth_sid = authority_net_ids.getptr(sync->get_net_id());
+	if (auth_sid && *auth_sid == sid) {
+		authority_net_ids.erase(sync->get_net_id());
+	}
 	sync->clear_lag_history();
 	sync_history.erase(sid);
 	recv_history.erase(sid);
@@ -360,7 +363,8 @@ Error SceneReplicationInterface::on_replication_stop(Object *p_obj, Variant p_co
 		E.value.last_watch_usecs.erase(sid);
 		E.value.sync_pending.erase(sid);
 		_forget_sync_baseline(E.value, slot);
-		if (sync->get_net_id()) {
+		const ObjectID *recv_sid = sync->get_net_id() ? E.value.recv_sync_ids.getptr(sync->get_net_id()) : nullptr;
+		if (recv_sid && *recv_sid == sid) {
 			E.value.recv_sync_ids.erase(sync->get_net_id());
 		}
 	}
@@ -766,13 +770,13 @@ Error SceneReplicationInterface::on_despawn_receive(int p_from, const uint8_t *p
 	ERR_FAIL_COND_V(!pinfo.recv_nodes.has(net_id), ERR_UNAUTHORIZED);
 	Node *node = get_id_as<Node>(pinfo.recv_nodes[net_id]);
 	ERR_FAIL_NULL_V(node, ERR_BUG);
-	pinfo.recv_nodes.erase(net_id);
 
 	const ObjectID oid = node->get_instance_id();
 	ERR_FAIL_COND_V(!tracked_nodes.has(oid), ERR_BUG);
 	MultiplayerSpawner *spawner = get_id_as<MultiplayerSpawner>(tracked_nodes[oid].spawner);
 	ERR_FAIL_NULL_V(spawner, ERR_DOES_NOT_EXIST);
 	ERR_FAIL_COND_V(p_from != spawner->get_multiplayer_authority(), ERR_UNAUTHORIZED);
+	pinfo.recv_nodes.erase(net_id);
 
 	if (node->get_parent() != nullptr) {
 		node->get_parent()->remove_child(node);
@@ -804,9 +808,12 @@ MultiplayerSynchronizer *SceneReplicationInterface::_find_synchronizer(int p_pee
 	MultiplayerSynchronizer *sync = nullptr;
 	if (p_net_id & 0x80000000) {
 		sync = Object::cast_to<MultiplayerSynchronizer>(multiplayer_cache->get_cached_object(p_peer, p_net_id & 0x7FFFFFFF));
-	} else if (peers_info[p_peer].recv_sync_ids.has(p_net_id)) {
-		const ObjectID &sid = peers_info[p_peer].recv_sync_ids[p_net_id];
-		sync = get_id_as<MultiplayerSynchronizer>(sid);
+	} else {
+		const PeerInfo *pinfo = peers_info.getptr(p_peer);
+		const ObjectID *sid = pinfo ? pinfo->recv_sync_ids.getptr(p_net_id) : nullptr;
+		if (sid) {
+			sync = get_id_as<MultiplayerSynchronizer>(*sid);
+		}
 	}
 	return sync;
 }

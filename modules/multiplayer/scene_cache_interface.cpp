@@ -101,11 +101,24 @@ void SceneCacheInterface::on_peer_change(int p_id, bool p_connected) {
 	}
 }
 
+Node *SceneCacheInterface::resolve_path(const NodePath &p_path) const {
+	ERR_FAIL_COND_V_MSG(p_path.is_absolute(), nullptr, vformat("Invalid node path received: '%s'. Absolute paths are not allowed.", String(p_path)));
+	for (int i = 0; i < p_path.get_name_count(); i++) {
+		ERR_FAIL_COND_V_MSG(p_path.get_name(i) == SNAME(".."), nullptr, vformat("Invalid node path received: '%s'. Paths outside the multiplayer root are not allowed.", String(p_path)));
+	}
+	Node *root_node = SceneTree::get_singleton()->get_root()->get_node_or_null(multiplayer->get_root_path());
+	ERR_FAIL_NULL_V(root_node, nullptr);
+	Node *node = root_node->get_node_or_null(p_path);
+	if (!node) {
+		return nullptr;
+	}
+	ERR_FAIL_COND_V_MSG(node->get_multiplayer().ptr() != multiplayer, nullptr, vformat("Invalid node path received: '%s'. The node belongs to a different multiplayer API.", String(p_path)));
+	return node;
+}
+
 void SceneCacheInterface::process_simplify_path(int p_from, const uint8_t *p_packet, int p_packet_len) {
 	ERR_FAIL_COND(!peers_info.has(p_from)); // Bug.
 	ERR_FAIL_COND_MSG(p_packet_len < 38, "Invalid packet received. Size too small.");
-	Node *root_node = SceneTree::get_singleton()->get_root()->get_node(multiplayer->get_root_path());
-	ERR_FAIL_NULL(root_node);
 	int ofs = 1;
 
 	String methods_md5 = String::utf8((const char *)(p_packet + ofs), 32);
@@ -120,15 +133,19 @@ void SceneCacheInterface::process_simplify_path(int p_from, const uint8_t *p_pac
 
 	const NodePath path = paths;
 
-	Node *node = root_node->get_node(path);
-	ERR_FAIL_NULL(node);
+	Node *node = resolve_path(path);
+	ERR_FAIL_NULL_MSG(node, vformat("Failed to resolve node path from peer %d: '%s'.", p_from, String(path)));
 	const bool valid_rpc_checksum = multiplayer->get_rpc_md5(node) == methods_md5;
 	if (valid_rpc_checksum == false) {
 		ERR_PRINT("The rpc node checksum failed. Make sure to have the same methods on both nodes. Node path: " + String(path));
 	}
 
-	peers_info[p_from].recv_nodes.insert(id, RecvNode(node->get_instance_id(), path));
 	NodeCache &cache = _track(node);
+	const int *old_id = cache.recv_ids.getptr(p_from);
+	if (old_id) {
+		peers_info[p_from].recv_nodes.erase(*old_id);
+	}
+	peers_info[p_from].recv_nodes.insert(id, RecvNode(node->get_instance_id(), path));
 	cache.recv_ids.insert(p_from, id);
 
 	// Send ack.
@@ -289,9 +306,7 @@ Object *SceneCacheInterface::get_cached_object(int p_from, uint32_t p_cache_id) 
 	Node *node = ObjectDB::get_instance<Node>(recv_node->oid);
 	if (!node) {
 		// Fallback to path lookup.
-		Node *root_node = SceneTree::get_singleton()->get_root()->get_node(multiplayer->get_root_path());
-		ERR_FAIL_NULL_V(root_node, nullptr);
-		node = root_node->get_node(recv_node->path);
+		node = resolve_path(recv_node->path);
 		if (node) {
 			recv_node->oid = node->get_instance_id();
 		}

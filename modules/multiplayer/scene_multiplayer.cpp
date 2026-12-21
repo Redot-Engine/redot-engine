@@ -103,7 +103,11 @@ Error SceneMultiplayer::poll() {
 #endif
 
 		if (pending_peers.has(sender)) {
-			ERR_CONTINUE(len < 2 || (packet[0] & CMD_MASK) != NETWORK_COMMAND_SYS || packet[1] != SYS_COMMAND_AUTH);
+			if (len < 2 || (packet[0] & CMD_MASK) != NETWORK_COMMAND_SYS || packet[1] != SYS_COMMAND_AUTH || ++pending_peers[sender].packets > MAX_AUTH_PACKETS) {
+				print_verbose(vformat("Disconnecting peer %d: invalid or excessive authentication packets.", sender));
+				multiplayer_peer->disconnect_peer(sender);
+				continue;
+			}
 			// Auth message.
 			PackedByteArray pba;
 			pba.resize(len - 2);
@@ -197,6 +201,7 @@ void SceneMultiplayer::clear() {
 	replicator->on_reset();
 	cache->clear();
 	relay_buffer->clear();
+	relay_budgets.clear();
 }
 
 void SceneMultiplayer::set_root_path(const NodePath &p_path) {
@@ -315,6 +320,7 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 	switch (sys_cmd_type) {
 		case SYS_COMMAND_ADD_PEER: {
 			ERR_FAIL_COND(!server_relay || !multiplayer_peer->is_server_relay_supported() || get_unique_id() == 1 || p_from != 1);
+			ERR_FAIL_COND_MSG(peer < 2 || peer == get_unique_id() || connected_peers.has(peer), vformat("Invalid relayed peer ID: %d.", peer));
 			_admit_peer(peer); // Relayed peers are automatically accepted.
 		} break;
 		case SYS_COMMAND_DEL_PEER: {
@@ -332,6 +338,16 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 				if (unlikely(peer > 0 && !connected_peers.has(peer))) {
 					return;
 				}
+				int fanout = 1;
+				if (peer <= 0) {
+					fanout = connected_peers.size() - 1 - ((peer < 0 && -peer != p_from && connected_peers.has(-peer)) ? 1 : 0);
+				}
+				if (!_consume_relay_budget(p_from, (len + SYS_CMD_SIZE) * MAX(fanout, 0))) {
+					WARN_PRINT_ONCE("Relay bandwidth limit exceeded, dropping relayed packets.");
+					return;
+				}
+				const MultiplayerPeer::TransferMode prev_mode = multiplayer_peer->get_transfer_mode();
+				const int prev_channel = multiplayer_peer->get_transfer_channel();
 				// Send relay packet.
 				relay_buffer->seek(0);
 				relay_buffer->put_u8(NETWORK_COMMAND_SYS);
@@ -345,6 +361,8 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 					// Single destination.
 					multiplayer_peer->set_target_peer(peer);
 					_send(data.ptr(), relay_buffer->get_position());
+					multiplayer_peer->set_transfer_mode(prev_mode);
+					multiplayer_peer->set_transfer_channel(prev_channel);
 				} else {
 					// Multiple destinations.
 					for (const int &P : connected_peers) {
@@ -355,6 +373,8 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 						multiplayer_peer->set_target_peer(P);
 						_send(data.ptr(), relay_buffer->get_position());
 					}
+					multiplayer_peer->set_transfer_mode(prev_mode);
+					multiplayer_peer->set_transfer_channel(prev_channel);
 					if (peer != -1) {
 						// The server is one of the targets, process the packet with sender as source.
 						should_process = true;
@@ -363,6 +383,7 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 				}
 			} else {
 				ERR_FAIL_COND(p_from != 1); // Bug.
+				ERR_FAIL_COND_MSG(!connected_peers.has(peer), vformat("Relayed packet from unknown peer %d.", peer));
 				should_process = true;
 			}
 			if (should_process) {
@@ -557,6 +578,7 @@ void SceneMultiplayer::_del_peer(int p_id) {
 	replicator->on_peer_change(p_id, false);
 	cache->on_peer_change(p_id, false);
 	connected_peers.erase(p_id);
+	relay_budgets.erase(p_id);
 	peer_clocks.erase(p_id);
 	peer_view_nodes.erase(p_id);
 	emit_signal(SNAME("peer_disconnected"), p_id);
@@ -755,6 +777,34 @@ bool SceneMultiplayer::is_server_relay_enabled() const {
 	return server_relay;
 }
 
+void SceneMultiplayer::set_relay_bandwidth_limit(int p_bytes_per_second) {
+	ERR_FAIL_COND(p_bytes_per_second < 0);
+	relay_bandwidth_limit = p_bytes_per_second;
+	relay_budgets.clear();
+}
+
+int SceneMultiplayer::get_relay_bandwidth_limit() const {
+	return relay_bandwidth_limit;
+}
+
+bool SceneMultiplayer::_consume_relay_budget(int p_from, int p_bytes) {
+	if (relay_bandwidth_limit <= 0) {
+		return true;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	RelayBudget *budget = relay_budgets.getptr(p_from);
+	if (!budget) {
+		budget = &relay_budgets.insert(p_from, RelayBudget{ double(relay_bandwidth_limit), now })->value;
+	}
+	budget->tokens = MIN(double(relay_bandwidth_limit), budget->tokens + double(relay_bandwidth_limit) * double(now - budget->last_usec) / 1000000.0);
+	budget->last_usec = now;
+	if (budget->tokens <= 0) {
+		return false;
+	}
+	budget->tokens -= p_bytes;
+	return true;
+}
+
 void SceneMultiplayer::set_max_sync_packet_size(int p_size) {
 	replicator->set_max_sync_packet_size(p_size);
 }
@@ -836,6 +886,8 @@ void SceneMultiplayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_object_decoding_allowed"), &SceneMultiplayer::is_object_decoding_allowed);
 	ClassDB::bind_method(D_METHOD("set_server_relay_enabled", "enabled"), &SceneMultiplayer::set_server_relay_enabled);
 	ClassDB::bind_method(D_METHOD("is_server_relay_enabled"), &SceneMultiplayer::is_server_relay_enabled);
+	ClassDB::bind_method(D_METHOD("set_relay_bandwidth_limit", "bytes_per_second"), &SceneMultiplayer::set_relay_bandwidth_limit);
+	ClassDB::bind_method(D_METHOD("get_relay_bandwidth_limit"), &SceneMultiplayer::get_relay_bandwidth_limit);
 	ClassDB::bind_method(D_METHOD("send_bytes", "bytes", "id", "mode", "channel"), &SceneMultiplayer::send_bytes, DEFVAL(MultiplayerPeer::TARGET_PEER_BROADCAST), DEFVAL(MultiplayerPeer::TRANSFER_MODE_RELIABLE), DEFVAL(0));
 
 	ClassDB::bind_method(D_METHOD("get_max_sync_packet_size"), &SceneMultiplayer::get_max_sync_packet_size);
@@ -866,6 +918,7 @@ void SceneMultiplayer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "allow_object_decoding"), "set_allow_object_decoding", "is_object_decoding_allowed");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "refuse_new_connections"), "set_refuse_new_connections", "is_refusing_new_connections");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "server_relay"), "set_server_relay_enabled", "is_server_relay_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "relay_bandwidth_limit", PROPERTY_HINT_RANGE, "0,100000000,1,or_greater,suffix:B/s"), "set_relay_bandwidth_limit", "get_relay_bandwidth_limit");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_sync_packet_size"), "set_max_sync_packet_size", "get_max_sync_packet_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "sync_bandwidth_limit", PROPERTY_HINT_RANGE, "0,10000000,1,or_greater,suffix:B/s"), "set_sync_bandwidth_limit", "get_sync_bandwidth_limit");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "sync_delta_compression"), "set_sync_delta_compression", "is_sync_delta_compression_enabled");

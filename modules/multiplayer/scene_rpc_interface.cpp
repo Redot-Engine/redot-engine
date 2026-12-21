@@ -42,6 +42,7 @@
 
 #include "core/debugger/engine_debugger.h"
 #include "core/io/marshalls.h"
+#include "core/object/script_language.h"
 #include "scene/main/multiplayer_api.h"
 #include "scene/main/node.h"
 #include "scene/main/window.h"
@@ -109,13 +110,22 @@ void SceneRPCInterface::_parse_rpc_config(const Variant &p_config, bool p_for_no
 
 const SceneRPCInterface::RPCConfigCache &SceneRPCInterface::_get_node_config(const Node *p_node) {
 	const ObjectID oid = p_node->get_instance_id();
-	if (rpc_cache.has(oid)) {
-		return rpc_cache[oid];
+	const uint32_t version = p_node->get_node_rpc_config_version();
+	const ScriptInstance *si = p_node->get_script_instance();
+	const ObjectID script = si && si->get_script().is_valid() ? si->get_script()->get_instance_id() : ObjectID();
+	RPCConfigCache *existing = rpc_cache.getptr(oid);
+	if (existing && existing->node_version == version && existing->script == script) {
+		return *existing;
 	}
 	RPCConfigCache cache;
+	cache.node_version = version;
+	cache.script = script;
 	_parse_rpc_config(p_node->get_node_rpc_config(), true, cache);
-	if (p_node->get_script_instance()) {
-		_parse_rpc_config(p_node->get_script_instance()->get_rpc_config(), false, cache);
+	if (si) {
+		_parse_rpc_config(si->get_rpc_config(), false, cache);
+	}
+	if (!existing) {
+		const_cast<Node *>(p_node)->connect(SceneStringName(tree_exited), callable_mp(this, &SceneRPCInterface::_node_exited).bind(oid), Object::CONNECT_ONE_SHOT);
 	}
 	rpc_cache[oid] = cache;
 	return rpc_cache[oid];
@@ -133,8 +143,6 @@ String SceneRPCInterface::get_rpc_md5(const Object *p_obj) {
 }
 
 Node *SceneRPCInterface::_process_get_node(int p_from, const uint8_t *p_packet, uint32_t p_node_target, int p_packet_len) {
-	Node *root_node = SceneTree::get_singleton()->get_root()->get_node(multiplayer->get_root_path());
-	ERR_FAIL_NULL_V(root_node, nullptr);
 	Node *node = nullptr;
 
 	if (p_node_target & 0x80000000) {
@@ -147,7 +155,7 @@ Node *SceneRPCInterface::_process_get_node(int p_from, const uint8_t *p_packet, 
 
 		NodePath np = paths;
 
-		node = root_node->get_node(np);
+		node = multiplayer_cache->resolve_path(np);
 
 		if (!node) {
 			ERR_PRINT("Failed to get path from RPC: " + String(np) + ".");
@@ -238,7 +246,7 @@ void SceneRPCInterface::_process_rpc(Node *p_node, const uint16_t p_rpc_method_i
 	// Check that remote can call the RPC on this node.
 	const RPCConfigCache &cache_config = _get_node_config(p_node);
 	ERR_FAIL_COND(!cache_config.configs.has(p_rpc_method_id));
-	const RPCConfig &config = cache_config.configs[p_rpc_method_id];
+	const RPCConfig config = cache_config.configs[p_rpc_method_id];
 
 	bool can_call = false;
 	switch (config.rpc_mode) {
