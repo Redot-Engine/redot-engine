@@ -163,6 +163,7 @@ ENetConnection::EventType ENetConnection::_parse_event(const ENetEvent &p_event,
 				r_event.packet = p_event.packet;
 				return EVENT_RECEIVE;
 			}
+			enet_packet_destroy(p_event.packet);
 			return EVENT_ERROR;
 		} break;
 		case ENET_EVENT_TYPE_NONE:

@@ -152,6 +152,10 @@
 		</method>
 	</methods>
 	<members>
+		<member name="allowed_origins" type="PackedStringArray" setter="set_allowed_origins" getter="get_allowed_origins" default="PackedStringArray()">
+			The origins allowed to connect when acting as a server, e.g. [code]"https://example.com"[/code]. When not empty, handshake requests whose [code]Origin[/code] header is not in the list are rejected. Requests without an [code]Origin[/code] header, such as those from non-browser clients, are always accepted. When empty (default), all origins are accepted.
+			[b]Note:[/b] Browsers allow any web page to open WebSocket connections to [code]localhost[/code] and LAN servers. Set this on servers that should only be reachable from your own web pages.
+		</member>
 		<member name="handshake_headers" type="PackedStringArray" setter="set_handshake_headers" getter="get_handshake_headers" default="PackedStringArray()">
 			The extra HTTP headers to be sent during the WebSocket handshake.
 			[b]Note:[/b] Not supported in Web exports due to browsers' restrictions.

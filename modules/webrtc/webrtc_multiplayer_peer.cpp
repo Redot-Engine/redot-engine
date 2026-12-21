@@ -368,7 +368,16 @@ Error WebRTCMultiplayerPeer::get_packet(const uint8_t **r_buffer, int &r_buffer_
 		_find_next_peer();
 		ERR_FAIL_V(ERR_UNAVAILABLE);
 	}
-	for (Ref<WebRTCDataChannel> &E : peer_map[next_packet_peer]->channels) {
+	List<Ref<WebRTCDataChannel>> &channels = peer_map[next_packet_peer]->channels;
+	if (next_packet_channel >= 0 && next_packet_channel < channels.size()) {
+		Ref<WebRTCDataChannel> ch = channels.get(next_packet_channel);
+		if (ch->get_available_packet_count()) {
+			Error err = ch->get_packet(r_buffer, r_buffer_size);
+			_find_next_peer();
+			return err;
+		}
+	}
+	for (Ref<WebRTCDataChannel> &E : channels) {
 		if (E->get_available_packet_count()) {
 			Error err = E->get_packet(r_buffer, r_buffer_size);
 			_find_next_peer();

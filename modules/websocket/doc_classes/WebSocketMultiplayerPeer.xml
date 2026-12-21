@@ -51,6 +51,9 @@
 		</method>
 	</methods>
 	<members>
+		<member name="allowed_origins" type="PackedStringArray" setter="set_allowed_origins" getter="get_allowed_origins" default="PackedStringArray()">
+			The origins allowed to connect to the server. See [member WebSocketPeer.allowed_origins] for more details.
+		</member>
 		<member name="handshake_headers" type="PackedStringArray" setter="set_handshake_headers" getter="get_handshake_headers" default="PackedStringArray()">
 			The extra headers to use during handshake. See [member WebSocketPeer.handshake_headers] for more details.
 		</member>

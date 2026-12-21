@@ -194,6 +194,9 @@ bool WSLPeer::_parse_client_request() {
 	WSL_CHECK_EX("connection");
 #undef WSL_CHECK_EX
 #undef WSL_CHECK
+	if (!allowed_origins.is_empty() && headers.has("origin")) {
+		ERR_FAIL_COND_V_MSG(!allowed_origins.has(headers["origin"]), false, "WebSocket origin not allowed: '" + headers["origin"] + "'.");
+	}
 	session_key = headers["sec-websocket-key"];
 	if (headers.has("sec-websocket-protocol")) {
 		Vector<String> protos = headers["sec-websocket-protocol"].split(",");

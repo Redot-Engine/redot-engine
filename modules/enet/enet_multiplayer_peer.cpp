@@ -320,6 +320,10 @@ void ENetMultiplayerPeer::close() {
 
 	active_mode = MODE_NONE;
 	pending_flush_hosts.clear();
+	for (Packet &P : incoming_packets) {
+		P.packet->referenceCount--;
+		_destroy_unused(P.packet);
+	}
 	incoming_packets.clear();
 	peers.clear();
 	hosts.clear();

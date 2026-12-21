@@ -163,6 +163,25 @@ TEST_CASE("[Network][WebSocket] Control frames inside a fragmented message are n
 	p.stop();
 }
 
+TEST_CASE("[Network][WebSocket] Server only accepts allowed origins") {
+	const String request = "GET /chat HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+	const String origins[] = { "Origin: https://evil.example\r\n", "Origin: https://good.example\r\n", "" };
+	const WebSocketPeer::State expected[] = { WebSocketPeer::STATE_CLOSED, WebSocketPeer::STATE_OPEN, WebSocketPeer::STATE_OPEN };
+	for (int i = 0; i < 3; i++) {
+		WSLTestPair p;
+		REQUIRE(p.start());
+		Vector<String> allowed;
+		allowed.push_back("https://good.example");
+		p.server->set_allowed_origins(allowed);
+		ERR_PRINT_OFF;
+		p.send(request + origins[i] + "\r\n");
+		p.pump();
+		ERR_PRINT_ON;
+		CHECK(p.server->get_ready_state() == expected[i]);
+		p.stop();
+	}
+}
+
 } // namespace TestWSLPeer
 
 #endif // WEB_ENABLED

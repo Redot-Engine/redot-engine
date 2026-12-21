@@ -128,6 +128,9 @@ public:
 	void set_supported_protocols(const Vector<String> &p_protocols);
 	Vector<String> get_supported_protocols() const;
 
+	void set_allowed_origins(const Vector<String> &p_origins);
+	Vector<String> get_allowed_origins() const;
+
 	void set_handshake_headers(const Vector<String> &p_headers);
 	Vector<String> get_handshake_headers() const;
 

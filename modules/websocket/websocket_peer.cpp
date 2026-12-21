@@ -67,6 +67,8 @@ void WebSocketPeer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_supported_protocols"), &WebSocketPeer::_get_supported_protocols);
 	ClassDB::bind_method(D_METHOD("set_supported_protocols", "protocols"), &WebSocketPeer::set_supported_protocols);
+	ClassDB::bind_method(D_METHOD("get_allowed_origins"), &WebSocketPeer::get_allowed_origins);
+	ClassDB::bind_method(D_METHOD("set_allowed_origins", "origins"), &WebSocketPeer::set_allowed_origins);
 	ClassDB::bind_method(D_METHOD("get_handshake_headers"), &WebSocketPeer::_get_handshake_headers);
 	ClassDB::bind_method(D_METHOD("set_handshake_headers", "protocols"), &WebSocketPeer::set_handshake_headers);
 
@@ -82,6 +84,7 @@ void WebSocketPeer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_heartbeat_interval"), &WebSocketPeer::get_heartbeat_interval);
 
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "supported_protocols"), "set_supported_protocols", "get_supported_protocols");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "allowed_origins"), "set_allowed_origins", "get_allowed_origins");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "handshake_headers"), "set_handshake_headers", "get_handshake_headers");
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "inbound_buffer_size"), "set_inbound_buffer_size", "get_inbound_buffer_size");
@@ -119,6 +122,17 @@ void WebSocketPeer::set_supported_protocols(const Vector<String> &p_protocols) {
 
 const Vector<String> WebSocketPeer::get_supported_protocols() const {
 	return supported_protocols;
+}
+
+void WebSocketPeer::set_allowed_origins(const Vector<String> &p_origins) {
+	allowed_origins.resize(p_origins.size());
+	for (int i = 0; i < p_origins.size(); i++) {
+		allowed_origins.write[i] = p_origins[i].strip_edges();
+	}
+}
+
+Vector<String> WebSocketPeer::get_allowed_origins() const {
+	return allowed_origins;
 }
 
 Vector<String> WebSocketPeer::_get_supported_protocols() const {

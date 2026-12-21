@@ -52,6 +52,7 @@ WebSocketMultiplayerPeer::~WebSocketMultiplayerPeer() {
 Ref<WebSocketPeer> WebSocketMultiplayerPeer::_create_peer() {
 	Ref<WebSocketPeer> peer = Ref<WebSocketPeer>(WebSocketPeer::create());
 	peer->set_supported_protocols(get_supported_protocols());
+	peer->set_allowed_origins(get_allowed_origins());
 	peer->set_handshake_headers(get_handshake_headers());
 	peer->set_inbound_buffer_size(get_inbound_buffer_size());
 	peer->set_outbound_buffer_size(get_outbound_buffer_size());
@@ -89,6 +90,8 @@ void WebSocketMultiplayerPeer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_supported_protocols"), &WebSocketMultiplayerPeer::get_supported_protocols);
 	ClassDB::bind_method(D_METHOD("set_supported_protocols", "protocols"), &WebSocketMultiplayerPeer::set_supported_protocols);
+	ClassDB::bind_method(D_METHOD("get_allowed_origins"), &WebSocketMultiplayerPeer::get_allowed_origins);
+	ClassDB::bind_method(D_METHOD("set_allowed_origins", "origins"), &WebSocketMultiplayerPeer::set_allowed_origins);
 
 	ClassDB::bind_method(D_METHOD("get_handshake_headers"), &WebSocketMultiplayerPeer::get_handshake_headers);
 	ClassDB::bind_method(D_METHOD("set_handshake_headers", "protocols"), &WebSocketMultiplayerPeer::set_handshake_headers);
@@ -106,6 +109,7 @@ void WebSocketMultiplayerPeer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_max_queued_packets"), &WebSocketMultiplayerPeer::get_max_queued_packets);
 
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "supported_protocols"), "set_supported_protocols", "get_supported_protocols");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "allowed_origins"), "set_allowed_origins", "get_allowed_origins");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "handshake_headers"), "set_handshake_headers", "get_handshake_headers");
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "inbound_buffer_size"), "set_inbound_buffer_size", "get_inbound_buffer_size");
@@ -150,7 +154,7 @@ Error WebSocketMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer
 	if (is_server()) {
 		if (target_peer > 0) {
 			ERR_FAIL_COND_V_MSG(!peers_map.has(target_peer), ERR_INVALID_PARAMETER, "Peer not found: " + itos(target_peer));
-			get_peer(target_peer)->put_packet(p_buffer, p_buffer_size);
+			return get_peer(target_peer)->put_packet(p_buffer, p_buffer_size);
 		} else {
 			for (KeyValue<int, Ref<WebSocketPeer>> &E : peers_map) {
 				if (target_peer && -target_peer == E.key) {
@@ -293,7 +297,11 @@ void WebSocketMultiplayerPeer::_poll_server() {
 		peer.time = OS::get_singleton()->get_ticks_msec();
 		peer.tcp = tcp_server->take_connection();
 		peer.connection = peer.tcp;
-		pending_peers[generate_unique_id()] = peer;
+		int id = generate_unique_id();
+		while (peers_map.has(id) || pending_peers.has(id)) {
+			id = generate_unique_id();
+		}
+		pending_peers[id] = peer;
 	}
 
 	// Process pending peers.
@@ -434,6 +442,14 @@ void WebSocketMultiplayerPeer::set_supported_protocols(const Vector<String> &p_p
 
 Vector<String> WebSocketMultiplayerPeer::get_supported_protocols() const {
 	return peer_config->get_supported_protocols();
+}
+
+void WebSocketMultiplayerPeer::set_allowed_origins(const Vector<String> &p_origins) {
+	peer_config->set_allowed_origins(p_origins);
+}
+
+Vector<String> WebSocketMultiplayerPeer::get_allowed_origins() const {
+	return peer_config->get_allowed_origins();
 }
 
 void WebSocketMultiplayerPeer::set_handshake_headers(const Vector<String> &p_headers) {
