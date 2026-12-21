@@ -1179,12 +1179,20 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_s
 	return &es;
 }
 
-const LocalVector<ObjectID> &SceneReplicationInterface::_prioritize_syncs(PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec) {
+const LocalVector<ObjectID> &SceneReplicationInterface::_prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec) {
 	const double cap = MAX(sync_bandwidth_limit * 0.1, (double)sync_mtu);
 	if (p_info.sync_budget_usec != 0 && p_usec > p_info.sync_budget_usec) {
 		p_info.sync_tokens = MIN(p_info.sync_tokens + sync_bandwidth_limit * (p_usec - p_info.sync_budget_usec) / 1000000.0, cap);
 	}
 	p_info.sync_budget_usec = p_usec;
+
+	Node *viewer = multiplayer->get_peer_view_node(p_peer);
+	const Node2D *viewer_2d = Object::cast_to<Node2D>(viewer);
+	const Vector2 viewer_pos_2d = viewer_2d ? viewer_2d->get_global_position() : Vector2();
+#ifndef _3D_DISABLED
+	const Node3D *viewer_3d = Object::cast_to<Node3D>(viewer);
+	const Vector3 viewer_pos_3d = viewer_3d ? viewer_3d->get_global_position() : Vector3();
+#endif
 
 	ranked_scratch.clear();
 	for (const ObjectID &oid : p_synchronizers) {
@@ -1194,10 +1202,29 @@ const LocalVector<ObjectID> &SceneReplicationInterface::_prioritize_syncs(PeerIn
 		}
 		float *pending = p_info.sync_pending.getptr(oid);
 		if (sync->update_outbound_sync_time(p_usec)) {
+			float priority = sync->get_replication_priority();
+			const real_t falloff = sync->get_priority_distance();
+			if (falloff > 0 && viewer) {
+				Node *root = sync->get_root_node();
+				real_t dist = -1;
+				const Node2D *root_2d = Object::cast_to<Node2D>(root);
+				if (root_2d && viewer_2d) {
+					dist = root_2d->get_global_position().distance_to(viewer_pos_2d);
+				}
+#ifndef _3D_DISABLED
+				const Node3D *root_3d = Object::cast_to<Node3D>(root);
+				if (root_3d && viewer_3d) {
+					dist = root_3d->get_global_position().distance_to(viewer_pos_3d);
+				}
+#endif
+				if (dist >= 0) {
+					priority *= falloff / (falloff + dist);
+				}
+			}
 			if (pending) {
-				*pending += sync->get_replication_priority();
+				*pending += priority;
 			} else {
-				pending = &p_info.sync_pending.insert(oid, sync->get_replication_priority())->value;
+				pending = &p_info.sync_pending.insert(oid, priority)->value;
 			}
 		}
 		if (pending) {
@@ -1216,7 +1243,7 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 	PeerInfo *info = peers_info.getptr(p_peer);
 	ERR_FAIL_NULL(info);
 	const bool limited = sync_bandwidth_limit > 0;
-	const LocalVector<ObjectID> &order = limited ? _prioritize_syncs(*info, p_synchronizers, p_usec) : p_synchronizers;
+	const LocalVector<ObjectID> &order = limited ? _prioritize_syncs(p_peer, *info, p_synchronizers, p_usec) : p_synchronizers;
 	const bool use_delta = sync_delta_compression;
 	const uint32_t tick = uint32_t(network_tick);
 	MAKE_ROOM(/* header */ 13 + /* element */ 4 + 4 + sync_mtu);

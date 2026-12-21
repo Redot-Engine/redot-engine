@@ -240,7 +240,7 @@ private:
 	void _apply_sync_ack(PeerInfo &p_info, uint16_t p_seq);
 	Error _on_sync_ack(int p_from, const uint8_t *p_buffer, int p_buffer_len);
 	void _send_sync_acks();
-	const LocalVector<ObjectID> &_prioritize_syncs(PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
+	const LocalVector<ObjectID> &_prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
 	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len);
 	Error _make_despawn_packet(Node *p_node, int &r_len);
 	Error _send_raw(const uint8_t *p_buffer, int p_size, int p_peer, bool p_reliable);

@@ -846,6 +846,11 @@ void MultiplayerSynchronizer::set_replication_priority(float p_priority) {
 	replication_priority = MAX(p_priority, 0.0f);
 }
 
+void MultiplayerSynchronizer::set_priority_distance(real_t p_distance) {
+	ERR_FAIL_COND_MSG(p_distance < 0, "Priority distance must be greater or equal to 0 (where 0 disables it).");
+	priority_distance = p_distance;
+}
+
 bool MultiplayerSynchronizer::_is_relevant_to(int p_peer) {
 	if (p_peer <= 0) {
 		return false;
@@ -1180,6 +1185,8 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_relevancy_radius"), &MultiplayerSynchronizer::get_relevancy_radius);
 	ClassDB::bind_method(D_METHOD("set_replication_priority", "priority"), &MultiplayerSynchronizer::set_replication_priority);
 	ClassDB::bind_method(D_METHOD("get_replication_priority"), &MultiplayerSynchronizer::get_replication_priority);
+	ClassDB::bind_method(D_METHOD("set_priority_distance", "distance"), &MultiplayerSynchronizer::set_priority_distance);
+	ClassDB::bind_method(D_METHOD("get_priority_distance"), &MultiplayerSynchronizer::get_priority_distance);
 
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "root_path"), "set_root_path", "get_root_path");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "replication_interval", PROPERTY_HINT_RANGE, "0,5,0.001,suffix:s"), "set_replication_interval", "get_replication_interval");
@@ -1195,6 +1202,7 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "correction_smoothing", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:s"), "set_correction_smoothing", "get_correction_smoothing");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "correction_snap_distance", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater"), "set_correction_snap_distance", "get_correction_snap_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "replication_priority", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater"), "set_replication_priority", "get_replication_priority");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "priority_distance", PROPERTY_HINT_RANGE, "0,10000,0.1,or_greater"), "set_priority_distance", "get_priority_distance");
 
 	BIND_ENUM_CONSTANT(VISIBILITY_PROCESS_IDLE);
 	BIND_ENUM_CONSTANT(VISIBILITY_PROCESS_PHYSICS);

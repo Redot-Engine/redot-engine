@@ -366,6 +366,63 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Bandwidth limit sends by accumulate
 	}
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Priority distance sends closer nodes more often") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const real_t offsets[3] = { 0, 20, 200 };
+	Node3D *server[3];
+	Node3D *client[3];
+	for (int i = 0; i < 3; i++) {
+		server[i] = world.add_synced(0, vformat("N%d", i), cfg);
+		client[i] = world.add_synced(1, vformat("N%d", i), cfg);
+		Object::cast_to<MultiplayerSynchronizer>(server[i]->get_node(NodePath("Sync")))->set_priority_distance(10);
+	}
+	Node3D *viewer = memnew(Node3D);
+	world.endpoints[0].root->add_child(viewer);
+	world.endpoints[0].mp->set_peer_view_node(world.endpoints[1].peer->id, viewer);
+	world.poll();
+
+	world.endpoints[0].mp->set_sync_bandwidth_limit(2000);
+	int updates[3] = { 0, 0, 0 };
+	for (int tick = 1; tick <= 300; tick++) {
+		viewer->set_position(Vector3(tick, 0, 0));
+		for (int i = 0; i < 3; i++) {
+			server[i]->set_position(Vector3(tick, offsets[i], 0));
+		}
+		world.poll(1);
+		for (int i = 0; i < 3; i++) {
+			if (client[i]->get_position().x == tick) {
+				updates[i]++;
+			}
+		}
+		OS::get_singleton()->delay_usec(2000);
+	}
+	INFO(vformat("Updates: %d, %d, %d", updates[0], updates[1], updates[2]));
+	CHECK_MESSAGE(updates[0] > 2 * updates[1], "Closer nodes must be sent more often.");
+	CHECK_MESSAGE(updates[1] > 2 * updates[2], "Closer nodes must be sent more often.");
+	CHECK_MESSAGE(updates[2] > 0, "Distant nodes must not starve.");
+
+	world.endpoints[0].mp->set_peer_view_node(world.endpoints[1].peer->id, nullptr);
+	for (int i = 0; i < 3; i++) {
+		updates[i] = 0;
+	}
+	for (int tick = 1000; tick < 1300; tick++) {
+		for (int i = 0; i < 3; i++) {
+			server[i]->set_position(Vector3(tick, offsets[i], 0));
+		}
+		world.poll(1);
+		for (int i = 0; i < 3; i++) {
+			if (client[i]->get_position().x == tick) {
+				updates[i]++;
+			}
+		}
+		OS::get_singleton()->delay_usec(2000);
+	}
+	INFO(vformat("Without viewer: %d, %d, %d", updates[0], updates[1], updates[2]));
+	CHECK_MESSAGE(updates[2] * 2 > updates[0], "Without a view node, priority must not depend on distance.");
+	CHECK_MESSAGE(updates[0] * 2 > updates[2], "Without a view node, priority must not depend on distance.");
+}
+
 static Ref<SceneReplicationConfig> _make_wide_config() {
 	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
 	NodePath scale(".:scale");

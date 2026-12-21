@@ -125,6 +125,7 @@ private:
 
 	real_t relevancy_radius = 0;
 	float replication_priority = 1.0;
+	real_t priority_distance = 0;
 	HashSet<int> relevant_peers;
 	HashSet<int> fast_relevant_peers;
 	bool fast_relevancy_synced = false;
@@ -203,6 +204,8 @@ public:
 	real_t get_relevancy_radius() const;
 	void set_replication_priority(float p_priority);
 	float get_replication_priority() const { return replication_priority; }
+	void set_priority_distance(real_t p_distance);
+	real_t get_priority_distance() const { return priority_distance; }
 
 	void reset();
 	Node *get_root_node();

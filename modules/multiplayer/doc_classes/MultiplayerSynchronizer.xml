@@ -155,6 +155,9 @@
 		<member name="interpolation_delay" type="float" setter="set_interpolation_delay" getter="get_interpolation_delay" default="0.1">
 			How far in the past, in seconds, received state is rendered for properties using [constant SceneReplicationConfig.INTERPOLATION_LINEAR] or [constant SceneReplicationConfig.INTERPOLATION_ANGLE]. Should be larger than [member replication_interval] plus expected network jitter; about two to three sync intervals is a good start. [code]0[/code] disables interpolation and applies values immediately.
 		</member>
+		<member name="priority_distance" type="float" setter="set_priority_distance" getter="get_priority_distance" default="0.0">
+			When [member SceneMultiplayer.sync_bandwidth_limit] is set, scales [member replication_priority] for each peer by the distance between the [member root_path] node and that peer's view node (see [method SceneMultiplayer.set_peer_view_node]), so closer nodes are sent more often. Priority is halved at this distance, quartered at three times this distance, and never reaches zero. Ignored for peers without a view node of the same kind ([Node2D] or [Node3D]) as the root. [code]0[/code] disables scaling.
+		</member>
 		<member name="public_visibility" type="bool" setter="set_visibility_public" getter="is_visibility_public" default="true">
 			Whether synchronization should be visible to all peers by default. See [method set_visibility_for] and [method add_visibility_filter] for ways of configuring fine-grained visibility options.
 		</member>
