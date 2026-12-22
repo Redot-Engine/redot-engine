@@ -173,6 +173,7 @@ private:
 	uint64_t recording_last_usec = 0;
 	LocalVector<uint8_t> recording_data;
 	void _record_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
+	void _restart_replay();
 	static TrafficType _get_traffic_type(const uint8_t *p_packet, int p_len);
 	_FORCE_INLINE_ void _count_traffic(int p_peer, int p_dir, const uint8_t *p_packet, int p_len);
 	void _update_stats(uint64_t p_usec);

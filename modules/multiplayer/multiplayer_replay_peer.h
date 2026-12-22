@@ -62,6 +62,9 @@ private:
 	ConnectionStatus status = CONNECTION_DISCONNECTED;
 	bool started = false;
 	bool finished = false;
+	bool restart_requested = false;
+	bool seek_pending = false;
+	bool seeking = false;
 	bool paused = false;
 	double speed = 1.0;
 	double position_usec = 0;
@@ -86,6 +89,8 @@ public:
 	void set_paused(bool p_paused);
 	bool is_paused() const { return paused; }
 	bool is_finished() const { return finished; }
+	bool is_seeking() const { return seeking && ready_head < ready.size(); }
+	bool consume_restart();
 
 	virtual int get_available_packet_count() const override;
 	virtual Error get_packet(const uint8_t **r_buffer, int &r_buffer_size) override;

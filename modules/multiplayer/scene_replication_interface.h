@@ -275,6 +275,7 @@ public:
 	static void make_default();
 
 	void on_reset();
+	void detach_remote_nodes();
 	void on_peer_change(int p_id, bool p_connected);
 
 	Error on_spawn(Object *p_obj, Variant p_config);

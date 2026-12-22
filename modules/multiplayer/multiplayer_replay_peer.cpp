@@ -111,11 +111,26 @@ void MultiplayerReplayPeer::_anchor(uint64_t p_now) {
 void MultiplayerReplayPeer::seek(double p_time) {
 	ERR_FAIL_COND_MSG(status == CONNECTION_DISCONNECTED, "No replay loaded.");
 	const double target = CLAMP(p_time, 0.0, get_length()) * 1000000.0;
-	ERR_FAIL_COND_MSG(target < position_usec, "Replays can only seek forward. Load the replay into a new MultiplayerReplayPeer to go back.");
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	_advance(now);
-	position_usec = MAX(position_usec, target);
+	seek_pending = true;
+	if (target < position_usec) {
+		// The multiplayer resets the replicated state, then everything up to the target is delivered again.
+		restart_requested = true;
+		started = false;
+		finished = false;
+		next_entry = 0;
+		ready.clear();
+		ready_head = 0;
+	}
+	position_usec = target;
 	_anchor(now);
+}
+
+bool MultiplayerReplayPeer::consume_restart() {
+	const bool restart = restart_requested;
+	restart_requested = false;
+	return restart;
 }
 
 void MultiplayerReplayPeer::set_speed(double p_speed) {
@@ -156,6 +171,8 @@ void MultiplayerReplayPeer::poll() {
 	while (next_entry < entries.size() && entries[next_entry].usec <= position_usec) {
 		ready.push_back(next_entry++);
 	}
+	seeking = seek_pending;
+	seek_pending = false;
 	if (!finished && next_entry == entries.size() && ready_head == ready.size()) {
 		finished = true;
 		emit_signal(SNAME("finished"));
@@ -222,6 +239,9 @@ void MultiplayerReplayPeer::close() {
 	status = CONNECTION_DISCONNECTED;
 	started = false;
 	finished = false;
+	restart_requested = false;
+	seek_pending = false;
+	seeking = false;
 	position_usec = 0;
 }
 
@@ -235,6 +255,7 @@ void MultiplayerReplayPeer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_paused", "paused"), &MultiplayerReplayPeer::set_paused);
 	ClassDB::bind_method(D_METHOD("is_paused"), &MultiplayerReplayPeer::is_paused);
 	ClassDB::bind_method(D_METHOD("is_finished"), &MultiplayerReplayPeer::is_finished);
+	ClassDB::bind_method(D_METHOD("is_seeking"), &MultiplayerReplayPeer::is_seeking);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed", PROPERTY_HINT_RANGE, "0.01,16,0.01,or_greater"), "set_speed", "get_speed");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "paused"), "set_paused", "is_paused");

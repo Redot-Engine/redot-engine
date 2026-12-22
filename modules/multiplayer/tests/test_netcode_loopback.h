@@ -1873,6 +1873,34 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Replays reproduce what the recordin
 	CHECK(int(replay_scene.fixed->get_meta("k", 0)) == 7);
 	CHECK_FALSE(_sync_of(replay_scene.fixed)->is_input_authority());
 
+	{
+		ErrorDetector ed;
+		replay->seek(0);
+		replay_mp->poll();
+		CHECK(replay_mp->get_peer_ids().size() == 1);
+		CHECK(replay_scene.container->get_child_count() == 1);
+		replay->seek(replay->get_length() * 0.5);
+		replay_mp->poll();
+		replay->seek(replay->get_length());
+		replay_mp->poll();
+		replay_mp->poll();
+		CHECK(replay_scene.container->get_child_count() == client_scene.container->get_child_count());
+		replay->seek(replay->get_length() * 0.999);
+		replay_mp->poll();
+		replay->seek(replay->get_length());
+		replay_mp->poll();
+		replay_mp->poll();
+		CHECK_FALSE(ed.has_error);
+	}
+	REQUIRE(replay_scene.container->get_child_count() == client_scene.container->get_child_count());
+	for (int i = 1; i < client_scene.container->get_child_count(); i++) {
+		Node3D *recorded = Object::cast_to<Node3D>(client_scene.container->get_child(i));
+		Node3D *replayed = Object::cast_to<Node3D>(replay_scene.container->get_node(NodePath(recorded->get_name())));
+		REQUIRE(replayed);
+		CHECK(replayed->get_position() == recorded->get_position());
+	}
+	CHECK(replay_scene.fixed->get_rotation() == client_scene.fixed->get_rotation());
+
 	const NodePath replay_path = replay_root->get_path();
 	memdelete(replay_root);
 	SceneTree::get_singleton()->set_multiplayer(Ref<MultiplayerAPI>(), replay_path);
@@ -1913,10 +1941,20 @@ TEST_CASE("[Multiplayer][Netcode] Replay peer follows speed and pause") {
 	replay->poll();
 	CHECK(replay->get_available_packet_count() == 1);
 	CHECK(replay->get_packet_peer() == 1);
-	ERR_PRINT_OFF;
+	replay->get_packet_peer();
+	const uint8_t *buf = nullptr;
+	int len = 0;
+	REQUIRE(replay->get_packet(&buf, len) == OK);
 	replay->seek(1.0);
-	ERR_PRINT_ON;
-	CHECK(replay->get_position() == doctest::Approx(2.0));
+	CHECK(replay->get_position() == doctest::Approx(1.0));
+	CHECK(replay->consume_restart());
+	CHECK_FALSE(replay->consume_restart());
+	replay->poll();
+	CHECK(replay->get_available_packet_count() == 0);
+	replay->seek(2.0);
+	replay->poll();
+	CHECK(replay->get_available_packet_count() == 1);
+	CHECK(replay->is_seeking());
 }
 
 static Node *_test_spawn_at(const Variant &p_data) {

@@ -33,6 +33,12 @@
 				Returns [code]true[/code] once every recorded packet has been delivered.
 			</description>
 		</method>
+		<method name="is_seeking" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the packets skipped by [method seek] are being delivered.
+			</description>
+		</method>
 		<method name="load">
 			<return type="int" enum="Error" />
 			<param index="0" name="data" type="PackedByteArray" />
@@ -44,7 +50,8 @@
 			<return type="void" />
 			<param index="0" name="time" type="float" />
 			<description>
-				Skips forward to [param time], in seconds. The skipped packets are delivered on the next poll. To go back, load the replay into a new [MultiplayerReplayPeer] and seek from the start.
+				Moves playback to [param time], in seconds. Seeking forward delivers the skipped packets on the next poll. Seeking backward resets the replicated state on the next poll, as if the connection was lost and made again: nodes spawned by the replay are freed, [signal MultiplayerAPI.peer_disconnected] and [signal MultiplayerAPI.connected_to_server] are emitted, and everything up to [param time] is delivered again. Use [method is_seeking] to skip effects such as sounds while the skipped packets are processed.
+				[b]Note:[/b] Only replicated state is reset. Nodes that are not spawned by the replay keep their script state.
 			</description>
 		</method>
 	</methods>

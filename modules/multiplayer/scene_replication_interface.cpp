@@ -104,6 +104,26 @@ void SceneReplicationInterface::_free_remotes(const PeerInfo &p_info) {
 	}
 }
 
+void SceneReplicationInterface::detach_remote_nodes() {
+	LocalVector<ObjectID> remotes;
+	for (KeyValue<int, PeerInfo> &E : peers_info) {
+		for (const KeyValue<uint32_t, ObjectID> &N : E.value.recv_nodes) {
+			remotes.push_back(N.value);
+		}
+		E.value.recv_nodes.clear();
+	}
+	for (const ObjectID &oid : remotes) {
+		Node *node = get_id_as<Node>(oid);
+		if (!node) {
+			continue;
+		}
+		if (node->get_parent()) {
+			node->get_parent()->remove_child(node);
+		}
+		node->queue_free();
+	}
+}
+
 bool SceneReplicationInterface::_has_authority(const Node *p_node) {
 	return multiplayer->is_local_authority(p_node);
 }
