@@ -138,6 +138,7 @@ private:
 	double debug_error_sum = 0;
 	double debug_error_max = 0;
 #endif
+	mutable bool correction_node_invalid_reported = false;
 	HashSet<int> fast_relevant_peers;
 	HashSet<int> fast_relevancy_dirty;
 	bool fast_relevancy_synced = false;

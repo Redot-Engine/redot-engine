@@ -799,7 +799,10 @@ Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Obj
 	if (visual_3d) {
 		visual_3d->set_global_transform(global_3d);
 		const Transform3D local = visual_3d->get_transform();
-		if (correction_snap_distance > 0 && local.origin.distance_to(correction_rest_3d.origin) > correction_snap_distance) {
+		if (!local.is_finite()) {
+			// The parent became degenerate (for example zero scale), so there is nothing to smooth from.
+			_restore_correction_rest(visual);
+		} else if (correction_snap_distance > 0 && local.origin.distance_to(correction_rest_3d.origin) > correction_snap_distance) {
 			_restore_correction_rest(visual);
 		} else if (!local.is_equal_approx(correction_rest_3d)) {
 			correcting = true;
@@ -810,7 +813,9 @@ Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Obj
 	if (visual_2d) {
 		visual_2d->set_global_transform(global_2d);
 		const Transform2D local = visual_2d->get_transform();
-		if (correction_snap_distance > 0 && local.get_origin().distance_to(correction_rest_2d.get_origin()) > correction_snap_distance) {
+		if (!local.is_finite()) {
+			_restore_correction_rest(visual);
+		} else if (correction_snap_distance > 0 && local.get_origin().distance_to(correction_rest_2d.get_origin()) > correction_snap_distance) {
 			_restore_correction_rest(visual);
 		} else if (!local.is_equal_approx(correction_rest_2d)) {
 			correcting = true;
@@ -882,7 +887,17 @@ Node *MultiplayerSynchronizer::_get_correction_node() const {
 	if (correction_node.is_empty() || !is_inside_tree()) {
 		return nullptr;
 	}
-	return get_node_or_null(correction_node);
+	Node *visual = get_node_or_null(correction_node);
+	Node *root = root_path.is_empty() ? nullptr : get_node_or_null(root_path);
+	// Smoothing moves the visual back toward the replicated state, so it cannot contain the synchronized node.
+	if (visual && root && (visual == root || visual->is_ancestor_of(root))) {
+		if (!correction_node_invalid_reported) {
+			correction_node_invalid_reported = true;
+			ERR_PRINT(vformat("The correction node of \"%s\" must be a child of the synchronized root node, not the root node itself or one of its ancestors.", get_path()));
+		}
+		return nullptr;
+	}
+	return visual;
 }
 
 void MultiplayerSynchronizer::_restore_correction_rest(Node *p_visual) {
@@ -920,15 +935,17 @@ bool MultiplayerSynchronizer::process_correction(uint64_t p_usec) {
 	bool done = true;
 	Node2D *visual_2d = Object::cast_to<Node2D>(visual);
 	if (visual_2d) {
-		const Transform2D local = visual_2d->get_transform().interpolate_with(correction_rest_2d, weight);
-		done = local.is_equal_approx(correction_rest_2d);
+		const Transform2D current = visual_2d->get_transform();
+		const Transform2D local = current.is_finite() ? current.interpolate_with(correction_rest_2d, weight) : correction_rest_2d;
+		done = !local.is_finite() || local.is_equal_approx(correction_rest_2d);
 		visual_2d->set_transform(done ? correction_rest_2d : local);
 	}
 #ifndef _3D_DISABLED
 	Node3D *visual_3d = Object::cast_to<Node3D>(visual);
 	if (visual_3d) {
-		const Transform3D local = visual_3d->get_transform().interpolate_with(correction_rest_3d, weight);
-		done = local.is_equal_approx(correction_rest_3d);
+		const Transform3D current = visual_3d->get_transform();
+		const Transform3D local = current.is_finite() ? current.interpolate_with(correction_rest_3d, weight) : correction_rest_3d;
+		done = !local.is_finite() || local.is_equal_approx(correction_rest_3d);
 		visual_3d->set_transform(done ? correction_rest_3d : local);
 	}
 #endif
@@ -939,7 +956,7 @@ bool MultiplayerSynchronizer::process_correction(uint64_t p_usec) {
 }
 
 void MultiplayerSynchronizer::set_correction_smoothing(double p_time) {
-	ERR_FAIL_COND_MSG(p_time < 0, "Correction smoothing must be greater or equal to 0 (where 0 disables it).");
+	ERR_FAIL_COND_MSG(!(p_time >= 0) || !Math::is_finite(p_time), "Correction smoothing must be a finite value greater or equal to 0 (where 0 disables it).");
 	correction_smoothing = p_time;
 	if (p_time == 0) {
 		_end_correction();
@@ -947,7 +964,7 @@ void MultiplayerSynchronizer::set_correction_smoothing(double p_time) {
 }
 
 void MultiplayerSynchronizer::set_correction_snap_distance(real_t p_distance) {
-	ERR_FAIL_COND_MSG(p_distance < 0, "Correction snap distance must be greater or equal to 0 (where 0 disables it).");
+	ERR_FAIL_COND_MSG(!(p_distance >= 0) || !Math::is_finite(p_distance), "Correction snap distance must be a finite value greater or equal to 0 (where 0 disables it).");
 	correction_snap_distance = p_distance;
 }
 
@@ -957,10 +974,11 @@ void MultiplayerSynchronizer::set_correction_node(const NodePath &p_path) {
 	}
 	_end_correction();
 	correction_node = p_path;
+	correction_node_invalid_reported = false;
 }
 
 void MultiplayerSynchronizer::set_interpolation_delay(double p_delay) {
-	ERR_FAIL_COND_MSG(p_delay < 0, "Interpolation delay must be greater or equal to 0 (where 0 disables interpolation).");
+	ERR_FAIL_COND_MSG(!(p_delay >= 0) || !Math::is_finite(p_delay), "Interpolation delay must be a finite value greater or equal to 0 (where 0 disables interpolation).");
 	interpolation_delay = p_delay;
 	if (p_delay == 0) {
 		reset_interpolation();
@@ -972,7 +990,7 @@ double MultiplayerSynchronizer::get_interpolation_delay() const {
 }
 
 void MultiplayerSynchronizer::set_relevancy_radius(real_t p_radius) {
-	ERR_FAIL_COND_MSG(p_radius < 0, "Relevancy radius must be greater or equal to 0 (where 0 disables it).");
+	ERR_FAIL_COND_MSG(!(p_radius >= 0) || !Math::is_finite(p_radius), "Relevancy radius must be a finite value greater or equal to 0 (where 0 disables it).");
 	relevancy_radius = p_radius;
 	relevant_peers.clear();
 	fast_relevant_peers.clear();
@@ -985,11 +1003,12 @@ real_t MultiplayerSynchronizer::get_relevancy_radius() const {
 }
 
 void MultiplayerSynchronizer::set_replication_priority(float p_priority) {
+	ERR_FAIL_COND_MSG(!Math::is_finite(p_priority), "Replication priority must be finite.");
 	replication_priority = MAX(p_priority, 0.0f);
 }
 
 void MultiplayerSynchronizer::set_priority_distance(real_t p_distance) {
-	ERR_FAIL_COND_MSG(p_distance < 0, "Priority distance must be greater or equal to 0 (where 0 disables it).");
+	ERR_FAIL_COND_MSG(!(p_distance >= 0) || !Math::is_finite(p_distance), "Priority distance must be a finite value greater or equal to 0 (where 0 disables it).");
 	priority_distance = p_distance;
 }
 
@@ -1385,8 +1404,8 @@ void MultiplayerSynchronizer::_notification(int p_what) {
 }
 
 void MultiplayerSynchronizer::set_replication_interval(double p_interval) {
-	ERR_FAIL_COND_MSG(p_interval < 0, "Interval must be greater or equal to 0 (where 0 means default)");
-	sync_interval_usec = uint64_t(p_interval * 1000 * 1000);
+	ERR_FAIL_COND_MSG(!(p_interval >= 0) || !Math::is_finite(p_interval), "Interval must be a finite value greater or equal to 0 (where 0 means default)");
+	sync_interval_usec = uint64_t(MIN(p_interval, 86400.0) * 1000 * 1000);
 }
 
 double MultiplayerSynchronizer::get_replication_interval() const {
@@ -1394,8 +1413,8 @@ double MultiplayerSynchronizer::get_replication_interval() const {
 }
 
 void MultiplayerSynchronizer::set_delta_interval(double p_interval) {
-	ERR_FAIL_COND_MSG(p_interval < 0, "Interval must be greater or equal to 0 (where 0 means default)");
-	delta_interval_usec = uint64_t(p_interval * 1000 * 1000);
+	ERR_FAIL_COND_MSG(!(p_interval >= 0) || !Math::is_finite(p_interval), "Interval must be a finite value greater or equal to 0 (where 0 means default)");
+	delta_interval_usec = uint64_t(MIN(p_interval, 86400.0) * 1000 * 1000);
 }
 
 double MultiplayerSynchronizer::get_delta_interval() const {

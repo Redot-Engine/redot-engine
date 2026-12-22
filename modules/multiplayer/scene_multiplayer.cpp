@@ -305,14 +305,17 @@ void SceneMultiplayer::_simulate_packet(int p_sender, const uint8_t *p_packet, i
 }
 
 void SceneMultiplayer::set_simulated_latency(double p_seconds) {
-	simulated_latency = MAX(p_seconds, 0.0);
+	ERR_FAIL_COND_MSG(Math::is_nan(p_seconds), "Simulated latency must be a number.");
+	simulated_latency = CLAMP(p_seconds, 0.0, 60.0);
 }
 
 void SceneMultiplayer::set_simulated_jitter(double p_seconds) {
-	simulated_jitter = MAX(p_seconds, 0.0);
+	ERR_FAIL_COND_MSG(Math::is_nan(p_seconds), "Simulated jitter must be a number.");
+	simulated_jitter = CLAMP(p_seconds, 0.0, 60.0);
 }
 
 void SceneMultiplayer::set_simulated_packet_loss(float p_ratio) {
+	ERR_FAIL_COND_MSG(Math::is_nan(p_ratio), "Simulated packet loss must be a number.");
 	simulated_packet_loss = CLAMP(p_ratio, 0.0f, 1.0f);
 }
 
@@ -521,6 +524,8 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 		} break;
 		case SYS_COMMAND_DEL_PEER: {
 			ERR_FAIL_COND(!server_relay || !multiplayer_peer->is_server_relay_supported() || get_unique_id() == 1 || p_from != 1);
+			// Only other relayed clients can be removed this way, never the server or ourselves.
+			ERR_FAIL_COND_MSG(peer < 2 || peer == get_unique_id(), vformat("Invalid relayed peer ID: %d.", peer));
 			_del_peer(peer);
 		} break;
 		case SYS_COMMAND_RELAY: {
@@ -705,8 +710,8 @@ Node *SceneMultiplayer::get_peer_view_node(int p_peer) const {
 }
 
 void SceneMultiplayer::set_ping_interval(double p_interval) {
-	ERR_FAIL_COND_MSG(p_interval < 0, "Ping interval must be greater or equal to 0 (where 0 disables pings).");
-	ping_interval_usec = uint64_t(p_interval * 1000000.0);
+	ERR_FAIL_COND_MSG(!(p_interval >= 0) || !Math::is_finite(p_interval), "Ping interval must be a finite value greater or equal to 0 (where 0 disables pings).");
+	ping_interval_usec = uint64_t(MIN(p_interval, 3600.0) * 1000000.0);
 }
 
 double SceneMultiplayer::get_ping_interval() const {
@@ -1015,8 +1020,8 @@ Callable SceneMultiplayer::get_auth_callback() const {
 }
 
 void SceneMultiplayer::set_auth_timeout(double p_timeout) {
-	ERR_FAIL_COND_MSG(p_timeout < 0, "Timeout must be greater or equal to 0 (where 0 means no timeout)");
-	auth_timeout = uint64_t(p_timeout * 1000);
+	ERR_FAIL_COND_MSG(!(p_timeout >= 0) || !Math::is_finite(p_timeout), "Timeout must be a finite value greater or equal to 0 (where 0 means no timeout)");
+	auth_timeout = uint64_t(MIN(p_timeout, 86400.0) * 1000);
 }
 
 void SceneMultiplayer::set_max_auth_pending(int p_count) {

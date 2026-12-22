@@ -85,6 +85,13 @@ public:
 	Vector<uint8_t> last_sent;
 	int capture_command = -1;
 	Vector<uint8_t> captured;
+	struct Tapped {
+		int from = 0;
+		int channel = 0;
+		TransferMode mode = TRANSFER_MODE_RELIABLE;
+		Vector<uint8_t> data;
+	};
+	LocalVector<Tapped> *tap = nullptr;
 
 	static void link(LoopbackMultiplayerPeer *p_a, LoopbackMultiplayerPeer *p_b) {
 		p_a->links[p_b->id] = p_b;
@@ -100,6 +107,9 @@ public:
 		p.channel = p_channel;
 		p.data.resize(p_size);
 		memcpy(p.data.ptrw(), p_buffer, p_size);
+		if (tap) {
+			tap->push_back({ p_from, p_channel, p_mode, p.data });
+		}
 		incoming.push_back(p);
 	}
 

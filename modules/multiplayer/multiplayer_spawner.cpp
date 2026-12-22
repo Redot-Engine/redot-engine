@@ -405,7 +405,7 @@ bool MultiplayerSpawner::is_predicted(const Node *p_node) const {
 }
 
 void MultiplayerSpawner::set_prediction_timeout(double p_seconds) {
-	ERR_FAIL_COND_MSG(!(p_seconds > 0), "Prediction timeout must be greater than 0.");
+	ERR_FAIL_COND_MSG(!(p_seconds > 0) || p_seconds > 3600.0, "Prediction timeout must be greater than 0 and at most 3600 seconds.");
 	prediction_timeout = p_seconds;
 }
 

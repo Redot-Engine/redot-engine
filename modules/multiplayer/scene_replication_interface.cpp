@@ -61,6 +61,69 @@ _FORCE_INLINE_ void SceneReplicationInterface::_profile_node_data(const char *p_
 }
 #endif
 
+static bool _is_finite_value(const Variant &p_value, int p_depth = 0) {
+	switch (p_value.get_type()) {
+		case Variant::FLOAT:
+			return Math::is_finite(double(p_value));
+		case Variant::VECTOR2:
+			return Vector2(p_value).is_finite();
+		case Variant::VECTOR3:
+			return Vector3(p_value).is_finite();
+		case Variant::VECTOR4:
+			return Vector4(p_value).is_finite();
+		case Variant::QUATERNION:
+			return Quaternion(p_value).is_finite();
+		case Variant::BASIS:
+			return Basis(p_value).is_finite();
+		case Variant::TRANSFORM2D:
+			return Transform2D(p_value).is_finite();
+		case Variant::TRANSFORM3D:
+			return Transform3D(p_value).is_finite();
+		case Variant::RECT2:
+			return Rect2(p_value).is_finite();
+		case Variant::AABB:
+			return AABB(p_value).is_finite();
+		case Variant::PLANE:
+			return Plane(p_value).is_finite();
+		case Variant::ARRAY: {
+			if (p_depth >= 4) {
+				return true;
+			}
+			const Array arr = p_value;
+			for (const Variant &v : arr) {
+				if (!_is_finite_value(v, p_depth + 1)) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case Variant::DICTIONARY: {
+			if (p_depth >= 4) {
+				return true;
+			}
+			const Dictionary dict = p_value;
+			for (const KeyValue<Variant, Variant> &kv : dict) {
+				if (!_is_finite_value(kv.key, p_depth + 1) || !_is_finite_value(kv.value, p_depth + 1)) {
+					return false;
+				}
+			}
+			return true;
+		}
+		default:
+			return true;
+	}
+}
+
+// Replicated state and inputs are never valid with NaN or infinite values.
+static bool _is_finite_state(const Vector<Variant> &p_state) {
+	for (const Variant &v : p_state) {
+		if (!_is_finite_value(v)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 SceneReplicationInterface::TrackedNode &SceneReplicationInterface::_track(const ObjectID &p_id) {
 	if (!tracked_nodes.has(p_id)) {
 		tracked_nodes[p_id] = TrackedNode(p_id);
@@ -362,6 +425,7 @@ Error SceneReplicationInterface::on_replication_start(Object *p_obj, Variant p_c
 			if (consumed > 0) {
 				pending_buffer += consumed;
 				pending_buffer_size -= consumed;
+				ERR_FAIL_COND_V_MSG(!_is_finite_state(vars), ERR_INVALID_DATA, "Ignoring spawn state with non-finite values.");
 				err = MultiplayerSynchronizer::set_state(props, node, vars);
 				ERR_FAIL_COND_V(err, err);
 			}
@@ -1265,6 +1329,10 @@ Error SceneReplicationInterface::on_delta_receive(int p_from, const uint8_t *p_b
 		}
 		ERR_FAIL_COND_V(err != OK, err);
 		ERR_FAIL_COND_V(uint32_t(consumed) != size, ERR_INVALID_DATA);
+		if (!_is_finite_state(vars)) {
+			ofs += size;
+			ERR_CONTINUE_MSG(true, "Ignoring delta state with non-finite values.");
+		}
 		err = MultiplayerSynchronizer::set_state(props, node, vars);
 		ERR_FAIL_COND_V(err != OK, err);
 		ofs += size;
@@ -1807,6 +1875,11 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 		Error err = MultiplayerSynchronizer::decode_state_quantized(vars, precisions, state, state_len, consumed, false, offsets.ptr(), ranges);
 		ERR_FAIL_COND_V(err, err);
 		ERR_FAIL_COND_V(consumed != state_len, ERR_INVALID_DATA);
+		if (!_is_finite_state(vars)) {
+			ofs += size;
+			ackable = false;
+			ERR_CONTINUE_MSG(true, "Ignoring sync state with non-finite values.");
+		}
 		if (has_seq) {
 			if (state_len > 65535) {
 				// Too large to keep as a baseline, apply without acking.
@@ -2040,6 +2113,7 @@ Error SceneReplicationInterface::_on_sync_input(int p_from, const uint8_t *p_buf
 		int consumed = 0;
 		Error err = MultiplayerAPI::decode_and_decompress_variant(input, &p_buffer[ofs], size, &consumed, false);
 		ERR_FAIL_COND_V(err != OK || uint32_t(consumed) != size, ERR_INVALID_DATA);
+		ERR_FAIL_COND_V_MSG(!_is_finite_value(input), ERR_INVALID_DATA, "Ignoring input with non-finite values.");
 		ofs += size;
 		sync->queue_input(newest - count + 1 + i, input);
 	}

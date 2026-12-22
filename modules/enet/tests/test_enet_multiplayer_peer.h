@@ -36,6 +36,7 @@
 
 #include "../enet_multiplayer_peer.h"
 
+#include "core/io/packet_peer_udp.h"
 #include "core/object/message_queue.h"
 #include "core/os/os.h"
 #include "tests/test_tools.h"
@@ -382,6 +383,88 @@ TEST_CASE("[Network][ENet][SceneTree][Benchmark] Server send cost per frame" * d
 	print_line(vformat("ENet send: %d clients x %d packets: %.1f usec/frame, %.1f datagrams/frame",
 			CLIENTS, PACKETS_PER_PEER, (double)send_usec / FRAMES, datagrams / FRAMES));
 	w.stop();
+}
+
+static void _fuzz_enet_server(int p_datagrams, uint32_t p_seed) {
+	ENetTestWorld w;
+	REQUIRE(w.start(1));
+	const int port = w.server->get_host()->get_local_port();
+	Ref<PacketPeerUDP> attacker;
+	attacker.instantiate();
+	REQUIRE(attacker->connect_to_host(IPAddress("127.0.0.1"), port) == OK);
+	uint32_t rng = p_seed * 2654435761u + 1;
+	auto next = [&rng]() {
+		rng ^= rng << 13;
+		rng ^= rng >> 17;
+		rng ^= rng << 5;
+		return rng;
+	};
+	auto peer_count = [&w]() {
+		List<Ref<ENetPacketPeer>> peers;
+		w.server->get_host()->get_peers(peers);
+		return int(peers.size());
+	};
+	const int peers_before = peer_count();
+	uint8_t buf[1500];
+	int received = 0;
+	ERR_PRINT_OFF;
+	for (int i = 0; i < p_datagrams; i++) {
+		const int len = 1 + next() % 1400;
+		for (int b = 0; b < len; b++) {
+			buf[b] = uint8_t(next());
+		}
+		if (len >= 4 && next() % 2) {
+			// ENet header: peer id and flags, session bits, sent time.
+			buf[0] = uint8_t(next() % 3 == 0 ? 0xFF : next() & 0x0F);
+			buf[1] = uint8_t(next() % 4 == 0 ? 0xFF : next() & 0x03);
+			buf[4 % len] = uint8_t(1 + next() % 12);
+		}
+		attacker->put_packet(buf, len);
+		if (i % 32 == 31) {
+			w.server->poll();
+			while (w.server->get_available_packet_count() > 0) {
+				const uint8_t *pkt = nullptr;
+				int pkt_len = 0;
+				w.server->get_packet(&pkt, pkt_len);
+			}
+		}
+		if (i % 256 == 255) {
+			w.clients[0]->set_target_peer(1);
+			w.clients[0]->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
+			const PackedByteArray msg = _make_packet(i & 0xFF, 32);
+			w.clients[0]->put_packet(msg.ptr(), msg.size());
+			for (int k = 0; k < 50; k++) {
+				w.poll_all();
+				bool got = false;
+				while (w.server->get_available_packet_count() > 0) {
+					const uint8_t *pkt = nullptr;
+					int pkt_len = 0;
+					w.server->get_packet(&pkt, pkt_len);
+					got = true;
+				}
+				if (got) {
+					received++;
+					break;
+				}
+				OS::get_singleton()->delay_usec(1000);
+			}
+		}
+	}
+	ERR_PRINT_ON;
+	CHECK(w.clients[0]->get_connection_status() == MultiplayerPeer::CONNECTION_CONNECTED);
+	CHECK_MESSAGE(received == p_datagrams / 256, vformat("The real client got %d of %d messages through.", received, p_datagrams / 256));
+	CHECK_MESSAGE(peer_count() <= peers_before + 4, "Garbage datagrams created peers on the server.");
+	w.stop();
+}
+
+TEST_CASE("[Network][ENet][SceneTree][Fuzz] Garbage datagrams do not disturb a server") {
+	_fuzz_enet_server(8192, 1);
+}
+
+TEST_CASE("[Network][ENet][SceneTree][Fuzz][Benchmark] Deep ENet datagram fuzz" * doctest::skip(true)) {
+	for (uint32_t seed = 1; seed <= 8; seed++) {
+		_fuzz_enet_server(200000, seed);
+	}
 }
 
 } // namespace TestENetMultiplayerPeer
