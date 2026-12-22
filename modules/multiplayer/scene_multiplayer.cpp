@@ -907,6 +907,9 @@ void SceneMultiplayer::_process_raw(int p_from, const uint8_t *p_packet, int p_p
 
 int SceneMultiplayer::get_unique_id() {
 	ERR_FAIL_COND_V_MSG(multiplayer_peer.is_null(), 0, "No multiplayer peer is assigned. Unable to get unique ID.");
+	if (multiplayer_peer->get_connection_status() == MultiplayerPeer::CONNECTION_DISCONNECTED) {
+		return 0;
+	}
 	return multiplayer_peer->get_unique_id();
 }
 

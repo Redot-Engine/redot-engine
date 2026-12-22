@@ -48,6 +48,12 @@
 #include "scene/main/multiplayer_peer.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "tests/test_tools.h"
+
+#include "modules/modules_enabled.gen.h"
+#ifdef MODULE_ENET_ENABLED
+#include "modules/enet/enet_multiplayer_peer.h"
+#endif
 
 namespace TestNetcodeLoopback {
 
@@ -824,6 +830,55 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Client prediction reconciles with s
 	CHECK(harness.replays > 0);
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Repeated inputs are sent compactly and arrive intact") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const int client_id = world.endpoints[1].peer->id;
+	Node3D *server = world.add_synced(0, "Player", cfg);
+	Node3D *client = world.add_synced(1, "Player", cfg);
+	MultiplayerSynchronizer *server_sync = _sync_of(server);
+	MultiplayerSynchronizer *client_sync = _sync_of(client);
+	server_sync->set_input_authority(client_id);
+	client_sync->set_input_authority(client_id);
+	world.poll();
+
+	auto sync_bytes = [&]() {
+		return int64_t(Dictionary(world.endpoints[1].mp->get_peer_stats(1)["bytes_sent_by_type"])["sync"]);
+	};
+	uint32_t rng = 99;
+	Vector<Variant> submitted;
+	Vector<Variant> received;
+	int64_t bytes[2] = {};
+	for (int phase = 0; phase < 2; phase++) {
+		const int64_t before = sync_bytes();
+		for (int t = 0; t < 120; t++) {
+			rng = rng * 1664525u + 1013904223u;
+			world.endpoints[1].peer->drop_unreliable = (rng >> 8) % 5 == 0;
+			const Variant input = phase == 0 ? Variant(Vector2(t / 7, 1)) : Variant(Vector2(t, 1));
+			client_sync->submit_input(input);
+			submitted.push_back(input);
+			Variant got = server_sync->pop_input();
+			while (got.get_type() != Variant::NIL) {
+				received.push_back(got);
+				got = server_sync->pop_input();
+			}
+			world.poll(1);
+		}
+		bytes[phase] = sync_bytes() - before;
+	}
+	world.endpoints[1].peer->drop_unreliable = false;
+	client_sync->submit_input(Vector2());
+	submitted.push_back(Vector2());
+	world.poll(3);
+	Variant got = server_sync->pop_input();
+	while (got.get_type() != Variant::NIL) {
+		received.push_back(got);
+		got = server_sync->pop_input();
+	}
+	CHECK(received == submitted);
+	CHECK_MESSAGE(bytes[0] * 4 < bytes[1] * 3, vformat("Repeated inputs: %d bytes, distinct inputs: %d bytes.", bytes[0], bytes[1]));
+}
+
 TEST_CASE("[Multiplayer][Netcode] Adaptive input buffer absorbs jitter and drains backlog") {
 	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
 	uint32_t rng = 777;
@@ -1336,6 +1391,22 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Network simulation keeps reliable p
 	CHECK(ordered);
 	CHECK(last == count);
 }
+
+#ifdef MODULE_ENET_ENABLED
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Unique ID queries after the peer closed do not error") {
+	Ref<ENetMultiplayerPeer> peer;
+	peer.instantiate();
+	REQUIRE(peer->create_client("127.0.0.1", 9) == OK);
+	Ref<SceneMultiplayer> mp;
+	mp.instantiate();
+	mp->set_multiplayer_peer(peer);
+	peer->close();
+	ErrorDetector ed;
+	CHECK(mp->get_unique_id() == 0);
+	CHECK_FALSE(ed.has_error);
+	mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
+}
+#endif
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Peer stats count traffic by type") {
 	LoopbackWorld world(1);

@@ -67,6 +67,10 @@ void ENetPacketPeer::ping_interval(int p_interval) {
 int ENetPacketPeer::send(uint8_t p_channel, ENetPacket *p_packet) {
 	ERR_FAIL_NULL_V(peer, -1);
 	ERR_FAIL_NULL_V(p_packet, -1);
+	if (peer->state == ENET_PEER_STATE_ZOMBIE || peer->state == ENET_PEER_STATE_ACKNOWLEDGING_DISCONNECT) {
+		// The disconnect was received but its event has not been dispatched yet.
+		return -1;
+	}
 	ERR_FAIL_COND_V_MSG(p_channel >= peer->channelCount, -1, vformat("Unable to send packet on channel %d, max channels: %d", p_channel, (int)peer->channelCount));
 	return enet_peer_send(peer, p_channel, p_packet);
 }

@@ -1839,7 +1839,7 @@ void SceneReplicationInterface::_send_inputs() {
 		while (first > 0 && int(inputs.size()) - first < MAX_SENT) {
 			int len = 0;
 			Error err = MultiplayerAPI::encode_and_compress_variant(inputs[first - 1].input, nullptr, len, false);
-			if (err != OK || bytes + len + 5 > MAX_BYTES) {
+			if (err != OK || len == 0 || bytes + len + 5 > MAX_BYTES) {
 				break;
 			}
 			bytes += len + 5;
@@ -1855,6 +1855,11 @@ void SceneReplicationInterface::_send_inputs() {
 		ofs += _encode_varint(inputs[inputs.size() - 1].seq, &ptr[ofs]);
 		ptr[ofs++] = uint8_t(count);
 		for (uint32_t i = first; i < inputs.size(); i++) {
+			if (i > uint32_t(first) && inputs[i].input == inputs[i - 1].input) {
+				// Same as the previous input.
+				ptr[ofs++] = 0;
+				continue;
+			}
 			int len = 0;
 			MultiplayerAPI::encode_and_compress_variant(inputs[i].input, nullptr, len, false);
 			ofs += _encode_varint(len, &ptr[ofs]);
@@ -1890,7 +1895,12 @@ Error SceneReplicationInterface::_on_sync_input(int p_from, const uint8_t *p_buf
 		len = _decode_varint(&p_buffer[ofs], p_buffer_len - ofs, size);
 		ERR_FAIL_COND_V(len == 0, ERR_INVALID_DATA);
 		ofs += len;
-		ERR_FAIL_COND_V(size == 0 || size > uint32_t(p_buffer_len - ofs), ERR_INVALID_DATA);
+		if (size == 0) {
+			ERR_FAIL_COND_V(i == 0, ERR_INVALID_DATA);
+			sync->queue_input(newest - count + 1 + i, input);
+			continue;
+		}
+		ERR_FAIL_COND_V(size > uint32_t(p_buffer_len - ofs), ERR_INVALID_DATA);
 		int consumed = 0;
 		Error err = MultiplayerAPI::decode_and_decompress_variant(input, &p_buffer[ofs], size, &consumed, false);
 		ERR_FAIL_COND_V(err != OK || uint32_t(consumed) != size, ERR_INVALID_DATA);

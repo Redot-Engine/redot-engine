@@ -38,6 +38,7 @@
 
 #include "core/object/message_queue.h"
 #include "core/os/os.h"
+#include "tests/test_tools.h"
 
 namespace TestENetMultiplayerPeer {
 
@@ -274,6 +275,54 @@ TEST_CASE("[Network][ENet][SceneTree] Server rejects invalid peer ids and too fe
 	CHECK(_raw_connect_and_count(open_server, open_port, 1, 12348) == 0);
 	CHECK(_raw_connect_and_count(open_server, open_port, 2, 12349) == 1);
 	open_server->close();
+}
+
+static Ref<ENetMultiplayerPeer> disconnect_server;
+static Vector<int> disconnect_targets;
+static int disconnect_events = 0;
+
+static void _send_to_remaining(int p_id) {
+	disconnect_events++;
+	disconnect_targets.erase(p_id);
+	for (int id : disconnect_targets) {
+		disconnect_server->set_target_peer(id);
+		disconnect_server->put_packet(_make_packet(id, 8).ptr(), 8);
+	}
+}
+
+TEST_CASE("[Network][ENet][SceneTree] Sending to peers that disconnected in the same poll does not error") {
+	ENetTestWorld w;
+	REQUIRE(w.start(3));
+	disconnect_server = w.server;
+	disconnect_targets = w.client_ids;
+	disconnect_events = 0;
+	w.server->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
+	w.server->connect("peer_disconnected", callable_mp_static(&_send_to_remaining));
+	w.clients[0]->close();
+	w.clients[1]->close();
+	OS::get_singleton()->delay_usec(50000);
+	{
+		ErrorDetector ed;
+		w.server->poll();
+		CHECK_FALSE(ed.has_error);
+	}
+	CHECK(disconnect_events == 2);
+	int received = 0;
+	for (int i = 0; i < 200 && received < 2; i++) {
+		w.server->poll();
+		w.clients[2]->poll();
+		while (w.clients[2]->get_available_packet_count() > 0) {
+			const uint8_t *buf = nullptr;
+			int len = 0;
+			w.clients[2]->get_packet(&buf, len);
+			received++;
+		}
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK(received == 2);
+	w.server->disconnect("peer_disconnected", callable_mp_static(&_send_to_remaining));
+	disconnect_server.unref();
+	w.stop();
 }
 
 TEST_CASE("[Network][ENet][SceneTree][Benchmark] Server send cost per frame" * doctest::skip(true)) {
