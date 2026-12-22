@@ -207,8 +207,9 @@ private:
 	HashMap<ObjectID, StateHistory> recv_history;
 	LocalVector<uint8_t> delta_scratch;
 	LocalVector<uint8_t> rebuild_scratch;
-	HashMap<ObjectID, EncodedState> sync_state_cache;
-	HashMap<ObjectID, EncodedState> delta_state_cache;
+	LocalVector<EncodedState> sync_state_cache; ///< Indexed by replication slot.
+	LocalVector<EncodedState> delta_state_cache; ///< Indexed by replication slot.
+	EncodedState *_get_state_cache(LocalVector<EncodedState> &p_cache, const MultiplayerSynchronizer *p_sync);
 	HashSet<ObjectID> interpolating_syncs;
 	HashSet<ObjectID> correcting_syncs;
 	HashSet<ObjectID> input_senders;
@@ -258,7 +259,7 @@ private:
 	}
 
 #ifdef DEBUG_ENABLED
-	_FORCE_INLINE_ void _profile_node_data(const String &p_what, ObjectID p_id, int p_size);
+	_FORCE_INLINE_ void _profile_node_data(const char *p_what, ObjectID p_id, int p_size);
 #endif
 
 public:

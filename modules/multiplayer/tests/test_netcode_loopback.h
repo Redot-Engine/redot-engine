@@ -1498,6 +1498,7 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Server sync tick vs peer
 			}
 			const int ticks = 60;
 			uint64_t server_usec = 0;
+			uint64_t client_usec = 0;
 			const uint64_t bytes_before = world.endpoints[0].peer->bytes_sent;
 			for (int t = 0; t < ticks; t++) {
 				for (int n = 0; n < node_count; n++) {
@@ -1506,13 +1507,15 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Server sync tick vs peer
 				const uint64_t begin = OS::get_singleton()->get_ticks_usec();
 				world.endpoints[0].mp->poll();
 				server_usec += OS::get_singleton()->get_ticks_usec() - begin;
+				const uint64_t client_begin = OS::get_singleton()->get_ticks_usec();
 				for (uint32_t c = 1; c < world.endpoints.size(); c++) {
 					world.endpoints[c].mp->poll();
 				}
+				client_usec += OS::get_singleton()->get_ticks_usec() - client_begin;
 			}
 			const double bytes_per_client = double(world.endpoints[0].peer->bytes_sent - bytes_before) / ticks / clients;
-			MESSAGE(vformat("%s clients=%d nodes=%d: server tick %.1f us, %.0f bytes/client/tick",
-					mode_names[mode], clients, node_count, double(server_usec) / ticks, bytes_per_client));
+			MESSAGE(vformat("%s clients=%d nodes=%d: server tick %.1f us, client tick %.1f us, %.0f bytes/client/tick",
+					mode_names[mode], clients, node_count, double(server_usec) / ticks, double(client_usec) / ticks / clients, bytes_per_client));
 		}
 	}
 }

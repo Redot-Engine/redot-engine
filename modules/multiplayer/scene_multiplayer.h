@@ -169,7 +169,7 @@ private:
 	Ref<SceneRPCInterface> rpc;
 
 #ifdef DEBUG_ENABLED
-	_FORCE_INLINE_ void _profile_bandwidth(const String &p_what, int p_value);
+	_FORCE_INLINE_ void _profile_bandwidth(const char *p_what, int p_value);
 	_FORCE_INLINE_ Error _send(const uint8_t *p_packet, int p_packet_len); ///< Also profiles.
 #else
 	_FORCE_INLINE_ Error _send(const uint8_t *p_packet, int p_packet_len) {
@@ -192,6 +192,7 @@ protected:
 public:
 	virtual void set_multiplayer_peer(const Ref<MultiplayerPeer> &p_peer) override;
 	virtual Ref<MultiplayerPeer> get_multiplayer_peer() override;
+	bool is_local_authority(const Node *p_node) const { return multiplayer_peer.is_valid() && p_node->get_multiplayer_authority() == multiplayer_peer->get_unique_id(); }
 
 	virtual Error poll() override;
 	virtual int get_unique_id() override;

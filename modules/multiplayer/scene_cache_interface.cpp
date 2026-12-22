@@ -47,11 +47,11 @@
 SceneCacheInterface::NodeCache &SceneCacheInterface::_track(Node *p_node) {
 	const ObjectID oid = p_node->get_instance_id();
 	NodeCache *nc = nodes_cache.getptr(oid);
-	if (!nc) {
-		nodes_cache[oid] = NodeCache();
-		p_node->connect(SceneStringName(tree_exited), callable_mp(this, &SceneCacheInterface::_remove_node_cache).bind(oid), Object::CONNECT_ONE_SHOT);
+	if (nc) {
+		return *nc;
 	}
-	return nodes_cache[oid];
+	p_node->connect(SceneStringName(tree_exited), callable_mp(this, &SceneCacheInterface::_remove_node_cache).bind(oid), Object::CONNECT_ONE_SHOT);
+	return nodes_cache.insert(oid, NodeCache())->value;
 }
 
 void SceneCacheInterface::_remove_node_cache(ObjectID p_oid) {
@@ -251,6 +251,15 @@ int SceneCacheInterface::make_object_cache(Object *p_obj) {
 bool SceneCacheInterface::send_object_cache(Object *p_obj, int p_peer_id, int &r_id) {
 	Node *node = Object::cast_to<Node>(p_obj);
 	ERR_FAIL_NULL_V(node, false);
+	if (p_peer_id > 0) {
+		// Confirmed entries are erased on disconnect, so the peer is known to exist.
+		const NodeCache *nc = nodes_cache.getptr(node->get_instance_id());
+		const bool *confirmed = nc && nc->cache_id ? nc->confirmed_peers.getptr(p_peer_id) : nullptr;
+		if (confirmed && *confirmed) {
+			r_id = nc->cache_id;
+			return true;
+		}
+	}
 	// See if the path is cached.
 	NodeCache &cache = _track(node);
 	if (cache.cache_id == 0) {

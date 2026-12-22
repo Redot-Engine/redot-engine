@@ -61,10 +61,10 @@
 #define BYTE_ONLY_OR_NO_ARGS_FLAG (1 << BYTE_ONLY_OR_NO_ARGS_SHIFT)
 
 #ifdef DEBUG_ENABLED
-_FORCE_INLINE_ void SceneRPCInterface::_profile_node_data(const String &p_what, ObjectID p_id, int p_size) {
-	if (EngineDebugger::is_profiling("multiplayer:rpc")) {
-		Array values = { p_what, p_id, p_size };
-		EngineDebugger::profiler_add_frame_data("multiplayer:rpc", values);
+_FORCE_INLINE_ void SceneRPCInterface::_profile_node_data(const char *p_what, ObjectID p_id, int p_size) {
+	if (EngineDebugger::is_profiling(SNAME("multiplayer:rpc"))) {
+		Array values = { String(p_what), p_id, p_size };
+		EngineDebugger::profiler_add_frame_data(SNAME("multiplayer:rpc"), values);
 	}
 }
 #endif
