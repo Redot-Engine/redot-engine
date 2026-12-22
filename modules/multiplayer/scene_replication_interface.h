@@ -102,6 +102,7 @@ private:
 		uint32_t acked_tick = 0;
 		uint32_t epoch = 0;
 		bool has_ack = false;
+		uint8_t audience = SceneReplicationConfig::AUDIENCE_OTHERS;
 	};
 
 	struct SentRecord {
@@ -205,10 +206,12 @@ private:
 	uint32_t sync_slot_count = 0;
 	LocalVector<uint32_t> free_sync_slots;
 	HashMap<ObjectID, StateHistory> sync_history;
+	HashMap<ObjectID, StateHistory> sync_history_owner;
 	HashMap<ObjectID, StateHistory> recv_history;
 	LocalVector<uint8_t> delta_scratch;
 	LocalVector<uint8_t> rebuild_scratch;
 	LocalVector<EncodedState> sync_state_cache; ///< Indexed by replication slot.
+	LocalVector<EncodedState> sync_state_cache_owner; ///< Owner audience, for configs with conditions.
 	LocalVector<EncodedState> delta_state_cache; ///< Indexed by replication slot.
 	EncodedState *_get_state_cache(LocalVector<EncodedState> &p_cache, const MultiplayerSynchronizer *p_sync);
 	HashSet<ObjectID> interpolating_syncs;
@@ -229,7 +232,8 @@ private:
 	bool _verify_synchronizer(int p_peer, MultiplayerSynchronizer *p_sync, uint32_t &r_net_id);
 	MultiplayerSynchronizer *_find_synchronizer(int p_peer, uint32_t p_net_ida);
 
-	const EncodedState *_get_sync_state(MultiplayerSynchronizer *p_sync, Node *p_node);
+	const EncodedState *_get_sync_state(MultiplayerSynchronizer *p_sync, Node *p_node, SceneReplicationConfig::Audience p_audience);
+	static SceneReplicationConfig::Audience _send_audience(MultiplayerSynchronizer *p_sync, SceneReplicationConfig *p_config, int p_peer);
 	const EncodedState *_get_delta_state(MultiplayerSynchronizer *p_sync, uint64_t p_indexes);
 	void _send_sync(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint16_t p_sync_net_time, uint64_t p_usec);
 	void _send_delta(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
@@ -244,7 +248,8 @@ private:
 	Error _on_sync_ack(int p_from, const uint8_t *p_buffer, int p_buffer_len);
 	void _send_sync_acks();
 	void _prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
-	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len);
+	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len, int p_peer);
+	bool _has_conditional_spawn_state(const ObjectID &p_oid);
 	Error _make_despawn_packet(Node *p_node, int &r_len);
 	Error _send_raw(const uint8_t *p_buffer, int p_size, int p_peer, bool p_reliable);
 	void _send_inputs();

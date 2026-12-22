@@ -141,6 +141,7 @@ void SceneReplicationInterface::on_reset() {
 		sync->reset();
 	}
 	sync_state_cache.clear();
+	sync_state_cache_owner.clear();
 	delta_state_cache.clear();
 	interpolating_syncs.clear();
 	correcting_syncs.clear();
@@ -149,6 +150,7 @@ void SceneReplicationInterface::on_reset() {
 	input_senders.clear();
 	authority_net_ids.clear();
 	sync_history.clear();
+	sync_history_owner.clear();
 	recv_history.clear();
 	last_net_id = 0;
 }
@@ -329,11 +331,12 @@ Error SceneReplicationInterface::on_replication_start(Object *p_obj, Variant p_c
 			SceneReplicationConfig *scfg = sync->get_replication_config_ptr();
 			ERR_FAIL_COND_V(!node || !scfg, ERR_UNCONFIGURED);
 			int consumed = 0;
-			const List<NodePath> &props = scfg->get_spawn_properties();
+			const SceneReplicationConfig::PropertySet &sset = scfg->get_spawn_set(sync->get_local_audience());
+			const List<NodePath> &props = sset.props;
 			Vector<Variant> vars;
 			vars.resize(props.size());
-			Error err = scfg->is_spawn_reduced_precision()
-					? MultiplayerSynchronizer::decode_state_quantized(vars, scfg->get_spawn_precisions().ptr(), pending_buffer, pending_buffer_size, consumed, false, nullptr, scfg->get_spawn_ranges().ptr())
+			Error err = sset.reduced
+					? MultiplayerSynchronizer::decode_state_quantized(vars, sset.precisions.ptr(), pending_buffer, pending_buffer_size, consumed, false, nullptr, sset.ranges.ptr())
 					: MultiplayerAPI::decode_and_decompress_variants(vars, pending_buffer, pending_buffer_size, consumed);
 			ERR_FAIL_COND_V(err, err);
 			if (consumed > 0) {
@@ -364,6 +367,9 @@ Error SceneReplicationInterface::on_replication_stop(Object *p_obj, Variant p_co
 	if (stopped_slot < sync_state_cache.size()) {
 		sync_state_cache[stopped_slot] = EncodedState();
 	}
+	if (stopped_slot < sync_state_cache_owner.size()) {
+		sync_state_cache_owner[stopped_slot] = EncodedState();
+	}
 	if (stopped_slot < delta_state_cache.size()) {
 		delta_state_cache[stopped_slot] = EncodedState();
 	}
@@ -377,6 +383,7 @@ Error SceneReplicationInterface::on_replication_stop(Object *p_obj, Variant p_co
 	}
 	sync->clear_lag_history();
 	sync_history.erase(sid);
+	sync_history_owner.erase(sid);
 	recv_history.erase(sid);
 	const uint32_t slot = sync->get_replication_slot();
 	if (slot != UINT32_MAX) {
@@ -702,12 +709,18 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 		}
 	}
 	if (to_spawn.size()) {
+		const bool per_peer = _has_conditional_spawn_state(p_oid);
 		int len = 0;
-		_make_spawn_packet(node, spawner, len);
+		if (!per_peer) {
+			_make_spawn_packet(node, spawner, len, 0);
+		}
 		for (int pid : to_spawn) {
 			ERR_CONTINUE(!peers_info.has(pid));
 			int path_id;
 			multiplayer_cache->send_object_cache(spawner, pid, path_id);
+			if (per_peer) {
+				_make_spawn_packet(node, spawner, len, pid);
+			}
 			_send_raw(packet_cache.ptr(), len, pid, true);
 			peers_info[pid].spawn_nodes.insert(p_oid);
 		}
@@ -734,7 +747,21 @@ Error SceneReplicationInterface::_send_raw(const uint8_t *p_buffer, int p_size, 
 	return multiplayer->send_command(p_peer, p_buffer, p_size);
 }
 
-Error SceneReplicationInterface::_make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len) {
+bool SceneReplicationInterface::_has_conditional_spawn_state(const ObjectID &p_oid) {
+	const TrackedNode *tnode = tracked_nodes.getptr(p_oid);
+	if (!tnode) {
+		return false;
+	}
+	for (const ObjectID &sid : tnode->synchronizers) {
+		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(sid);
+		if (sync && sync->get_replication_config_ptr() && sync->get_replication_config_ptr()->has_conditions()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+Error SceneReplicationInterface::_make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len, int p_peer) {
 	ERR_FAIL_COND_V(!multiplayer || !p_node || !p_spawner, ERR_BUG);
 
 	const ObjectID oid = p_node->get_instance_id();
@@ -773,16 +800,15 @@ Error SceneReplicationInterface::_make_spawn_packet(Node *p_node, MultiplayerSpa
 		ERR_CONTINUE(!sync);
 		SceneReplicationConfig *scfg = sync->get_replication_config_ptr();
 		ERR_FAIL_NULL_V(scfg, ERR_BUG);
-		for (const NodePath &prop : scfg->get_spawn_properties()) {
+		const SceneReplicationConfig::PropertySet &sset = scfg->get_spawn_set(_send_audience(sync, scfg, p_peer));
+		for (const NodePath &prop : sset.props) {
 			state_props.push_back(prop);
 		}
-		const Vector<int> &sprec = scfg->get_spawn_precisions();
-		const Vector<SceneReplicationConfig::QuantizeRange> &sranges = scfg->get_spawn_ranges();
-		for (int i = 0; i < sprec.size(); i++) {
-			state_precisions.push_back(sprec[i]);
-			state_ranges.push_back(sranges[i]);
+		for (int i = 0; i < sset.precisions.size(); i++) {
+			state_precisions.push_back(sset.precisions[i]);
+			state_ranges.push_back(sset.ranges[i]);
 		}
-		spawn_reduced |= scfg->is_spawn_reduced_precision();
+		spawn_reduced |= sset.reduced;
 		// Ensure the synchronizer has an ID.
 		if (sync->get_net_id() == 0) {
 			sync->set_net_id(++last_net_id);
@@ -1076,6 +1102,14 @@ void SceneReplicationInterface::_send_delta(int p_peer, const LocalVector<Object
 		if (!indexes) {
 			continue; // Nothing to update.
 		}
+		SceneReplicationConfig *cfg = sync->get_replication_config_ptr();
+		if (cfg->has_conditions()) {
+			indexes &= cfg->get_watch_mask(sync->get_audience_for(p_peer));
+			if (!indexes) {
+				info->last_watch_usecs[oid] = p_usec;
+				continue;
+			}
+		}
 
 		const EncodedState *es = _get_delta_state(sync, indexes);
 		if (!es) {
@@ -1123,6 +1157,8 @@ Error SceneReplicationInterface::on_delta_receive(int p_from, const uint8_t *p_b
 			ofs += size;
 			ERR_CONTINUE_MSG(true, "Ignoring delta for non-authority or invalid synchronizer.");
 		}
+		SceneReplicationConfig *dcfg = sync->get_replication_config_ptr();
+		ERR_FAIL_COND_V(dcfg && dcfg->has_conditions() && (indexes & ~dcfg->get_watch_mask(sync->get_local_audience())), ERR_INVALID_DATA);
 		List<NodePath> props = sync->get_delta_properties(indexes);
 		ERR_FAIL_COND_V(props.is_empty(), ERR_INVALID_DATA);
 		Vector<Variant> vars;
@@ -1162,8 +1198,13 @@ SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_state_c
 	return &p_cache[slot];
 }
 
-const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_sync_state(MultiplayerSynchronizer *p_sync, Node *p_node) {
-	EncodedState *esp = _get_state_cache(sync_state_cache, p_sync);
+SceneReplicationConfig::Audience SceneReplicationInterface::_send_audience(MultiplayerSynchronizer *p_sync, SceneReplicationConfig *p_config, int p_peer) {
+	return p_config->has_conditions() ? p_sync->get_audience_for(p_peer) : SceneReplicationConfig::AUDIENCE_OTHERS;
+}
+
+const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_sync_state(MultiplayerSynchronizer *p_sync, Node *p_node, SceneReplicationConfig::Audience p_audience) {
+	const bool owner = p_audience == SceneReplicationConfig::AUDIENCE_OWNER;
+	EncodedState *esp = _get_state_cache(owner ? sync_state_cache_owner : sync_state_cache, p_sync);
 	ERR_FAIL_NULL_V(esp, nullptr);
 	EncodedState &es = *esp;
 	if (es.tick == network_tick) {
@@ -1174,11 +1215,11 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_s
 
 	Vector<Variant> vars;
 	Vector<const Variant *> varp;
-	SceneReplicationConfig *cfg = p_sync->get_replication_config_ptr();
-	Error err = MultiplayerSynchronizer::get_state(cfg->get_sync_properties(), p_node, vars, varp);
+	const SceneReplicationConfig::PropertySet &set = p_sync->get_replication_config_ptr()->get_sync_set(p_audience);
+	Error err = MultiplayerSynchronizer::get_state(set.props, p_node, vars, varp);
 	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to retrieve sync state.");
-	const int *precisions = cfg->is_sync_reduced_precision() ? cfg->get_sync_precisions().ptr() : nullptr;
-	const SceneReplicationConfig::QuantizeRange *ranges = cfg->get_sync_ranges().ptr();
+	const int *precisions = set.reduced ? set.precisions.ptr() : nullptr;
+	const SceneReplicationConfig::QuantizeRange *ranges = set.ranges.ptr();
 	int size = 0;
 	err = MultiplayerSynchronizer::encode_state_quantized(varp.ptrw(), precisions, varp.size(), nullptr, size, false, nullptr, ranges);
 	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to encode sync state.");
@@ -1189,7 +1230,7 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_s
 	es.valid = true;
 	es.history = nullptr;
 	if (sync_delta_compression) {
-		es.history = &sync_history[p_sync->get_instance_id()];
+		es.history = &(owner ? sync_history_owner : sync_history)[p_sync->get_instance_id()];
 		StateSnapshot &snap = es.history->write(uint32_t(network_tick));
 		snap.data.resize(size);
 		memcpy(snap.data.ptr(), es.data.ptr(), size);
@@ -1311,7 +1352,8 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 
 		Node *node = sync->get_root_node();
 		ERR_CONTINUE(!node);
-		const EncodedState *es = _get_sync_state(sync, node);
+		const SceneReplicationConfig::Audience audience = _send_audience(sync, sync->get_replication_config_ptr(), p_peer);
+		const EncodedState *es = _get_sync_state(sync, node, audience);
 		if (!es) {
 			continue;
 		}
@@ -1321,7 +1363,11 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 		ERR_CONTINUE_MSG(size > sync_mtu, vformat("Node states bigger than MTU will not be sent (%d > %d): %s", size, sync_mtu, node->get_path()));
 		bool is_delta_entry = false;
 		const uint32_t slot = sync->get_replication_slot();
-		const SyncBaseline *baseline = use_delta && slot < info->baselines.size() ? &info->baselines[slot] : nullptr;
+		SyncBaseline *baseline = use_delta && slot < info->baselines.size() ? &info->baselines[slot] : nullptr;
+		if (baseline && baseline->audience != audience) {
+			_forget_sync_baseline(*info, slot);
+			baseline->audience = audience;
+		}
 		if (baseline && baseline->has_ack && es->history && size) {
 			const StateSnapshot *base = es->history->find(baseline->acked_tick);
 			const uint32_t age = tick - baseline->acked_tick;
@@ -1624,9 +1670,10 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 			ofs += size;
 			continue;
 		}
-		const List<NodePath> &props = cfg->get_sync_properties();
-		const int *precisions = cfg->is_sync_reduced_precision() ? cfg->get_sync_precisions().ptr() : nullptr;
-		const SceneReplicationConfig::QuantizeRange *ranges = cfg->get_sync_ranges().ptr();
+		const SceneReplicationConfig::PropertySet &set = cfg->get_sync_set(sync->get_local_audience());
+		const List<NodePath> &props = set.props;
+		const int *precisions = set.reduced ? set.precisions.ptr() : nullptr;
+		const SceneReplicationConfig::QuantizeRange *ranges = set.ranges.ptr();
 		const uint8_t *state = &p_buffer[ofs];
 		int state_len = size;
 		if (is_delta_entry) {
@@ -1703,7 +1750,7 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 			err = sync->apply_sync_state(props, node, vars, has_time, sender_ms, local_usec);
 		}
 		ERR_FAIL_COND_V(err, err);
-		if (!predicted && has_time && sync->get_interpolation_delay() > 0 && cfg->is_sync_interpolated()) {
+		if (!predicted && has_time && sync->get_interpolation_delay() > 0 && set.interpolated) {
 			interpolating_syncs.insert(sync->get_instance_id());
 		}
 		ofs += size;
@@ -1742,7 +1789,9 @@ int SceneReplicationInterface::get_sync_bandwidth_limit() const {
 void SceneReplicationInterface::set_sync_delta_compression(bool p_enabled) {
 	sync_delta_compression = p_enabled;
 	sync_state_cache.clear();
+	sync_state_cache_owner.clear();
 	sync_history.clear();
+	sync_history_owner.clear();
 	for (KeyValue<int, PeerInfo> &E : peers_info) {
 		E.value.baselines.clear();
 	}

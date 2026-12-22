@@ -71,6 +71,27 @@ public:
 		INTERPOLATION_ANGLE,
 	};
 
+	enum ReplicationCondition {
+		CONDITION_NONE,
+		CONDITION_OWNER_ONLY,
+		CONDITION_SKIP_OWNER,
+	};
+
+	enum Audience {
+		AUDIENCE_OWNER,
+		AUDIENCE_OTHERS,
+		AUDIENCE_MAX,
+	};
+
+	struct PropertySet {
+		List<NodePath> props;
+		Vector<int> precisions;
+		Vector<QuantizeRange> ranges;
+		Vector<int> interpolations;
+		bool reduced = false;
+		bool interpolated = false;
+	};
+
 private:
 	struct ReplicationProperty {
 		NodePath name;
@@ -78,6 +99,7 @@ private:
 		ReplicationMode mode = REPLICATION_MODE_ALWAYS;
 		ReplicationPrecision precision = PRECISION_FULL;
 		ReplicationInterpolation interpolation = INTERPOLATION_NONE;
+		ReplicationCondition condition = CONDITION_NONE;
 		QuantizeRange range;
 
 		bool operator==(const ReplicationProperty &p_to) {
@@ -102,6 +124,10 @@ private:
 	Vector<QuantizeRange> sync_ranges;
 	Vector<QuantizeRange> watch_ranges;
 	Vector<int> sync_interpolations;
+	PropertySet spawn_sets[AUDIENCE_MAX];
+	PropertySet sync_sets[AUDIENCE_MAX];
+	uint64_t watch_masks[AUDIENCE_MAX] = {};
+	bool conditional = false;
 	bool dirty = false;
 	bool sync_interpolated = false;
 	bool reduced_precision = false;
@@ -151,6 +177,14 @@ public:
 	ReplicationInterpolation property_get_interpolation(const NodePath &p_path);
 	void property_set_interpolation(const NodePath &p_path, ReplicationInterpolation p_interpolation);
 
+	ReplicationCondition property_get_condition(const NodePath &p_path);
+	void property_set_condition(const NodePath &p_path, ReplicationCondition p_condition);
+
+	bool has_conditions();
+	const PropertySet &get_spawn_set(Audience p_audience);
+	const PropertySet &get_sync_set(Audience p_audience);
+	uint64_t get_watch_mask(Audience p_audience);
+
 	bool is_sync_interpolated();
 	const Vector<int> &get_sync_interpolations();
 
@@ -177,3 +211,4 @@ public:
 VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationMode);
 VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationPrecision);
 VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationInterpolation);
+VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationCondition);

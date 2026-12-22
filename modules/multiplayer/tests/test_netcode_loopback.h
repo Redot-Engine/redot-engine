@@ -1629,6 +1629,130 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy spawns and despawns throu
 	CHECK(containers[1]->get_child_count() == 1);
 }
 
+static Ref<SceneReplicationConfig> _make_condition_config(SceneReplicationConfig::ReplicationMode p_mode) {
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	const NodePath props[3] = { NodePath(".:position"), NodePath(".:rotation"), NodePath(".:scale") };
+	const SceneReplicationConfig::ReplicationCondition conds[3] = { SceneReplicationConfig::CONDITION_NONE, SceneReplicationConfig::CONDITION_OWNER_ONLY, SceneReplicationConfig::CONDITION_SKIP_OWNER };
+	for (int i = 0; i < 3; i++) {
+		cfg->add_property(props[i]);
+		cfg->property_set_replication_mode(props[i], p_mode);
+		cfg->property_set_condition(props[i], conds[i]);
+	}
+	return cfg;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Replication conditions filter properties per peer") {
+	SceneReplicationConfig::ReplicationMode mode = SceneReplicationConfig::REPLICATION_MODE_ALWAYS;
+	bool delta = false;
+	SUBCASE("Always") {}
+	SUBCASE("Always with delta compression") {
+		delta = true;
+	}
+	SUBCASE("On change") {
+		mode = SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE;
+	}
+	LoopbackWorld world(2);
+	world.endpoints[0].mp->set_sync_delta_compression(delta);
+	Ref<SceneReplicationConfig> cfg = _make_condition_config(mode);
+	const int owner_id = world.endpoints[1].peer->id;
+	Node3D *nodes[3];
+	for (int i = 0; i < 3; i++) {
+		nodes[i] = world.add_synced(i, "Player", cfg);
+		_sync_of(nodes[i])->set_input_authority(owner_id);
+	}
+	world.poll();
+	for (int round = 1; round <= 3; round++) {
+		const real_t v = round;
+		nodes[0]->set_position(Vector3(v, 0, 0));
+		nodes[0]->set_rotation(Vector3(0, v * 0.1, 0));
+		nodes[0]->set_scale(Vector3(v + 1, v + 1, v + 1));
+		world.poll(4);
+		CHECK(nodes[1]->get_position() == Vector3(v, 0, 0));
+		CHECK(nodes[1]->get_rotation().is_equal_approx(Vector3(0, v * 0.1, 0)));
+		CHECK(nodes[1]->get_scale() == Vector3(1, 1, 1));
+		CHECK(nodes[2]->get_position() == Vector3(v, 0, 0));
+		CHECK(nodes[2]->get_rotation() == Vector3());
+		CHECK(nodes[2]->get_scale() == Vector3(v + 1, v + 1, v + 1));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Replication conditions leave unconditioned configs unchanged") {
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	CHECK_FALSE(cfg->has_conditions());
+	const SceneReplicationConfig::PropertySet &owner = cfg->get_sync_set(SceneReplicationConfig::AUDIENCE_OWNER);
+	const SceneReplicationConfig::PropertySet &others = cfg->get_sync_set(SceneReplicationConfig::AUDIENCE_OTHERS);
+	CHECK(owner.props.size() == 2);
+	CHECK(others.props.size() == 2);
+	cfg->property_set_condition(NodePath(".:rotation"), SceneReplicationConfig::CONDITION_OWNER_ONLY);
+	CHECK(cfg->has_conditions());
+	CHECK(cfg->get_sync_set(SceneReplicationConfig::AUDIENCE_OWNER).props.size() == 2);
+	CHECK(cfg->get_sync_set(SceneReplicationConfig::AUDIENCE_OTHERS).props.size() == 1);
+	CHECK(cfg->get_sync_properties().size() == 2);
+}
+
+static int condition_spawn_owner = 0;
+static bool condition_spawn_local = true;
+
+static Node *_test_spawn_conditional(const Variant &p_data) {
+	Node3D *node = memnew(Node3D);
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	const NodePath rot(".:rotation");
+	const NodePath scale(".:scale");
+	for (const NodePath &prop : { rot, scale }) {
+		cfg->add_property(prop);
+		cfg->property_set_spawn(prop, true);
+		cfg->property_set_replication_mode(prop, SceneReplicationConfig::REPLICATION_MODE_NEVER);
+	}
+	cfg->property_set_condition(rot, SceneReplicationConfig::CONDITION_OWNER_ONLY);
+	cfg->property_set_condition(scale, SceneReplicationConfig::CONDITION_SKIP_OWNER);
+	if (condition_spawn_local) {
+		node->set_rotation(Vector3(0, 0.5, 0));
+		node->set_scale(Vector3(3, 3, 3));
+	}
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(cfg);
+	sync->set_input_authority(condition_spawn_owner);
+	node->add_child(sync);
+	return node;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Replication conditions apply to spawn state") {
+	LoopbackWorld world(2);
+	world.poll();
+	condition_spawn_owner = world.endpoints[1].peer->id;
+	Node *containers[3];
+	MultiplayerSpawner *spawners[3];
+	for (int i = 0; i < 3; i++) {
+		containers[i] = memnew(Node);
+		containers[i]->set_name("Spawned");
+		world.endpoints[i].root->add_child(containers[i]);
+		spawners[i] = memnew(MultiplayerSpawner);
+		spawners[i]->set_name("Spawner");
+		spawners[i]->set_spawn_function(callable_mp_static(&_test_spawn_conditional));
+		containers[i]->add_child(spawners[i]);
+		spawners[i]->set_spawn_path(NodePath(".."));
+	}
+	world.poll();
+	condition_spawn_local = true;
+	REQUIRE(spawners[0]->spawn(0));
+	condition_spawn_local = false;
+	world.poll();
+	REQUIRE(containers[1]->get_child_count() == 2);
+	REQUIRE(containers[2]->get_child_count() == 2);
+	Node3D *at_owner = Object::cast_to<Node3D>(containers[1]->get_child(1));
+	Node3D *at_other = Object::cast_to<Node3D>(containers[2]->get_child(1));
+	REQUIRE(at_owner);
+	REQUIRE(at_other);
+	CHECK(at_owner->get_rotation().is_equal_approx(Vector3(0, 0.5, 0)));
+	CHECK(at_owner->get_scale() == Vector3(1, 1, 1));
+	CHECK(at_other->get_rotation() == Vector3());
+	CHECK(at_other->get_scale() == Vector3(3, 3, 3));
+	condition_spawn_local = true;
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Relevancy update cost vs peers and nodes" * doctest::skip()) {
 	const int client_counts[] = { 8, 32, 64 };
 	const int node_count = 1000;

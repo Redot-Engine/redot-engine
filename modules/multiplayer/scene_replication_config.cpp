@@ -80,6 +80,12 @@ bool SceneReplicationConfig::_set(const StringName &p_name, const Variant &p_val
 			ERR_FAIL_COND_V(interpolation < INTERPOLATION_NONE || interpolation > INTERPOLATION_ANGLE, false);
 			property_set_interpolation(prop.name, interpolation);
 			return true;
+		} else if (what == "condition") {
+			ERR_FAIL_COND_V(p_value.get_type() != Variant::INT, false);
+			ReplicationCondition condition = (ReplicationCondition)p_value.operator int();
+			ERR_FAIL_COND_V(condition < CONDITION_NONE || condition > CONDITION_SKIP_OWNER, false);
+			property_set_condition(prop.name, condition);
+			return true;
 		}
 		ERR_FAIL_COND_V(p_value.get_type() != Variant::BOOL, false);
 		if (what == "spawn") {
@@ -127,6 +133,9 @@ bool SceneReplicationConfig::_get(const StringName &p_name, Variant &r_ret) cons
 		} else if (what == "interpolation") {
 			r_ret = prop.interpolation;
 			return true;
+		} else if (what == "condition") {
+			r_ret = prop.condition;
+			return true;
 		}
 	}
 	return false;
@@ -143,6 +152,9 @@ void SceneReplicationConfig::_get_property_list(List<PropertyInfo> *p_list) cons
 			p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/quantization_bits", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 		}
 		p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/interpolation", PROPERTY_HINT_ENUM, "None,Linear,Angle", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+		if (properties.get(i).condition != CONDITION_NONE) {
+			p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/condition", PROPERTY_HINT_ENUM, "None,Owner Only,Skip Owner", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+		}
 	}
 }
 
@@ -164,6 +176,12 @@ void SceneReplicationConfig::reset_state() {
 	sync_ranges.clear();
 	spawn_ranges.clear();
 	watch_ranges.clear();
+	for (int a = 0; a < AUDIENCE_MAX; a++) {
+		spawn_sets[a] = PropertySet();
+		sync_sets[a] = PropertySet();
+		watch_masks[a] = 0;
+	}
+	conditional = false;
 }
 
 TypedArray<NodePath> SceneReplicationConfig::get_properties() const {
@@ -405,8 +423,42 @@ void SceneReplicationConfig::_update() {
 	watch_ranges.clear();
 	sync_interpolated = false;
 	sync_interpolations.clear();
+	conditional = false;
+	for (int a = 0; a < AUDIENCE_MAX; a++) {
+		spawn_sets[a] = PropertySet();
+		sync_sets[a] = PropertySet();
+		watch_masks[a] = 0;
+	}
+	int watch_index = 0;
 	for (const ReplicationProperty &prop : properties) {
 		const bool prop_reduced = prop.precision != PRECISION_FULL;
+		conditional |= prop.condition != CONDITION_NONE;
+		for (int a = 0; a < AUDIENCE_MAX; a++) {
+			if (prop.condition == (a == AUDIENCE_OWNER ? CONDITION_SKIP_OWNER : CONDITION_OWNER_ONLY)) {
+				continue;
+			}
+			if (prop.spawn) {
+				PropertySet &ps = spawn_sets[a];
+				ps.props.push_back(prop.name);
+				ps.precisions.push_back(prop.precision);
+				ps.ranges.push_back(prop.range);
+				ps.reduced |= prop_reduced;
+			}
+			if (prop.mode == REPLICATION_MODE_ALWAYS) {
+				PropertySet &ps = sync_sets[a];
+				ps.props.push_back(prop.name);
+				ps.precisions.push_back(prop.precision);
+				ps.ranges.push_back(prop.range);
+				ps.interpolations.push_back(prop.interpolation);
+				ps.reduced |= prop_reduced;
+				ps.interpolated |= prop.interpolation != INTERPOLATION_NONE;
+			} else if (prop.mode == REPLICATION_MODE_ON_CHANGE && watch_index < 64) {
+				watch_masks[a] |= 1ULL << watch_index;
+			}
+		}
+		if (prop.mode == REPLICATION_MODE_ON_CHANGE) {
+			watch_index++;
+		}
 		if (prop_reduced) {
 			reduced_precision = true;
 		}
@@ -435,6 +487,51 @@ void SceneReplicationConfig::_update() {
 				break;
 		}
 	}
+}
+
+SceneReplicationConfig::ReplicationCondition SceneReplicationConfig::property_get_condition(const NodePath &p_path) {
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND_V(!E, CONDITION_NONE);
+	return E->get().condition;
+}
+
+void SceneReplicationConfig::property_set_condition(const NodePath &p_path, ReplicationCondition p_condition) {
+	ERR_FAIL_INDEX(p_condition, CONDITION_SKIP_OWNER + 1);
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND(!E);
+	if (E->get().condition == p_condition) {
+		return;
+	}
+	E->get().condition = p_condition;
+	dirty = true;
+}
+
+bool SceneReplicationConfig::has_conditions() {
+	if (dirty) {
+		_update();
+	}
+	return conditional;
+}
+
+const SceneReplicationConfig::PropertySet &SceneReplicationConfig::get_spawn_set(Audience p_audience) {
+	if (dirty) {
+		_update();
+	}
+	return spawn_sets[p_audience];
+}
+
+const SceneReplicationConfig::PropertySet &SceneReplicationConfig::get_sync_set(Audience p_audience) {
+	if (dirty) {
+		_update();
+	}
+	return sync_sets[p_audience];
+}
+
+uint64_t SceneReplicationConfig::get_watch_mask(Audience p_audience) {
+	if (dirty) {
+		_update();
+	}
+	return watch_masks[p_audience];
 }
 
 const List<NodePath> &SceneReplicationConfig::get_spawn_properties() {
@@ -532,6 +629,13 @@ void SceneReplicationConfig::_bind_methods() {
 	BIND_ENUM_CONSTANT(INTERPOLATION_NONE);
 	BIND_ENUM_CONSTANT(INTERPOLATION_LINEAR);
 	BIND_ENUM_CONSTANT(INTERPOLATION_ANGLE);
+
+	ClassDB::bind_method(D_METHOD("property_get_condition", "path"), &SceneReplicationConfig::property_get_condition);
+	ClassDB::bind_method(D_METHOD("property_set_condition", "path", "condition"), &SceneReplicationConfig::property_set_condition);
+
+	BIND_ENUM_CONSTANT(CONDITION_NONE);
+	BIND_ENUM_CONSTANT(CONDITION_OWNER_ONLY);
+	BIND_ENUM_CONSTANT(CONDITION_SKIP_OWNER);
 
 	// Deprecated.
 	ClassDB::bind_method(D_METHOD("property_get_sync", "path"), &SceneReplicationConfig::property_get_sync);

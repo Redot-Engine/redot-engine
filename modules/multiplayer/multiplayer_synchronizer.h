@@ -179,6 +179,9 @@ public:
 	void set_input_authority(int p_peer);
 	int get_input_authority() const { return input_authority; }
 	bool is_input_authority() const;
+	int get_owner_peer() const { return input_authority ? input_authority : get_multiplayer_authority(); }
+	SceneReplicationConfig::Audience get_audience_for(int p_peer) const { return p_peer == get_owner_peer() ? SceneReplicationConfig::AUDIENCE_OWNER : SceneReplicationConfig::AUDIENCE_OTHERS; }
+	SceneReplicationConfig::Audience get_local_audience() const;
 	int submit_input(const Variant &p_input);
 	Variant pop_input();
 	int get_pending_input_count() const { return input_queue.size(); }

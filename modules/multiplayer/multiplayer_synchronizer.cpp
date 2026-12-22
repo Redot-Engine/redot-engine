@@ -368,8 +368,9 @@ void MultiplayerSynchronizer::_apply_interpolated(const Vector<Variant> &p_from,
 	if (!node || replication_config.is_null()) {
 		return;
 	}
-	const List<NodePath> &props = replication_config->get_sync_properties();
-	const Vector<int> &modes = replication_config->get_sync_interpolations();
+	const SceneReplicationConfig::PropertySet &set = replication_config->get_sync_set(get_local_audience());
+	const List<NodePath> &props = set.props;
+	const Vector<int> &modes = set.interpolations;
 	ERR_FAIL_COND(modes.size() != p_from.size() || (p_to && p_to->size() != p_from.size()));
 	int i = 0;
 	for (const NodePath &prop : props) {
@@ -399,11 +400,12 @@ Error MultiplayerSynchronizer::apply_sync_state(const List<NodePath> &p_properti
 		}
 		sender_clock_valid = true;
 	}
-	if (!p_has_time || interpolation_delay <= 0 || replication_config.is_null() || !replication_config->is_sync_interpolated()) {
+	const SceneReplicationConfig::PropertySet *set = replication_config.is_valid() ? &replication_config->get_sync_set(get_local_audience()) : nullptr;
+	if (!p_has_time || interpolation_delay <= 0 || !set || !set->interpolated) {
 		view_time_ms = p_has_time ? double(sender_time_ms) : -1;
 		return set_state(p_properties, p_obj, p_state);
 	}
-	const Vector<int> &modes = replication_config->get_sync_interpolations();
+	const Vector<int> &modes = set->interpolations;
 	ERR_FAIL_COND_V(modes.size() != p_state.size(), ERR_BUG);
 
 	const bool snap = snapshots.is_empty();
@@ -570,6 +572,13 @@ void MultiplayerSynchronizer::set_input_authority(int p_peer) {
 	}
 	input_authority = p_peer;
 	clear_inputs();
+}
+
+SceneReplicationConfig::Audience MultiplayerSynchronizer::get_local_audience() const {
+	if (!is_inside_tree() || get_multiplayer().is_null()) {
+		return SceneReplicationConfig::AUDIENCE_OTHERS;
+	}
+	return get_audience_for(get_multiplayer()->get_unique_id());
 }
 
 bool MultiplayerSynchronizer::is_input_authority() const {

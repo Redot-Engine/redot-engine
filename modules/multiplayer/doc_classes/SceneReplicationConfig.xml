@@ -30,6 +30,13 @@
 				Returns [code]true[/code] if the given [param path] is configured for synchronization.
 			</description>
 		</method>
+		<method name="property_get_condition">
+			<return type="int" enum="SceneReplicationConfig.ReplicationCondition" />
+			<param index="0" name="path" type="NodePath" />
+			<description>
+				Returns which peers receive the property identified by the given [param path]. See [method property_set_condition].
+			</description>
+		</method>
 		<method name="property_get_index" qualifiers="const">
 			<return type="int" />
 			<param index="0" name="path" type="NodePath" />
@@ -91,6 +98,16 @@
 			<param index="0" name="path" type="NodePath" />
 			<description>
 				Returns [code]true[/code] if the property identified by the given [param path] is configured to be reliably synchronized when changes are detected on process.
+			</description>
+		</method>
+		<method name="property_set_condition">
+			<return type="void" />
+			<param index="0" name="path" type="NodePath" />
+			<param index="1" name="condition" type="int" enum="SceneReplicationConfig.ReplicationCondition" />
+			<description>
+				Sets which peers receive the property identified by the given [param path], in spawn state, synchronization and changes. The owner of a [MultiplayerSynchronizer] is its [member MultiplayerSynchronizer.input_authority], or its multiplayer authority if no input authority is set. For example, use [constant CONDITION_OWNER_ONLY] for ammunition or an inventory that other players must not see.
+				[b]Note:[/b] All peers must agree on the owner, so set [member MultiplayerSynchronizer.input_authority] to the same value on every peer before the synchronizer enters the tree, for example in the [member MultiplayerSpawner.spawn_function].
+				[b]Note:[/b] A predicted owner needs the state it predicts for reconciliation, so do not use [constant CONDITION_SKIP_OWNER] on those properties.
 			</description>
 		</method>
 		<method name="property_set_interpolation">
@@ -192,6 +209,15 @@
 		</constant>
 		<constant name="INTERPOLATION_ANGLE" value="2" enum="ReplicationInterpolation">
 			Like [constant INTERPOLATION_LINEAR], but [float], [Vector2] and [Vector3] components are treated as angles in radians and blended along the shortest arc (e.g. [member Node3D.rotation]).
+		</constant>
+		<constant name="CONDITION_NONE" value="0" enum="ReplicationCondition">
+			The property is sent to every peer.
+		</constant>
+		<constant name="CONDITION_OWNER_ONLY" value="1" enum="ReplicationCondition">
+			The property is only sent to the owner of the synchronizer.
+		</constant>
+		<constant name="CONDITION_SKIP_OWNER" value="2" enum="ReplicationCondition">
+			The property is sent to every peer except the owner of the synchronizer.
 		</constant>
 	</constants>
 </class>
