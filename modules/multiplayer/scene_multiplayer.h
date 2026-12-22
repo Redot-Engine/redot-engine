@@ -226,6 +226,8 @@ private:
 
 #ifdef DEBUG_ENABLED
 	_FORCE_INLINE_ void _profile_bandwidth(const char *p_what, int p_value);
+	uint64_t last_peer_profile_msec = 0;
+	void _profile_peers();
 #endif
 	Error _send(int p_to, const uint8_t *p_packet, int p_packet_len);
 

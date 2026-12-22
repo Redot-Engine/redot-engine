@@ -75,6 +75,8 @@ private:
 	LineEdit *incoming_bandwidth_text = nullptr;
 	LineEdit *outgoing_bandwidth_text = nullptr;
 	Tree *replication_display = nullptr;
+	Tree *peers_display = nullptr;
+	Array peer_stats;
 
 	HashMap<ObjectID, RPCNodeInfo> rpc_data;
 	HashMap<ObjectID, SyncInfo> sync_data;
@@ -119,6 +121,8 @@ public:
 	void add_rpc_frame_data(const RPCNodeInfo &p_frame);
 	void add_sync_frame_data(const SyncInfo &p_frame);
 	void set_bandwidth(int p_incoming, int p_outgoing);
+	void set_peer_stats(const Array &p_snapshots);
+	void refresh_peer_data();
 	bool is_profiling();
 
 	void set_profiling(bool p_pressed);

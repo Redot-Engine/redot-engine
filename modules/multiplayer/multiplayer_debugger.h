@@ -105,6 +105,20 @@ private:
 		void tick(double p_frame_time, double p_process_time, double p_physics_time, double p_physics_frame_time);
 	};
 
+	class PeersProfiler : public EngineProfiler {
+		struct Snapshot {
+			Dictionary data;
+			uint64_t msec = 0;
+		};
+		HashMap<ObjectID, Snapshot> snapshots;
+		uint64_t last_send_msec = 0;
+
+	public:
+		void toggle(bool p_enable, const Array &p_opts);
+		void add(const Array &p_data);
+		void tick(double p_frame_time, double p_process_time, double p_physics_time, double p_physics_frame_time);
+	};
+
 	class RPCProfiler : public EngineProfiler {
 	private:
 		HashMap<ObjectID, RPCNodeInfo> rpc_node_data;

@@ -58,6 +58,28 @@ _FORCE_INLINE_ void SceneMultiplayer::_profile_bandwidth(const char *p_what, int
 		EngineDebugger::profiler_add_frame_data(SNAME("multiplayer:bandwidth"), values);
 	}
 }
+
+void SceneMultiplayer::_profile_peers() {
+	if (!EngineDebugger::is_profiling(SNAME("multiplayer:peers"))) {
+		return;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	if (now - last_peer_profile_msec < 250) {
+		return;
+	}
+	last_peer_profile_msec = now;
+	Dictionary peers;
+	for (const KeyValue<int, PeerStats> &E : peer_stats) {
+		peers[E.key] = get_peer_stats(E.key);
+	}
+	Dictionary snapshot;
+	snapshot["id"] = get_unique_id();
+	snapshot["root"] = String(root_path);
+	snapshot["replaying"] = is_replaying();
+	snapshot["recording"] = recording;
+	snapshot["peers"] = peers;
+	EngineDebugger::profiler_add_frame_data(SNAME("multiplayer:peers"), Array{ uint64_t(get_instance_id()), snapshot });
+}
 #endif
 
 void SceneMultiplayer::_update_status() {
@@ -166,6 +188,9 @@ Error SceneMultiplayer::poll() {
 	}
 
 	replicator->on_network_process();
+#ifdef DEBUG_ENABLED
+	_profile_peers();
+#endif
 	return OK;
 }
 

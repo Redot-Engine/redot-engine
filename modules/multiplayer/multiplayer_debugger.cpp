@@ -52,6 +52,11 @@ void MultiplayerDebugger::initialize() {
 	bandwidth->bind("multiplayer:bandwidth");
 	multiplayer_profilers.push_back(bandwidth);
 
+	Ref<PeersProfiler> peers_profiler;
+	peers_profiler.instantiate();
+	peers_profiler->bind("multiplayer:peers");
+	multiplayer_profilers.push_back(peers_profiler);
+
 	Ref<RPCProfiler> rpc_profiler;
 	rpc_profiler.instantiate();
 	rpc_profiler->bind("multiplayer:rpc");
@@ -75,7 +80,9 @@ Error MultiplayerDebugger::_capture(void *p_user, const String &p_msg, const Arr
 		for (int i = 0; i < p_args.size(); i++) {
 			ObjectID id = p_args[i].operator ObjectID();
 			Object *obj = ObjectDB::get_instance(id);
-			ERR_CONTINUE(!obj);
+			if (!obj) {
+				continue; // Freed since it was profiled.
+			}
 			if (Object::cast_to<SceneReplicationConfig>(obj)) {
 				out.push_back(id);
 				out.push_back(obj->get_class());
@@ -161,6 +168,40 @@ void MultiplayerDebugger::BandwidthProfiler::tick(double p_frame_time, double p_
 		Array arr = { incoming_bandwidth, outgoing_bandwidth };
 		EngineDebugger::get_singleton()->send_message("multiplayer:bandwidth", arr);
 	}
+}
+
+// PeersProfiler
+
+void MultiplayerDebugger::PeersProfiler::toggle(bool p_enable, const Array &p_opts) {
+	snapshots.clear();
+}
+
+void MultiplayerDebugger::PeersProfiler::add(const Array &p_data) {
+	ERR_FAIL_COND(p_data.size() != 2);
+	Snapshot &s = snapshots[ObjectID(uint64_t(p_data[0]))];
+	s.data = p_data[1];
+	s.msec = OS::get_singleton()->get_ticks_msec();
+}
+
+void MultiplayerDebugger::PeersProfiler::tick(double p_frame_time, double p_process_time, double p_physics_time, double p_physics_frame_time) {
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	if (now - last_send_msec < 250) {
+		return;
+	}
+	last_send_msec = now;
+	Array out;
+	LocalVector<ObjectID> stale;
+	for (const KeyValue<ObjectID, Snapshot> &E : snapshots) {
+		if (now - E.value.msec > 1000) {
+			stale.push_back(E.key);
+		} else {
+			out.push_back(E.value.data);
+		}
+	}
+	for (const ObjectID &id : stale) {
+		snapshots.erase(id);
+	}
+	EngineDebugger::get_singleton()->send_message("multiplayer:peers", out);
 }
 
 // RPCProfiler

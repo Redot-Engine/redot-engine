@@ -96,6 +96,65 @@ void EditorNetworkProfiler::_refresh() {
 	dirty = false;
 	refresh_rpc_data();
 	refresh_replication_data();
+	refresh_peer_data();
+}
+
+void EditorNetworkProfiler::set_peer_stats(const Array &p_snapshots) {
+	peer_stats = p_snapshots;
+	dirty = true;
+	clear_button->set_disabled(false);
+}
+
+void EditorNetworkProfiler::refresh_peer_data() {
+	peers_display->clear();
+	TreeItem *root = peers_display->create_item();
+	static const char *types[] = { "sync", "spawn", "rpc", "path", "raw", "relay", "system" };
+	for (int i = 0; i < peer_stats.size(); i++) {
+		const Dictionary snapshot = peer_stats[i];
+		TreeItem *local = peers_display->create_item(root);
+		String title = vformat(TTR("Peer %d"), int(snapshot.get("id", 0)));
+		const String root_path = snapshot.get("root", String());
+		if (!root_path.is_empty()) {
+			title += " (" + root_path + ")";
+		}
+		if (bool(snapshot.get("replaying", false))) {
+			title += " - " + TTR("Replaying");
+		} else if (bool(snapshot.get("recording", false))) {
+			title += " - " + TTR("Recording");
+		}
+		local->set_text(0, title);
+		const Dictionary peers = snapshot.get("peers", Dictionary());
+		for (const KeyValue<Variant, Variant> &E : peers) {
+			const Dictionary st = E.value;
+			if (int64_t(st.get("bytes_sent", 0)) == 0 && int64_t(st.get("bytes_received", 0)) == 0) {
+				continue; // Relayed peer, no direct traffic.
+			}
+			TreeItem *item = peers_display->create_item(local);
+			item->set_text(0, vformat(TTR("Peer %d"), int(E.key)));
+			const double rtt = st.get("rtt", -1.0);
+			const double jitter = st.get("rtt_jitter", -1.0);
+			const double loss = st.get("packet_loss", -1.0);
+			item->set_text(1, rtt < 0 ? "-" : vformat("%.1f", rtt * 1000.0));
+			item->set_text(2, jitter < 0 ? "-" : vformat("%.1f", jitter * 1000.0));
+			item->set_text(3, loss < 0 ? "-" : vformat("%.1f%%", loss * 100.0));
+			item->set_text(4, vformat(TTR("%s/s"), String::humanize_size(int64_t(double(st.get("bytes_received_per_second", 0.0))))));
+			item->set_text(5, vformat(TTR("%s/s"), String::humanize_size(int64_t(double(st.get("bytes_sent_per_second", 0.0))))));
+			const Dictionary by_type = st.get("bytes_sent_by_type", Dictionary());
+			int64_t total = 0;
+			for (const char *t : types) {
+				total += int64_t(by_type.get(t, 0));
+			}
+			PackedStringArray parts;
+			for (const char *t : types) {
+				const int64_t v = by_type.get(t, 0);
+				if (total > 0 && v * 100 >= total) {
+					parts.push_back(vformat("%s %d%%", t, int(v * 100 / total)));
+				}
+			}
+			item->set_text(6, String(", ").join(parts));
+			item->set_tooltip_text(6, vformat(TTR("Sent %s in %d packets, received %s in %d packets."), String::humanize_size(st.get("bytes_sent", 0)), int64_t(st.get("packets_sent", 0)), String::humanize_size(st.get("bytes_received", 0)), int64_t(st.get("packets_received", 0))));
+		}
+	}
 }
 
 void EditorNetworkProfiler::refresh_rpc_data() {
@@ -229,9 +288,11 @@ void EditorNetworkProfiler::_clear_pressed() {
 	sync_data.clear();
 	node_data.clear();
 	missing_node_data.clear();
+	peer_stats.clear();
 	set_bandwidth(0, 0);
 	refresh_rpc_data();
 	refresh_replication_data();
+	refresh_peer_data();
 	clear_button->set_disabled(true);
 }
 
@@ -372,8 +433,13 @@ EditorNetworkProfiler::EditorNetworkProfiler() {
 	// Set initial texts in the incoming/outgoing bandwidth labels
 	set_bandwidth(0, 0);
 
+	VSplitContainer *vsc = memnew(VSplitContainer);
+	vsc->set_v_size_flags(SIZE_EXPAND_FILL);
+	vsc->set_h_size_flags(SIZE_EXPAND_FILL);
+	add_child(vsc);
+
 	HSplitContainer *sc = memnew(HSplitContainer);
-	add_child(sc);
+	vsc->add_child(sc);
 	sc->set_v_size_flags(SIZE_EXPAND_FILL);
 	sc->set_h_size_flags(SIZE_EXPAND_FILL);
 	sc->set_split_offset(100 * EDSCALE);
@@ -432,6 +498,23 @@ EditorNetworkProfiler::EditorNetworkProfiler() {
 	replication_display->set_column_custom_minimum_width(4, 80 * EDSCALE);
 	replication_display->connect("button_clicked", callable_mp(this, &EditorNetworkProfiler::_replication_button_clicked));
 	sc->add_child(replication_display);
+
+	// Peers
+	peers_display = memnew(Tree);
+	peers_display->set_custom_minimum_size(Size2(0, 100) * EDSCALE);
+	peers_display->set_v_size_flags(SIZE_EXPAND_FILL);
+	peers_display->set_hide_root(true);
+	peers_display->set_columns(7);
+	peers_display->set_column_titles_visible(true);
+	const String peer_titles[7] = { TTR("Connection"), TTR("RTT (ms)"), TTR("Jitter (ms)"), TTR("Loss"), TTR("Down"), TTR("Up"), TTR("Up by Type") };
+	const int peer_widths[7] = { 160, 80, 80, 70, 90, 90, 200 };
+	for (int i = 0; i < 7; i++) {
+		peers_display->set_column_title(i, peer_titles[i]);
+		peers_display->set_column_expand(i, i == 0 || i == 6);
+		peers_display->set_column_clip_content(i, true);
+		peers_display->set_column_custom_minimum_width(i, peer_widths[i] * EDSCALE);
+	}
+	vsc->add_child(peers_display);
 
 	refresh_timer = memnew(Timer);
 	refresh_timer->set_wait_time(0.5);
