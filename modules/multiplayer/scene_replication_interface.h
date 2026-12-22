@@ -250,6 +250,7 @@ private:
 	void _prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
 	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len, int p_peer);
 	bool _has_conditional_spawn_state(const ObjectID &p_oid);
+	Error _adopt_predicted(int p_from, MultiplayerSpawner *p_spawner, Node *p_node, const String &p_name, uint32_t p_net_id, List<uint32_t> &p_sync_ids);
 	Error _make_despawn_packet(Node *p_node, int &r_len);
 	Error _send_raw(const uint8_t *p_buffer, int p_size, int p_peer, bool p_reliable);
 	void _send_inputs();

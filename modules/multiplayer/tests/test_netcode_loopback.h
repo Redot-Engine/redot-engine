@@ -1919,6 +1919,106 @@ TEST_CASE("[Multiplayer][Netcode] Replay peer follows speed and pause") {
 	CHECK(replay->get_position() == doctest::Approx(2.0));
 }
 
+static Node *_test_spawn_at(const Variant &p_data) {
+	Node3D *node = memnew(Node3D);
+	node->set_position(p_data);
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(_make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS));
+	node->add_child(sync);
+	return node;
+}
+
+struct PredictionSignals : public Object {
+	GDSOFTCLASS(PredictionSignals, Object);
+
+public:
+	int confirmed = 0;
+	int failed = 0;
+	void on_confirmed(Node *p_node) { confirmed++; }
+	void on_failed(Node *p_node) { failed++; }
+};
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Predicted spawns are adopted by the authority's spawn") {
+	LoopbackWorld world(2);
+	world.poll();
+	const int predictor_id = world.endpoints[1].peer->id;
+	Node *containers[3];
+	MultiplayerSpawner *spawners[3];
+	for (int i = 0; i < 3; i++) {
+		containers[i] = memnew(Node);
+		containers[i]->set_name("Spawned");
+		world.endpoints[i].root->add_child(containers[i]);
+		spawners[i] = memnew(MultiplayerSpawner);
+		spawners[i]->set_name("Spawner");
+		spawners[i]->set_spawn_function(callable_mp_static(&_test_spawn_at));
+		containers[i]->add_child(spawners[i]);
+		spawners[i]->set_spawn_path(NodePath(".."));
+	}
+	PredictionSignals signals;
+	spawners[1]->connect("predicted_spawn_confirmed", callable_mp(&signals, &PredictionSignals::on_confirmed));
+	spawners[1]->connect("predicted_spawn_failed", callable_mp(&signals, &PredictionSignals::on_failed));
+	world.poll();
+
+	ERR_PRINT_OFF;
+	CHECK(spawners[0]->spawn_predicted(Vector3()) == 0);
+	ERR_PRINT_ON;
+	const int key = spawners[1]->spawn_predicted(Vector3(5, 0, 0));
+	REQUIRE(key > 0);
+	Node3D *predicted = Object::cast_to<Node3D>(spawners[1]->get_predicted_node(key));
+	REQUIRE(predicted);
+	CHECK(spawners[1]->is_predicted(predicted));
+	CHECK(containers[1]->get_child_count() == 2);
+	predicted->set_position(Vector3(6, 0, 0));
+
+	Node *unrelated = spawners[0]->spawn(Vector3(9, 0, 0));
+	REQUIRE(unrelated);
+	world.poll();
+	CHECK(containers[1]->get_child_count() == 3);
+	CHECK(spawners[1]->is_predicted(predicted));
+	memdelete(unrelated);
+	world.poll();
+	CHECK(containers[1]->get_child_count() == 2);
+
+	Node3D *authority = Object::cast_to<Node3D>(spawners[0]->spawn_predicted_for(predictor_id, key, Vector3(5, 0, 0)));
+	REQUIRE(authority);
+	world.poll();
+	CHECK(signals.confirmed == 1);
+	CHECK(containers[1]->get_child_count() == 2);
+	CHECK(containers[2]->get_child_count() == 2);
+	CHECK_FALSE(spawners[1]->is_predicted(predicted));
+	CHECK(predicted->get_name() == authority->get_name());
+	Node3D *other = Object::cast_to<Node3D>(containers[2]->get_node(NodePath(authority->get_name())));
+	REQUIRE(other);
+	CHECK(other->get_position() == Vector3(5, 0, 0));
+
+	authority->set_position(Vector3(8, 0, 0));
+	world.poll();
+	CHECK(predicted->get_position() == Vector3(8, 0, 0));
+	CHECK(other->get_position() == Vector3(8, 0, 0));
+
+	memdelete(authority);
+	world.poll();
+	CHECK(containers[1]->get_child_count() == 1);
+	CHECK(containers[2]->get_child_count() == 1);
+
+	spawners[1]->set_prediction_timeout(0.02);
+	const int lost_key = spawners[1]->spawn_predicted(Vector3(1, 0, 0));
+	Node *lost = spawners[1]->get_predicted_node(lost_key);
+	REQUIRE(lost);
+	OS::get_singleton()->delay_usec(30000);
+	spawners[1]->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	CHECK(signals.failed == 1);
+	CHECK(lost->is_queued_for_deletion());
+	CHECK(spawners[1]->get_predicted_node(lost_key) == nullptr);
+	memdelete(lost);
+
+	REQUIRE(spawners[0]->spawn_predicted_for(predictor_id, lost_key, Vector3(2, 0, 0)));
+	world.poll();
+	CHECK(signals.confirmed == 1);
+	CHECK(containers[1]->get_child_count() == 2);
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Relevancy update cost vs peers and nodes" * doctest::skip()) {
 	const int client_counts[] = { 8, 32, 64 };
 	const int node_count = 1000;

@@ -709,7 +709,10 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 		}
 	}
 	if (to_spawn.size()) {
-		const bool per_peer = _has_conditional_spawn_state(p_oid);
+		int predicted_peer = 0;
+		uint32_t prediction_key = 0;
+		const bool predicted = spawner->get_spawn_prediction(p_oid, predicted_peer, prediction_key);
+		const bool per_peer = predicted || _has_conditional_spawn_state(p_oid);
 		int len = 0;
 		if (!per_peer) {
 			_make_spawn_packet(node, spawner, len, 0);
@@ -722,6 +725,9 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 				_make_spawn_packet(node, spawner, len, pid);
 			}
 			_send_raw(packet_cache.ptr(), len, pid, true);
+			if (predicted && pid == predicted_peer) {
+				spawner->clear_spawn_prediction(p_oid);
+			}
 			peers_info[pid].spawn_nodes.insert(p_oid);
 		}
 	}
@@ -832,9 +838,12 @@ Error SceneReplicationInterface::_make_spawn_packet(Node *p_node, MultiplayerSpa
 	int path_id = multiplayer_cache->make_object_cache(p_spawner);
 	CharString cname = p_node->get_name().operator String().utf8();
 	int nlen = encode_cstring(cname.get_data(), nullptr);
-	MAKE_ROOM(1 + 1 + 4 + 4 + 4 + 4 * sync_ids.size() + 4 + nlen + (is_custom ? 4 + spawn_arg_size : 0) + state_size);
+	int predicted_peer = 0;
+	uint32_t prediction_key = 0;
+	const bool confirms = p_peer != 0 && p_spawner->get_spawn_prediction(oid, predicted_peer, prediction_key) && predicted_peer == p_peer;
+	MAKE_ROOM(1 + 1 + 4 + 4 + 4 + 4 * sync_ids.size() + 4 + nlen + 4 + (is_custom ? 4 + spawn_arg_size : 0) + state_size);
 	uint8_t *ptr = packet_cache.ptrw();
-	ptr[0] = (uint8_t)SceneMultiplayer::NETWORK_COMMAND_SPAWN;
+	ptr[0] = (uint8_t)SceneMultiplayer::NETWORK_COMMAND_SPAWN | (confirms ? (1 << SceneMultiplayer::CMD_FLAG_0_SHIFT) : 0);
 	ptr[1] = scene_id;
 	int ofs = 2;
 	ofs += encode_uint32(path_id, &ptr[ofs]);
@@ -845,6 +854,9 @@ Error SceneReplicationInterface::_make_spawn_packet(Node *p_node, MultiplayerSpa
 		ofs += encode_uint32(snid, &ptr[ofs]);
 	}
 	ofs += encode_cstring(cname.get_data(), &ptr[ofs]);
+	if (confirms) {
+		ofs += encode_uint32(prediction_key, &ptr[ofs]);
+	}
 	// Write args
 	if (is_custom) {
 		ofs += encode_uint32(spawn_arg_size, &ptr[ofs]);
@@ -908,16 +920,31 @@ Error SceneReplicationInterface::on_spawn_receive(int p_from, const uint8_t *p_b
 	const String name = String::utf8((const char *)&p_buffer[ofs], name_len);
 	ERR_FAIL_COND_V_MSG(name.validate_node_name() != name, ERR_INVALID_DATA, vformat("Invalid node name received: '%s'. Make sure to add nodes via 'add_child(node, true)' remotely.", name));
 	ofs += name_len;
+	uint32_t prediction_key = 0;
+	if (p_buffer[0] & (1 << SceneMultiplayer::CMD_FLAG_0_SHIFT)) {
+		ERR_FAIL_COND_V(p_buffer_len - ofs < 4, ERR_INVALID_DATA);
+		prediction_key = decode_uint32(&p_buffer[ofs]);
+		ofs += 4;
+	}
 
 	// Check that we can spawn.
 	Node *parent = spawner->get_node_or_null(spawner->get_spawn_path());
 	ERR_FAIL_NULL_V(parent, ERR_UNCONFIGURED);
-	ERR_FAIL_COND_V(parent->has_node(name), ERR_INVALID_DATA);
 	ERR_FAIL_COND_V(!peers_info.has(p_from), ERR_UNAVAILABLE);
 	ERR_FAIL_COND_V(peers_info[p_from].recv_nodes.has(net_id), ERR_ALREADY_IN_USE);
 	const ObjectID spawner_id = spawner->get_instance_id();
 	const uint32_t limit = spawner->get_spawn_limit();
 	ERR_FAIL_COND_V_MSG(limit && remote_spawn_counts.has(spawner_id) && remote_spawn_counts[spawner_id] >= limit, ERR_OUT_OF_MEMORY, "Spawn limit reached!");
+
+	Node *predicted = prediction_key ? spawner->take_predicted_node(prediction_key) : nullptr;
+	if (predicted && (predicted->get_parent() != parent || (predicted->get_name() != StringName(name) && parent->has_node(name)))) {
+		predicted->queue_free();
+		predicted = nullptr;
+	}
+	if (predicted) {
+		return _adopt_predicted(p_from, spawner, predicted, name, net_id, sync_ids);
+	}
+	ERR_FAIL_COND_V(parent->has_node(name), ERR_INVALID_DATA);
 
 	Node *node = nullptr;
 	if (scene_id == MultiplayerSpawner::INVALID_ID) {
@@ -965,6 +992,33 @@ Error SceneReplicationInterface::on_spawn_receive(int p_from, const uint8_t *p_b
 		pending_sync_net_ids.clear();
 		ERR_FAIL_V(ERR_INVALID_DATA); // Should have been consumed.
 	}
+	return OK;
+}
+
+Error SceneReplicationInterface::_adopt_predicted(int p_from, MultiplayerSpawner *p_spawner, Node *p_node, const String &p_name, uint32_t p_net_id, List<uint32_t> &p_sync_ids) {
+	// The local prediction becomes the authority's node, keeping its current state.
+	p_node->set_name(p_name);
+	const ObjectID oid = p_node->get_instance_id();
+	TrackedNode &tobj = _track(oid);
+	tobj.spawner = p_spawner->get_instance_id();
+	remote_spawn_counts[tobj.spawner]++;
+	tobj.net_id = p_net_id;
+	tobj.remote_peer = p_from;
+	PeerInfo &info = peers_info[p_from];
+	info.recv_nodes[p_net_id] = oid;
+	for (const ObjectID &sid : tobj.synchronizers) {
+		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(sid);
+		if (!sync || sync->get_multiplayer_authority() != p_from) {
+			continue;
+		}
+		ERR_BREAK_MSG(p_sync_ids.is_empty(), "The predicted node has more synchronizers than the authority's.");
+		const uint32_t snid = p_sync_ids.front()->get();
+		p_sync_ids.pop_front();
+		info.recv_sync_ids[snid] = sid;
+		sync->set_net_id(snid);
+	}
+	ERR_FAIL_COND_V_MSG(!p_sync_ids.is_empty(), ERR_INVALID_DATA, "The predicted node has fewer synchronizers than the authority's.");
+	p_spawner->emit_signal(SNAME("predicted_spawn_confirmed"), p_node);
 	return OK;
 }
 
