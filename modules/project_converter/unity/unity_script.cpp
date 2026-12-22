@@ -377,6 +377,73 @@ String _remove_modifiers(const String &p_text) {
 
 // Removes comments so declarations mentioned in documentation text are not
 // mistaken for real code. Newlines are preserved to keep line structure.
+// Removes `/* ... */` block comments while preserving string literals, line
+// comments and line breaks. Unity scripts frequently embed block comments in
+// the middle of expressions, which GDScript does not accept.
+String _strip_block_comments(const String &p_source) {
+	String out;
+	bool in_block = false;
+	bool in_line = false;
+	bool in_string = false;
+	bool in_char = false;
+	for (int i = 0; i < p_source.length(); i++) {
+		const char32_t c = p_source[i];
+		if (in_block) {
+			if (c == '*' && i + 1 < p_source.length() && p_source[i + 1] == '/') {
+				in_block = false;
+				i++;
+				out += ' ';
+			} else if (c == '\n') {
+				out += '\n';
+			}
+			continue;
+		}
+		if (in_line) {
+			out += c;
+			if (c == '\n') {
+				in_line = false;
+			}
+			continue;
+		}
+		if (in_string) {
+			out += c;
+			if (c == '\\' && i + 1 < p_source.length()) {
+				out += p_source[++i];
+			} else if (c == '"') {
+				in_string = false;
+			}
+			continue;
+		}
+		if (in_char) {
+			out += c;
+			if (c == '\\' && i + 1 < p_source.length()) {
+				out += p_source[++i];
+			} else if (c == '\'') {
+				in_char = false;
+			}
+			continue;
+		}
+		if (c == '/' && i + 1 < p_source.length() && p_source[i + 1] == '/') {
+			in_line = true;
+			out += c;
+			out += p_source[++i];
+			continue;
+		}
+		if (c == '/' && i + 1 < p_source.length() && p_source[i + 1] == '*') {
+			in_block = true;
+			i++;
+			continue;
+		}
+		if (c == '"') {
+			in_string = true;
+		} else if (c == '\'') {
+			in_char = true;
+		}
+		out += c;
+	}
+	return out;
+}
+
 String _strip_code_comments(const String &p_source) {
 	String out;
 	bool in_block = false;
@@ -3283,12 +3350,14 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("Mathf.FloorToInt(", "floori(");
 	expr = expr.replace("Mathf.CeilToInt(", "ceili(");
 	expr = expr.replace("Mathf.Sign(", "sign(");
+	expr = expr.replace("Mathf.SmoothDamp(", "_redot_smooth_damp(");
 	expr = expr.replace("Mathf.SmoothStep(", "smoothstep(");
 	expr = expr.replace("Mathf.MoveTowards(", "move_toward(");
 	expr = expr.replace("Mathf.Deg2Rad", "DEG_TO_RAD");
 	expr = expr.replace("Mathf.Rad2Deg", "RAD_TO_DEG");
 	expr = expr.replace("Mathf.PI", "PI");
 	expr = expr.replace("Mathf.Infinity", "INF");
+	expr = expr.replace("Vector3.SmoothDamp(", "_redot_smooth_damp(");
 
 	expr = expr.replace("Vector3.zero", "Vector3.ZERO");
 	expr = expr.replace("Vector3.one", "Vector3.ONE");
@@ -3311,6 +3380,8 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("Vector3.Distance(", "_redot_vector3_distance(");
 	expr = expr.replace("Vector3.Lerp(", "_redot_vector3_lerp(");
 	expr = expr.replace("Vector3.ProjectOnPlane(", "_redot_project_on_plane(");
+	expr = expr.replace("Vector3.SmoothDamp(", "_redot_smooth_damp(");
+	expr = expr.replace("Vector2.Angle(", "_redot_vector2_angle(");
 	expr = expr.replace("Vector2.Distance(", "_redot_vector3_distance(");
 	expr = expr.replace("Vector2.Lerp(", "_redot_vector3_lerp(");
 	expr = expr.replace("Vector3.Cross(", "_redot_cross(");
@@ -3584,6 +3655,12 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace("Shader.SetGlobalVector(", "RenderingServer.global_shader_parameter_set(");
 	expr = expr.replace("Shader.SetGlobalColor(", "RenderingServer.global_shader_parameter_set(");
 	expr = expr.replace("Shader.SetGlobalTexture(", "RenderingServer.global_shader_parameter_set(");
+	expr = expr.replace("Shader.EnableKeyword(", "_redot_shader_keyword(");
+	expr = expr.replace("Shader.DisableKeyword(", "_redot_shader_keyword(");
+	expr = expr.replace("Shader.EnableKeyword (", "_redot_shader_keyword(");
+	expr = expr.replace("Shader.DisableKeyword (", "_redot_shader_keyword(");
+	expr = expr.replace("Quaternion.AngleAxis(", "_redot_angle_axis(");
+	expr = expr.replace("Quaternion.AngleAxis (", "_redot_angle_axis(");
 	expr = expr.replace("Material.new(", "_redot_material(");
 	expr = expr.replace("FindObjectsOfType(", "_redot_find_objects(");
 	expr = expr.replace("HashSet.new()", "[]");
@@ -3719,6 +3796,93 @@ bool _compound_assignment_op(const String &p_statement, int p_equals, String &r_
 
 String _convert_loop_increment(const String &p_increment);
 
+String _start_coroutine_expression(const String &p_args) {
+	const Array args = _split_top_level(p_args, ',');
+	if (args.is_empty()) {
+		return String();
+	}
+	const String first = String(args[0]).strip_edges();
+	if (first.begins_with("\"") && first.ends_with("\"")) {
+		String extra;
+		for (int i = 1; i < args.size(); i++) {
+			if (!extra.is_empty()) {
+				extra += ", ";
+			}
+			extra += _convert_expression(String(args[i]).strip_edges());
+		}
+		return vformat("await _redot_start_coroutine(self, %s, [%s])", first, extra);
+	}
+	return "await " + _convert_expression(p_args);
+}
+
+// Emits one GDScript `var`/`const` per declarator when a C# local declaration
+// introduces several variables (`int w = Screen.width, h = Screen.height;`).
+// Returns false without emitting when the statement is not such a declaration.
+bool _convert_multi_declarator_statement(const String &p_statement, int p_indent, bool p_is_const, Vector<String> &r_out) {
+	const Array parts = _split_top_level_types(p_statement, ',');
+	if (parts.size() < 2) {
+		return false;
+	}
+	const String first = String(parts[0]).strip_edges();
+	const int first_equals = _find_top_level(first, '=');
+	const String first_left = (first_equals != -1 ? first.substr(0, first_equals) : first).strip_edges();
+	String first_type;
+	String first_name;
+	if (!_split_type_and_name(first_left, first_type, first_name)) {
+		return false;
+	}
+	if (first_type.contains("(") || first_type.contains("=") || first_type.find(" ") != -1) {
+		return false;
+	}
+	static const char *const non_type_keywords[] = {
+		"return", "throw", "new", "if", "else", "for", "foreach", "while", "do", "switch",
+		"case", "default", "using", "lock", "yield", "await", "typeof", "sizeof"
+	};
+	for (const char *keyword : non_type_keywords) {
+		if (first_type == keyword) {
+			return false;
+		}
+	}
+	const String mapped = _map_type(first_type);
+	Vector<String> emitted;
+	for (int i = 0; i < parts.size(); i++) {
+		const String part = String(parts[i]).strip_edges();
+		if (part.is_empty()) {
+			return false;
+		}
+		const int equals = _find_top_level(part, '=');
+		const String left = (equals != -1 ? part.substr(0, equals) : part).strip_edges();
+		const String right = equals != -1 ? part.substr(equals + 1).strip_edges() : String();
+		String name;
+		if (i == 0) {
+			name = first_name;
+		} else if (!left.is_empty() && left.find(" ") == -1 && left.find(".") == -1 && left.find("(") == -1 && left.find("[") == -1) {
+			name = left;
+		} else {
+			String ignored_type;
+			if (!_split_type_and_name(left, ignored_type, name) || name.find(" ") != -1) {
+				return false;
+			}
+		}
+		if (name.is_empty()) {
+			return false;
+		}
+		if (equals != -1) {
+			emitted.push_back(_tabs(p_indent) + vformat("%s %s = %s", p_is_const ? "const" : "var", name, _convert_expression(right)));
+		} else if (p_is_const) {
+			return false;
+		} else if (mapped.is_empty()) {
+			emitted.push_back(_tabs(p_indent) + vformat("var %s = null", name));
+		} else {
+			emitted.push_back(_tabs(p_indent) + vformat("var %s = %s", name, _default_value_for_type(mapped)));
+		}
+	}
+	for (const String &line : emitted) {
+		r_out.push_back(line);
+	}
+	return true;
+}
+
 String _convert_statement(const String &p_statement, int p_indent, Vector<String> &r_out, bool p_in_method) {
 	String line = p_statement.strip_edges();
 	if (line.is_empty()) {
@@ -3735,11 +3899,6 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 	}
 	// Normalize C# control keywords written without a space (`if(x)`, `for(;;)`).
 	line = line.replace("if(", "if (").replace("for(", "for (").replace("foreach(", "foreach (").replace("while(", "while (").replace("switch(", "switch (");
-	// A bare `transform.Something(...)` statement is a call on the node itself.
-	line = line.replace("this.transform.", "");
-	if (line.begins_with("transform.")) {
-		line = line.substr(10);
-	}
 	if (line.begins_with("[")) {
 		return String();
 	}
@@ -3892,8 +4051,11 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 				const int equals = init.find("=");
 				String var_name;
 				String start_value;
+				bool declares_var = false;
 				if (equals != -1) {
-					var_name = init.substr(0, equals).strip_edges().split(" ", false)[init.substr(0, equals).strip_edges().split(" ", false).size() - 1];
+					const String init_left = init.substr(0, equals).strip_edges();
+					declares_var = init_left.find(" ") != -1 || init_left.find("\t") != -1;
+					var_name = init_left.split(" ", false)[init_left.split(" ", false).size() - 1];
 					start_value = _convert_expression(init.substr(equals + 1));
 				}
 				const bool ascending = incr.begins_with(var_name + "++") || incr.begins_with("++" + var_name) ||
@@ -3901,7 +4063,7 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 				const bool descending = incr.begins_with(var_name + "--") || incr.begins_with("--" + var_name) ||
 						incr.begins_with(var_name + " -= 1") || incr.begins_with(var_name + " = " + var_name + " - 1");
 				const bool simple_cond = !cond.contains("&&") && !cond.contains("||") && !cond.contains(" and ") && !cond.contains(" or ");
-				if (!var_name.is_empty() && simple_cond && cond.contains(var_name) && (ascending || descending)) {
+				if (!var_name.is_empty() && declares_var && simple_cond && cond.contains(var_name) && (ascending || descending)) {
 					String limit;
 					bool inclusive = false;
 					if (cond.contains("<=")) {
@@ -4091,31 +4253,56 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 		r_out.push_back(_tabs(p_indent) + "return");
 		return String();
 	}
-	if (line.begins_with("yield return StartCoroutine(")) {
-		const int open = line.find("StartCoroutine(");
-		const int paren = open + String("StartCoroutine").length();
-		const int close = _find_matching_paren(line, paren);
-		if (close != -1) {
-			String call = line.substr(paren + 1, close - paren - 1).strip_edges();
-			r_out.push_back(_tabs(p_indent) + "await " + _convert_expression(call));
-			return String();
+	// Coroutines: `StartCoroutine(name)` / `StartCoroutine(name, args)` and
+	// `yield return StartCoroutine(...)`. String-named coroutines need a
+	// helper because the method name is only known at runtime.
+	{
+		int start = -1;
+		int search = 0;
+		while ((search = line.find("StartCoroutine", search)) != -1) {
+			if (search == 0 || !_is_identifier_char(line[search - 1])) {
+				start = search;
+				break;
+			}
+			search += String("StartCoroutine").length();
+		}
+		if (start != -1) {
+			const String prefix = line.substr(0, start).strip_edges();
+			if (prefix.is_empty() || prefix == "yield return" || prefix == "yield" || prefix == "return") {
+				int open = start + String("StartCoroutine").length();
+				while (open < line.length() && (line[open] == ' ' || line[open] == '\t')) {
+					open++;
+				}
+				if (open < line.length() && line[open] == '(') {
+					const int close = _find_matching_paren(line, open);
+					if (close != -1) {
+						const String args = line.substr(open + 1, close - open - 1).strip_edges();
+						r_out.push_back(_tabs(p_indent) + _start_coroutine_expression(args));
+						return String();
+					}
+				}
+			}
 		}
 	}
-	if (line.begins_with("StartCoroutine(")) {
-		const int paren = String("StartCoroutine").length();
-		const int close = _find_matching_paren(line, paren);
-		if (close != -1) {
-			String call = line.substr(paren + 1, close - paren - 1).strip_edges();
-			r_out.push_back(_tabs(p_indent) + "await " + _convert_expression(call));
+	// Unity coroutine waits. `WaitForSeconds`/`WaitForSecondsRealtime` map to a
+	// timer; end-of-frame/fixed-update map to the matching tree signal.
+	if (line.begins_with("yield return ")) {
+		const String waited = line.substr(String("yield return ").length()).strip_edges().trim_suffix(";");
+		if (waited.begins_with("new WaitForSeconds") || waited.begins_with("new WaitForSecondsRealtime")) {
+			const int open = waited.find("(");
+			const int close = open != -1 ? _find_matching_paren(waited, open) : -1;
+			if (open != -1 && close != -1) {
+				const String seconds = waited.substr(open + 1, close - open - 1).strip_edges();
+				r_out.push_back(_tabs(p_indent) + vformat("await get_tree().create_timer(%s).timeout", _convert_expression(seconds)));
+				return String();
+			}
+		}
+		if (waited.begins_with("new WaitForEndOfFrame")) {
+			r_out.push_back(_tabs(p_indent) + "await get_tree().process_frame");
 			return String();
 		}
-	}
-	if (line.begins_with("yield return new WaitForSeconds(")) {
-		const int open = line.find("(");
-		const int close = line.find(")", open + 1);
-		if (open != -1 && close != -1) {
-			const String seconds = line.substr(open + 1, close - open - 1).strip_edges();
-			r_out.push_back(_tabs(p_indent) + vformat("await get_tree().create_timer(%s).timeout", _convert_expression(seconds)));
+		if (waited.begins_with("new WaitForFixedUpdate")) {
+			r_out.push_back(_tabs(p_indent) + "await get_tree().physics_frame");
 			return String();
 		}
 	}
@@ -4181,7 +4368,7 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 
 	// `Instantiate(prefab, position, rotation)` must keep the spawn transform,
 	// so expand it into explicit node setup.
-	if (statement.begins_with("Instantiate")) {
+	if (statement.begins_with("Instantiate(") || statement.begins_with("Instantiate (")) {
 		const int paren = statement.find("(");
 		const int close = paren != -1 ? _find_matching_paren(statement, paren) : -1;
 		if (paren != -1 && close != -1) {
@@ -4213,6 +4400,22 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 				return String();
 			}
 		}
+	}
+	{
+		const int parent_equals = _find_top_level(statement, '=');
+		if (parent_equals != -1) {
+			const String left_text = statement.substr(0, parent_equals).strip_edges();
+			const String left_converted = _convert_expression(left_text);
+			if (left_converted == "get_parent()" || left_converted.ends_with(".get_parent()")) {
+				const String owner = left_converted == "get_parent()" ? "self" : left_converted.substr(0, left_converted.length() - 13);
+				const String parent = _convert_expression(statement.substr(parent_equals + 1).strip_edges());
+				r_out.push_back(_tabs(p_indent) + vformat("_redot_set_parent(%s, %s)", owner, parent));
+				return String();
+			}
+		}
+	}
+	if (_convert_multi_declarator_statement(statement, p_indent, is_const, r_out)) {
+		return String();
 	}
 	const int equals = _find_top_level(statement, '=');
 	if (equals != -1) {
@@ -4277,34 +4480,6 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 		}
 		r_out.push_back(_tabs(p_indent) + _convert_expression(statement.substr(0, equals)) + " = " + right);
 		return String();
-	}
-
-	// `int gx, gz;` declares several variables of the same type.
-	{
-		const Vector<String> bits = statement.split(" ", false);
-		if (bits.size() >= 2 && statement.contains(",") && !statement.contains("=") &&
-				!statement.contains("(") && !statement.contains("[") && !statement.begins_with("return ") &&
-				!statement.begins_with("throw ")) {
-			const String rest = statement.substr(bits[0].length()).strip_edges();
-			const Array names = _split_top_level(rest, ',');
-			bool all_names = names.size() > 1;
-			for (int i = 0; i < names.size() && all_names; i++) {
-				const String name = String(names[i]).strip_edges();
-				all_names = !name.is_empty() && name.find(" ") == -1 && name.find(".") == -1;
-			}
-			if (all_names) {
-				const String mapped = _map_type(bits[0]);
-				for (int i = 0; i < names.size(); i++) {
-					const String name = String(names[i]).strip_edges();
-					if (mapped.is_empty()) {
-						r_out.push_back(_tabs(p_indent) + vformat("var %s = null", name));
-					} else {
-						r_out.push_back(_tabs(p_indent) + vformat("var %s = %s", name, _default_value_for_type(mapped)));
-					}
-				}
-				return String();
-			}
-		}
 	}
 
 	// A declaration without initializer (`MoveResult reply;`).
@@ -4591,13 +4766,18 @@ String _strip_object_initializers(const String &p_source) {
 // (`if (x) return;`). `_convert_statement` already expands that body, so the
 // line must not be remembered as a header still waiting for one.
 bool _header_body_is_inline(const String &p_line) {
-	const String line = p_line.strip_edges();
+	String line = p_line.strip_edges();
 	if (!_is_block_header(line)) {
 		return false;
 	}
 	if (line.begins_with("else")) {
 		const String tail = line.substr(4).strip_edges();
-		return !tail.is_empty() && !tail.begins_with("{");
+		// `else if (...)` is an `if` header; its body follows the same rules.
+		if (tail.begins_with("if") && (tail.length() == 2 || tail[2] == ' ' || tail[2] == '(')) {
+			line = tail;
+		} else {
+			return !tail.is_empty() && !tail.begins_with("{");
+		}
 	}
 	const int open = line.find("(");
 	if (open == -1) {
@@ -4608,8 +4788,12 @@ bool _header_body_is_inline(const String &p_line) {
 		return false;
 	}
 	const String tail = line.substr(close + 1).strip_edges();
-	if (tail.is_empty() || tail.begins_with("{") || tail == ";") {
+	if (tail.is_empty() || tail == ";") {
 		return false;
+	}
+	if (tail.begins_with("{")) {
+		// `if (x) { a(); }` was already expanded by _convert_statement.
+		return tail.ends_with("}");
 	}
 	return true;
 }
@@ -4659,10 +4843,27 @@ String _convert_body(const String &p_body, int p_base_indent) {
 	Vector<String> out;
 	const Vector<String> lines = p_body.replace("\r\n", "\n").split("\n");
 	int indent = p_base_indent;
-	bool in_match = false;
 	bool pending_switch = false;
-	int match_indent = 0;
-	bool match_has_case = false;
+	// A switch block pushes a match frame. C# switch bodies share the
+	// indentation of their `case` labels, while GDScript match bodies need one
+	// extra level, so the label indent is tracked separately. Switches nest.
+	struct MatchFrame {
+		int label_indent = 0;
+		bool has_case = false;
+	};
+	Vector<MatchFrame> match_stack;
+	// Every `{` records the indent to restore at its `}`. The indent is not
+	// always `previous + 1`: a match arm body sits one level deeper than the
+	// labels that precede it.
+	struct BlockFrame {
+		int indent = 0;
+		bool match = false;
+		bool flush_unbraced = false;
+	};
+	Vector<BlockFrame> block_stack;
+	// Block header whose `{` starts on the following line.
+	int pending_block_indent = -1;
+	bool pending_block_closes_unbraced = false;
 	// C# allows a control statement without braces to be followed by exactly
 	// one statement. GDScript needs that statement indented, so remember the
 	// indents of headers that are still waiting for their body.
@@ -4673,8 +4874,18 @@ String _convert_body(const String &p_body, int p_base_indent) {
 	struct LoopFixup {
 		int body_indent = 0;
 		String increment;
+		bool unbraced = false;
 	};
 	Vector<LoopFixup> loop_fixups;
+	auto flush_unbraced_loops = [&]() {
+		while (!loop_fixups.is_empty() && loop_fixups[loop_fixups.size() - 1].unbraced) {
+			const LoopFixup fixup = loop_fixups[loop_fixups.size() - 1];
+			loop_fixups.remove_at(loop_fixups.size() - 1);
+			if (!fixup.increment.is_empty()) {
+				out.push_back(_tabs(fixup.body_indent) + fixup.increment);
+			}
+		}
+	};
 
 	for (int i = 0; i < lines.size(); i++) {
 		String line = lines[i].strip_edges();
@@ -4699,11 +4910,19 @@ String _convert_body(const String &p_body, int p_base_indent) {
 		// A block opened on its own line satisfies the pending unbraced
 		// header instead of becoming that header's body statement.
 		if (line.begins_with("{")) {
-			indent++;
+			const int brace_indent = pending_block_indent >= 0 ? pending_block_indent : indent;
+			pending_block_indent = -1;
+			BlockFrame frame;
+			frame.indent = indent;
+			frame.match = pending_switch;
+			frame.flush_unbraced = pending_block_closes_unbraced;
+			pending_block_closes_unbraced = false;
+			block_stack.push_back(frame);
+			indent = brace_indent + 1;
 			if (pending_switch) {
-				in_match = true;
-				match_indent = indent;
-				match_has_case = false;
+				MatchFrame match;
+				match.label_indent = indent;
+				match_stack.push_back(match);
 				pending_switch = false;
 			}
 			unbraced_headers.clear();
@@ -4714,17 +4933,27 @@ String _convert_body(const String &p_body, int p_base_indent) {
 			}
 		}
 		if (line.begins_with("}")) {
-			while (!loop_fixups.is_empty() && loop_fixups[loop_fixups.size() - 1].body_indent == indent) {
+			while (!loop_fixups.is_empty() && !loop_fixups[loop_fixups.size() - 1].unbraced && loop_fixups[loop_fixups.size() - 1].body_indent == indent) {
 				const LoopFixup fixup = loop_fixups[loop_fixups.size() - 1];
 				if (!fixup.increment.is_empty()) {
 					out.push_back(_tabs(indent) + fixup.increment);
 				}
 				loop_fixups.remove_at(loop_fixups.size() - 1);
 			}
-			indent = MAX(0, indent - 1);
-			if (in_match && indent < match_indent) {
-				in_match = false;
-				match_has_case = false;
+			bool flush_after_close = false;
+			if (!block_stack.is_empty()) {
+				const BlockFrame frame = block_stack[block_stack.size() - 1];
+				block_stack.remove_at(block_stack.size() - 1);
+				indent = frame.indent;
+				flush_after_close = frame.flush_unbraced;
+				if (frame.match && !match_stack.is_empty()) {
+					match_stack.remove_at(match_stack.size() - 1);
+				}
+			} else {
+				indent = MAX(0, indent - 1);
+			}
+			if (flush_after_close) {
+				flush_unbraced_loops();
 			}
 			unbraced_headers.clear();
 			last_statement_indent = -1;
@@ -4735,8 +4964,8 @@ String _convert_body(const String &p_body, int p_base_indent) {
 		}
 
 		const bool is_case = line.begins_with("case ") || line.begins_with("default:");
-		if (in_match && is_case) {
-			match_has_case = true;
+		if (!match_stack.is_empty() && is_case) {
+			match_stack.write[match_stack.size() - 1].has_case = true;
 		}
 		const bool is_else = line.begins_with("else");
 		// C# switch bodies are indented like their `case` labels; GDScript
@@ -4754,12 +4983,14 @@ String _convert_body(const String &p_body, int p_base_indent) {
 				// Dangling `else` of a nested unbraced `if`: align it with the
 				// header, which sits one level above the body statement.
 				stmt_indent = MAX(indent, last_statement_indent - 1);
+			} else if (!match_stack.is_empty() && match_stack[match_stack.size() - 1].has_case) {
+				stmt_indent = indent + 1;
 			}
-		} else if (unbraced_headers.is_empty() && in_match && match_has_case && !is_case) {
+		} else if (unbraced_headers.is_empty() && !match_stack.is_empty() && match_stack[match_stack.size() - 1].has_case && !is_case) {
 			stmt_indent = indent + 1;
 		}
 
-		if (in_match && line == "break;" && indent == match_indent) {
+		if (!match_stack.is_empty() && line == "break;" && indent == match_stack[match_stack.size() - 1].label_indent) {
 			continue;
 		}
 
@@ -4822,11 +5053,16 @@ String _convert_body(const String &p_body, int p_base_indent) {
 				(void)_convert_statement(line, stmt_indent, out, true);
 			}
 			if (!inline_block) {
-				indent = MAX(0, indent - 1);
-			}
-			if (in_match && indent < match_indent) {
-				in_match = false;
-				match_has_case = false;
+				if (!block_stack.is_empty()) {
+					const BlockFrame frame = block_stack[block_stack.size() - 1];
+					block_stack.remove_at(block_stack.size() - 1);
+					indent = frame.indent;
+					if (frame.match && !match_stack.is_empty()) {
+						match_stack.remove_at(match_stack.size() - 1);
+					}
+				} else {
+					indent = MAX(0, indent - 1);
+				}
 			}
 			line = String();
 			break;
@@ -4842,6 +5078,15 @@ String _convert_body(const String &p_body, int p_base_indent) {
 				line += " " + _strip_inline_comment(lines[i].strip_edges());
 			}
 		}
+		// Join continuation lines until the statement is complete. C# wraps
+		// long expressions freely, so this must cover both unbalanced calls and
+		// operator-led or operator-terminated lines (`? ... : ...`, `&&`, `+`).
+		while (i + 1 < lines.size() && (line.count("(") > line.count(")") || line.count("[") > line.count("]") || line.ends_with("new[]") || (line.count("{") > line.count("}") && (line.contains("new[") || line.contains("new []"))) || _line_continues_statement(line, lines[i + 1]))) {
+			i++;
+			line += " " + _strip_inline_comment(lines[i].strip_edges());
+		}
+		// A block header may only reach its `{` on a continuation line
+		// (`if (a ||` / `b) {`), so the brace check has to run after joining.
 		if (line.ends_with("{")) {
 			(void)_convert_statement(line, stmt_indent, out, true);
 			if (line.begins_with("for ")) {
@@ -4862,20 +5107,17 @@ String _convert_body(const String &p_body, int p_base_indent) {
 			}
 			unbraced_headers.clear();
 			last_statement_indent = -1;
-			indent++;
-			if (line.begins_with("switch")) {
-				in_match = true;
-				match_indent = indent;
-				match_has_case = false;
+			BlockFrame frame;
+			frame.indent = indent;
+			frame.match = line.begins_with("switch");
+			block_stack.push_back(frame);
+			indent = stmt_indent + 1;
+			if (frame.match) {
+				MatchFrame match;
+				match.label_indent = indent;
+				match_stack.push_back(match);
 			}
 			continue;
-		}
-		// Join continuation lines until the statement is complete. C# wraps
-		// long expressions freely, so this must cover both unbalanced calls and
-		// operator-led or operator-terminated lines (`? ... : ...`, `&&`, `+`).
-		while (i + 1 < lines.size() && (line.count("(") > line.count(")") || line.count("[") > line.count("]") || line.ends_with("new[]") || (line.count("{") > line.count("}") && (line.contains("new[") || line.contains("new []"))) || _line_continues_statement(line, lines[i + 1]))) {
-			i++;
-			line += " " + _strip_inline_comment(lines[i].strip_edges());
 		}
 		// Several C# statements on one line (`a(); b();`) need separate
 		// GDScript lines.
@@ -4894,8 +5136,14 @@ String _convert_body(const String &p_body, int p_base_indent) {
 		if (line == "continue;" && !loop_fixups.is_empty() && !loop_fixups[loop_fixups.size() - 1].increment.is_empty()) {
 			// A converted `for` is a `while`; run its increment before
 			// continuing so iteration behaves like the original.
-			out.push_back(_tabs(stmt_indent) + loop_fixups[loop_fixups.size() - 1].increment);
+			const LoopFixup fixup = loop_fixups[loop_fixups.size() - 1];
+			out.push_back(_tabs(stmt_indent) + fixup.increment);
 			out.push_back(_tabs(stmt_indent) + "continue");
+			if (fixup.unbraced) {
+				loop_fixups.remove_at(loop_fixups.size() - 1);
+				unbraced_headers.clear();
+				last_statement_indent = stmt_indent;
+			}
 			continue;
 		}
 		(void)_convert_statement(line, stmt_indent, out, true);
@@ -4910,6 +5158,7 @@ String _convert_body(const String &p_body, int p_base_indent) {
 						LoopFixup fixup;
 						fixup.body_indent = stmt_indent + 1;
 						fixup.increment = _convert_loop_increment(String(parts[2]).strip_edges());
+						fixup.unbraced = !_next_code_line_opens_brace(lines, i);
 						loop_fixups.push_back(fixup);
 					}
 				}
@@ -4925,8 +5174,17 @@ String _convert_body(const String &p_body, int p_base_indent) {
 				pending_switch = true;
 			}
 		} else {
+			const bool opens_block = _is_block_header(line) && _next_code_line_opens_brace(lines, i);
+			const bool had_outer_unbraced = !unbraced_headers.is_empty();
+			if (!opens_block) {
+				flush_unbraced_loops();
+			}
 			unbraced_headers.clear();
 			last_statement_indent = stmt_indent;
+			if (opens_block) {
+				pending_block_indent = stmt_indent;
+				pending_block_closes_unbraced = had_outer_unbraced;
+			}
 			if (_is_block_header(line) && line.begins_with("switch")) {
 				pending_switch = true;
 			}
@@ -4953,9 +5211,131 @@ struct UnityParsedMethod {
 	String return_type;
 	String params;
 	String body;
+	String emitted_name;
 	bool is_constructor = false;
 	bool is_expression = false;
 };
+
+struct UnityOverloadSignature {
+	String emitted_name;
+	int min_args = 0;
+	int max_args = 0;
+};
+
+// GDScript has no method overloading. Calls to an overload other than the
+// first must use the suffixed name emitted for it, so rewrite the C# body
+// before conversion based on the call's argument count.
+String _rewrite_overloaded_calls(const String &p_code, const String &p_class_name, const HashMap<String, Vector<UnityOverloadSignature>> &p_overloads) {
+	if (p_overloads.is_empty()) {
+		return p_code;
+	}
+	String out;
+	const int length = p_code.length();
+	int i = 0;
+	while (i < length) {
+		const char32_t c = p_code[i];
+		if (c == '"' || c == '\'') {
+			const char32_t quote = c;
+			out += c;
+			i++;
+			while (i < length) {
+				const char32_t ch = p_code[i];
+				out += ch;
+				i++;
+				if (ch == '\\' && i < length) {
+					out += p_code[i];
+					i++;
+					continue;
+				}
+				if (ch == quote) {
+					break;
+				}
+			}
+			continue;
+		}
+		if (c == '/' && i + 1 < length && p_code[i + 1] == '/') {
+			const int end = p_code.find("\n", i);
+			if (end == -1) {
+				out += p_code.substr(i);
+				break;
+			}
+			out += p_code.substr(i, end - i + 1);
+			i = end + 1;
+			continue;
+		}
+		if (c == '/' && i + 1 < length && p_code[i + 1] == '*') {
+			const int end = p_code.find("*/", i + 2);
+			if (end == -1) {
+				out += p_code.substr(i);
+				break;
+			}
+			out += p_code.substr(i, end + 2 - i);
+			i = end + 2;
+			continue;
+		}
+		if (_is_identifier_start(c)) {
+			const int start = i;
+			while (i < length && _is_identifier_char(p_code[i])) {
+				i++;
+			}
+			const String ident = p_code.substr(start, i - start);
+			bool rewritten = false;
+			if (p_overloads.has(ident)) {
+				int open = i;
+				while (open < length && (p_code[open] == ' ' || p_code[open] == '\t' || p_code[open] == '\n' || p_code[open] == '\r')) {
+					open++;
+				}
+				if (open < length && p_code[open] == '(') {
+					int k = start - 1;
+					while (k >= 0 && (p_code[k] == ' ' || p_code[k] == '\t' || p_code[k] == '\n' || p_code[k] == '\r')) {
+						k--;
+					}
+					bool self_call = false;
+					if (k >= 0 && p_code[k] == '.') {
+						int r_end = k - 1;
+						while (r_end >= 0 && (p_code[r_end] == ' ' || p_code[r_end] == '\t')) {
+							r_end--;
+						}
+						int r_start = r_end;
+						while (r_start >= 0 && _is_identifier_char(p_code[r_start])) {
+							r_start--;
+						}
+						const String receiver = p_code.substr(r_start + 1, r_end - r_start);
+						if (receiver == "this" || (!p_class_name.is_empty() && receiver == p_class_name)) {
+							self_call = true;
+						}
+					} else if (k < 0 || !(_is_identifier_char(p_code[k]) || p_code[k] == ')' || p_code[k] == ']')) {
+						self_call = true;
+					}
+					if (self_call) {
+						const int close = _find_matching_paren(p_code, open);
+						if (close != -1) {
+							const String arg_text = p_code.substr(open + 1, close - open - 1).strip_edges();
+							const int arity = arg_text.is_empty() ? 0 : _split_top_level_types(arg_text, ',').size();
+							const Vector<UnityOverloadSignature> *sigs = p_overloads.getptr(ident);
+							if (sigs != nullptr) {
+								for (int s = 0; s < sigs->size(); s++) {
+									if (arity >= (*sigs)[s].min_args && arity <= (*sigs)[s].max_args) {
+										out += (*sigs)[s].emitted_name;
+										rewritten = true;
+										break;
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			if (!rewritten) {
+				out += ident;
+			}
+			continue;
+		}
+		out += c;
+		i++;
+	}
+	return out;
+}
 
 Vector<UnityParsedMethod> _extract_methods(const String &p_class_body, const String &p_class_name, Vector<String> &r_fields) {
 	Vector<UnityParsedMethod> methods;
@@ -5141,49 +5521,66 @@ String _convert_field(const String &p_field, bool &r_exported) {
 		}
 	}
 
+	// C# declarations can introduce several names at once, with or without
+	// initializers (`int a, b;` / `Vector2 a = new Vector2(1, 1), b = ...`).
+	// GDScript needs one variable per statement, so split them and carry the
+	// declared type across all the names.
+	{
+		const Array declarators = _split_top_level_types(field, ',');
+		if (declarators.size() > 1) {
+			const String first = String(declarators[0]).strip_edges();
+			const int first_equals = _find_top_level(first, '=');
+			const String first_left = first_equals != -1 ? first.substr(0, first_equals).strip_edges() : first;
+			String type;
+			String first_name;
+			if (_split_type_and_name(first_left, type, first_name)) {
+				const String mapped = _map_type(type);
+				String out;
+				for (int i = 0; i < declarators.size(); i++) {
+					const String declarator = String(declarators[i]).strip_edges();
+					if (declarator.is_empty()) {
+						continue;
+					}
+					const int eq = _find_top_level(declarator, '=');
+					const String decl_left = eq != -1 ? declarator.substr(0, eq).strip_edges() : declarator;
+					String decl_value = eq != -1 ? _convert_expression(declarator.substr(eq + 1)) : String();
+					String decl_name = first_name;
+					if (i > 0) {
+						const Vector<String> bits = decl_left.split(" ", false);
+						if (bits.is_empty()) {
+							continue;
+						}
+						decl_name = bits[bits.size() - 1];
+					}
+					if (!out.is_empty()) {
+						out += "\n";
+					}
+					if (is_const) {
+						out += vformat("const %s = %s", decl_name, decl_value);
+					} else if (mapped.is_empty()) {
+						out += vformat("var %s = null", decl_name);
+					} else {
+						if (decl_value.is_empty()) {
+							decl_value = _default_value_for_type(mapped);
+						}
+						if (has_serialize) {
+							out += vformat("@export var %s = %s", decl_name, decl_value);
+						} else {
+							out += vformat("var %s = %s", decl_name, decl_value);
+						}
+					}
+				}
+				if (!out.is_empty()) {
+					r_exported = has_serialize && !is_const;
+					return out;
+				}
+			}
+		}
+	}
+
 	const int equals = _find_top_level(field, '=');
 	String left = equals != -1 ? field.substr(0, equals).strip_edges() : field;
 	String value = equals != -1 ? _convert_expression(field.substr(equals + 1)) : String();
-
-	// Handle C# declarations that declare several names at once, such as
-	// `public int x, y;`. GDScript requires one variable per statement.
-	if (equals == -1) {
-		const Array declarators = _split_top_level_types(left, ',');
-		if (declarators.size() > 1) {
-			String type;
-			String out;
-			for (int i = 0; i < declarators.size(); i++) {
-				const String declarator = String(declarators[i]).strip_edges();
-				const Vector<String> bits = declarator.split(" ", false);
-				if (bits.is_empty()) {
-					continue;
-				}
-				String name = bits[bits.size() - 1];
-				if (bits.size() >= 2) {
-					type = String();
-					for (int b = 0; b < bits.size() - 1; b++) {
-						if (!type.is_empty()) {
-							type += " ";
-						}
-						type += bits[b];
-					}
-				}
-				const String mapped = _map_type(type);
-				if (!out.is_empty()) {
-					out += "\n";
-				}
-				if (mapped.is_empty()) {
-					out += vformat("var %s = null", name);
-				} else if (has_serialize && !is_const) {
-					out += vformat("@export var %s = %s", name, _default_value_for_type(mapped));
-				} else {
-					out += vformat("var %s = %s", name, _default_value_for_type(mapped));
-				}
-			}
-			r_exported = has_serialize && !is_const;
-			return out;
-		}
-	}
 
 	String name;
 	String type;
@@ -5321,7 +5718,7 @@ String _normalize_numeric_literals(const String &p_code) {
 // `match`, `self`, ...). Renaming them keeps converted code valid without
 // touching string literals or comments.
 String _rename_reserved_identifiers(const String &p_source) {
-	static const char *const reserved[] = { "pass", "elif", "self", "preload", "match", "when", "breakpoint", "func", "signal" };
+	static const char *const reserved[] = { "pass", "elif", "self", "preload", "match", "when", "breakpoint", "func", "signal", "var" };
 	String result;
 	bool in_string = false;
 	bool in_char = false;
@@ -5389,6 +5786,18 @@ String _rename_reserved_identifiers(const String &p_source) {
 				if (identifier == keyword) {
 					rename = true;
 					break;
+				}
+			}
+			// C# uses `var` both as a type-inference keyword and, in old code,
+			// as an ordinary identifier (`float var`). Only rename the
+			// identifier form; `var name = ...` must keep working.
+			if (rename && identifier == "var") {
+				int next = end;
+				while (next < p_source.length() && (p_source[next] == ' ' || p_source[next] == '\t')) {
+					next++;
+				}
+				if (next < p_source.length() && (_is_identifier_start(p_source[next]) || (p_source[next] >= '0' && p_source[next] <= '9'))) {
+					rename = false;
 				}
 			}
 			result += rename ? identifier + "_" : identifier;
@@ -6311,6 +6720,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 	if (source.begins_with("\xef\xbb\xbf")) {
 		source = source.substr(3);
 	}
+	source = _strip_block_comments(source);
 	source = _preprocess_conditionals(source);
 	// C# collection types have direct GDScript equivalents; dropping the
 	// namespace early lets the normal `List<T>` conversions handle them.
@@ -6419,6 +6829,52 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		}
 	}
 
+	// Build overload tables before emitting bodies so calls between overloads
+	// can be rewritten to the suffixed names used in the GDScript output.
+	HashMap<String, int> overload_counts;
+	HashMap<String, Vector<UnityOverloadSignature>> overload_signatures;
+	for (UnityParsedMethod &method : regular_methods) {
+		String method_name = method.name;
+		if (method_name == "ToString") {
+			method_name = "_to_string";
+		}
+		const int seen = overload_counts.has(method_name) ? overload_counts[method_name] : 0;
+		overload_counts[method_name] = seen + 1;
+		if (seen > 0) {
+			method_name += vformat("_%d", seen + 1);
+		}
+		method.emitted_name = method_name;
+		UnityOverloadSignature sig;
+		sig.emitted_name = method_name;
+		const Array param_parts = _split_top_level_types(method.params, ',');
+		int param_count = 0;
+		int required_count = 0;
+		for (int p = 0; p < param_parts.size(); p++) {
+			const String param = String(param_parts[p]).strip_edges();
+			if (param.is_empty()) {
+				continue;
+			}
+			param_count++;
+			if (_find_top_level(param, '=') == -1) {
+				required_count++;
+			}
+		}
+		sig.min_args = required_count;
+		sig.max_args = param_count;
+		overload_signatures[method.name].push_back(sig);
+	}
+	{
+		Vector<String> single_overloads;
+		for (const KeyValue<String, Vector<UnityOverloadSignature>> &entry : overload_signatures) {
+			if (entry.value.size() <= 1) {
+				single_overloads.push_back(entry.key);
+			}
+		}
+		for (const String &name : single_overloads) {
+			overload_signatures.erase(name);
+		}
+	}
+
 	String code;
 	code += "# Auto-converted from Unity C# by the Redot Unity importer.\n";
 	code += vformat("# Original class: %s\n", class_name);
@@ -6450,22 +6906,12 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		code += "\n";
 	}
 
-	HashMap<String, int> overload_counts;
 	for (const UnityParsedMethod &method : regular_methods) {
-		String method_name = method.name;
-		if (method_name == "ToString") {
-			method_name = "_to_string";
-		}
-		// GDScript has no overloading; suffix later copies so every converted
-		// method keeps its body instead of causing a duplicate-name error.
-		const int seen = overload_counts.has(method_name) ? overload_counts[method_name] : 0;
-		overload_counts[method_name] = seen + 1;
-		if (seen > 0) {
-			method_name += vformat("_%d", seen + 1);
-		}
 		// Return annotations are intentionally omitted: C# frequently has
 		// paths that fall off the end, which GDScript rejects when a return
 		// type is declared.
+		const String method_name = method.emitted_name.is_empty() ? method.name : method.emitted_name;
+		const String method_source = _rewrite_overloaded_calls(method.body, class_name, overload_signatures);
 
 		String params;
 		String params_prefix;
@@ -6474,13 +6920,13 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		code += vformat("func %s(%s)", method_name, params);
 		code += ":\n";
 		if (method.is_expression) {
-			const String converted = _convert_expression(method.body);
+			const String converted = _convert_expression(method_source);
 			const bool is_void = method.return_type == "void" || method.return_type.is_empty();
 			code += is_void ? "\t" + converted + "\n" : "\treturn " + converted + "\n";
 			code += "\n";
 			continue;
 		}
-		const String body = _convert_body(method.body, 1);
+		const String body = _convert_body(method_source, 1);
 		if (!params_prefix.is_empty()) {
 			code += params_prefix;
 			code += body.is_empty() ? "\tpass\n" : body + "\n";
@@ -6513,7 +6959,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		code += vformat("func %s(%s):\n", name, params);
 		bool wrote = false;
 		for (const String &body : entry.value) {
-			const String converted = _convert_body(body, 1);
+			const String converted = _convert_body(_rewrite_overloaded_calls(body, class_name, overload_signatures), 1);
 			if (!converted.is_empty()) {
 				code += converted + "\n";
 				wrote = true;
@@ -6527,7 +6973,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 
 	code = _normalize_numeric_literals(code);
 
-	const bool needs_helpers = code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_gameobject") || code.contains("_redot_destroy") || code.contains("_redot_find_shader") || code.contains("_redot_material") || code.contains("_redot_file_stem") || code.contains("_redot_build_index") || code.contains("_redot_load_scene") || code.contains("_redot_dont_destroy_on_load") || code.contains("_RedotStringBuilder") || code.contains("_redot_invoke") || code.contains("_redot_raycast") || code.contains("_RedotRaycastHit") || code.contains("_redot_prefs_") || code.contains("_redot_set_parent") || code.contains("_redot_set_active") || code.contains("_redot_find_child") || code.contains("_redot_rotate") || code.contains("_redot_translate") || code.contains("_redot_look_at") || code.contains("_redot_inverse_transform_direction") || code.contains("_redot_is_child_of") || code.contains("_redot_components_in_children") || code.contains("_redot_vector3_distance") || code.contains("_redot_vector3_lerp") || code.contains("_redot_project_on_plane") || code.contains("_redot_quaternion_slerp") || code.contains("_redot_random_rotation") || code.contains("_redot_format") || code.contains("_redot_len") || code.contains("_redot_mod") || code.contains("_redot_list") || code.contains("_redot_cross") || code.contains("_redot_dot") || code.contains("_redot_color_lerp") || code.contains("_redot_texture2d") || code.contains("_redot_button_down") || code.contains("_redot_button_up") || code.contains("RenderSettings") || code.contains("QualitySettings") || code.contains("LightType") || code.contains("FogMode") || code.contains("LightShadows");
+	const bool needs_helpers = code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_gameobject") || code.contains("_redot_destroy") || code.contains("_redot_find_shader") || code.contains("_redot_material") || code.contains("_redot_file_stem") || code.contains("_redot_build_index") || code.contains("_redot_load_scene") || code.contains("_redot_dont_destroy_on_load") || code.contains("_RedotStringBuilder") || code.contains("_redot_invoke") || code.contains("_redot_raycast") || code.contains("_RedotRaycastHit") || code.contains("_redot_prefs_") || code.contains("_redot_set_parent") || code.contains("_redot_set_active") || code.contains("_redot_find_child") || code.contains("_redot_rotate") || code.contains("_redot_translate") || code.contains("_redot_look_at") || code.contains("_redot_inverse_transform_direction") || code.contains("_redot_is_child_of") || code.contains("_redot_components_in_children") || code.contains("_redot_vector3_distance") || code.contains("_redot_vector3_lerp") || code.contains("_redot_project_on_plane") || code.contains("_redot_quaternion_slerp") || code.contains("_redot_random_rotation") || code.contains("_redot_format") || code.contains("_redot_len") || code.contains("_redot_mod") || code.contains("_redot_list") || code.contains("_redot_cross") || code.contains("_redot_dot") || code.contains("_redot_color_lerp") || code.contains("_redot_texture2d") || code.contains("_redot_button_down") || code.contains("_redot_button_up") || code.contains("_redot_start_coroutine") || code.contains("_redot_angle_axis") || code.contains("_redot_shader_keyword") || code.contains("_redot_smooth_damp") || code.contains("_redot_vector2_angle") || code.contains("RenderSettings") || code.contains("QualitySettings") || code.contains("LightType") || code.contains("FogMode") || code.contains("LightShadows");
 	if (needs_helpers) {
 		code += "# Compatibility helpers used by converted Unity calls.\n";
 		if (code.contains("_RedotStringBuilder")) {
@@ -6605,9 +7051,9 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		}
 		if (code.contains("_redot_set_parent")) {
 			code += "func _redot_set_parent(node, parent, _world_stays = true):\n";
-			code += "\tif node == null or parent == null:\n\t\treturn\n";
+			code += "\tif node == null:\n\t\treturn\n";
 			code += "\tif node.get_parent() != null:\n\t\tnode.get_parent().remove_child(node)\n";
-			code += "\tparent.add_child(node)\n\n";
+			code += "\tif parent != null:\n\t\tparent.add_child(node)\n\n";
 		}
 		if (code.contains("_redot_set_active")) {
 			code += "func _redot_set_active(node, active):\n";
@@ -6842,6 +7288,35 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 			code += "\telif b is Node and b != node:\n\t\tif node.get_parent() != null:\n\t\t\tnode.get_parent().remove_child(node)\n\t\tb.add_child(node)\n";
 			code += "\telif c is Node and c != node:\n\t\tif node.get_parent() != null:\n\t\t\tnode.get_parent().remove_child(node)\n\t\tc.add_child(node)\n";
 			code += "\treturn node\n\n";
+		}
+		if (code.contains("_redot_start_coroutine")) {
+			code += "func _redot_start_coroutine(obj, method_name, args = []):\n";
+			code += "\tif obj == null or not obj.has_method(method_name):\n\t\treturn null\n";
+			code += "\tvar callable = Callable(obj, method_name)\n";
+			code += "\treturn await callable.callv(args)\n\n";
+		}
+		if (code.contains("_redot_angle_axis")) {
+			code += "func _redot_angle_axis(degrees, axis):\n";
+			code += "\tvar a = Vector3(axis.x, -axis.y, -axis.z)\n";
+			code += "\treturn Quaternion(a.normalized(), deg_to_rad(degrees))\n\n";
+		}
+		if (code.contains("_redot_shader_keyword")) {
+			code += "func _redot_shader_keyword(_keyword = \"\"):\n\tpass\n\n";
+		}
+		if (code.contains("_redot_smooth_damp")) {
+			code += "func _redot_smooth_damp(current, target, _velocity, smooth_time, max_speed = 0.0, delta_time = -1.0):\n";
+			code += "\tvar dt = delta_time if delta_time > 0.0 else 1.0 / 60.0\n";
+			code += "\tif smooth_time <= 0.0:\n\t\treturn target\n";
+			code += "\tvar result = current.lerp(target, clampf(dt / smooth_time, 0.0, 1.0))\n";
+			code += "\tif max_speed > 0.0:\n\t\tvar delta = result - current\n\t\tvar limit = max_speed * dt\n";
+			code += "\t\tif delta.length() > limit and limit > 0.0:\n\t\t\tresult = current + delta.normalized() * limit\n";
+			code += "\treturn result\n\n";
+		}
+		if (code.contains("_redot_vector2_angle")) {
+			code += "func _redot_vector2_angle(a, b):\n";
+			code += "\tvar va = Vector2(a.x, a.y)\n\tvar vb = Vector2(b.x, b.y)\n";
+			code += "\tif va.length_squared() == 0.0 or vb.length_squared() == 0.0:\n\t\treturn 0.0\n";
+			code += "\treturn abs(rad_to_deg(va.angle_to(vb)))\n\n";
 		}
 		if (code.contains("_redot_destroy")) {
 			code += "func _redot_destroy(node, _delay = 0.0):\n";

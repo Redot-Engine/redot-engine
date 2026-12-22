@@ -63,7 +63,7 @@ public:
 	static Ref<Material> build_from_file(Ref<UnityProject> p_project, const String &p_material_path, const String &p_target_prefix, Vector<String> *r_warnings = nullptr, bool p_direct_open = false);
 
 	/// Loads a texture referenced by a Unity GUID, or returns null.
-	static Ref<Texture2D> load_texture(Ref<UnityProject> p_project, const String &p_guid, const String &p_target_prefix, bool p_direct_open);
+	static Ref<Texture2D> load_texture(Ref<UnityProject> p_project, const String &p_guid, const String &p_target_prefix, bool p_direct_open, Vector<String> *r_warnings = nullptr);
 
 	/// Converts a project `.shader` asset into Godot shader code.
 	static Error convert_shader(Ref<UnityProject> p_project, const String &p_shader_path, String &r_code);

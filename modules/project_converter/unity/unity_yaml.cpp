@@ -95,6 +95,42 @@ int _mapping_colon(const String &p_text) {
 	return -1;
 }
 
+// Number of flow collection delimiters still open in `p_text` (ignoring
+// quoted strings). Unity wraps long flow maps across lines, so the parser
+// joins indented continuation lines until this returns 0.
+int _flow_depth(const String &p_text) {
+	int depth = 0;
+	bool in_single = false;
+	bool in_double = false;
+	for (int i = 0; i < p_text.length(); i++) {
+		const char32_t c = p_text[i];
+		if (in_double) {
+			if (c == '\\') {
+				i++;
+			} else if (c == '"') {
+				in_double = false;
+			}
+			continue;
+		}
+		if (in_single) {
+			if (c == '\'') {
+				in_single = false;
+			}
+			continue;
+		}
+		if (c == '"') {
+			in_double = true;
+		} else if (c == '\'') {
+			in_single = true;
+		} else if (c == '{' || c == '[') {
+			depth++;
+		} else if (c == '}' || c == ']') {
+			depth--;
+		}
+	}
+	return depth;
+}
+
 Array _split_top_level(const String &p_text, char32_t p_separator) {
 	Array parts;
 	String current;
@@ -251,6 +287,17 @@ public:
 				}
 				result[key] = block;
 			} else {
+				int gathered = 0;
+				while (_flow_depth(rest) > 0 && index < lines.size() && gathered < 64) {
+					const String continuation = lines[index].strip_edges();
+					if (continuation.is_empty()) {
+						index++;
+						continue;
+					}
+					rest += " " + continuation;
+					index++;
+					gathered++;
+				}
 				result[key] = UnityYaml::parse_scalar(rest);
 			}
 		}
@@ -293,15 +340,24 @@ public:
 
 			const int colon = _mapping_colon(content);
 			if (colon == -1) {
-				result.push_back(UnityYaml::parse_scalar(content));
 				index++;
+				int gathered = 0;
+				while (_flow_depth(content) > 0 && index < lines.size() && gathered < 64) {
+					const String continuation = lines[index].strip_edges();
+					if (!continuation.is_empty()) {
+						content += " " + continuation;
+					}
+					index++;
+					gathered++;
+				}
+				result.push_back(UnityYaml::parse_scalar(content));
 				continue;
 			}
 
 			// A sequence entry that starts a map (`- key: value`). The rest of
 			// the map is indented relative to the dash.
 			const String key = content.substr(0, colon).strip_edges();
-			const String rest = content.substr(colon + 1).strip_edges();
+			String rest = content.substr(colon + 1).strip_edges();
 			index++;
 
 			Dictionary entry;
@@ -314,6 +370,17 @@ public:
 					entry[key] = Variant();
 				}
 			} else {
+				int gathered = 0;
+				while (_flow_depth(rest) > 0 && index < lines.size() && gathered < 64) {
+					const String continuation = lines[index].strip_edges();
+					if (continuation.is_empty()) {
+						index++;
+						continue;
+					}
+					rest += " " + continuation;
+					index++;
+					gathered++;
+				}
 				entry[key] = UnityYaml::parse_scalar(rest);
 			}
 
@@ -540,7 +607,14 @@ int64_t UnityYaml::ref_file_id(const Variant &p_value) {
 		return p_value;
 	}
 	if (p_value.get_type() == Variant::STRING) {
-		return String(p_value).to_int();
+		const String text = p_value;
+		const bool negative = text.begins_with("-");
+		// `to_int()` errors on digit runs that overflow 64 bits (for example a
+		// GUID accidentally reaching this path), so guard before converting.
+		if (text.is_valid_int() && text.length() <= (negative ? 20 : 19)) {
+			return text.to_int();
+		}
+		return 0;
 	}
 	return 0;
 }

@@ -272,7 +272,7 @@ Ref<Material> _get_material(BuildContext &ctx, const String &p_guid);
 
 bool _is_texture_extension(const String &p_extension) {
 	return p_extension == "png" || p_extension == "jpg" || p_extension == "jpeg" || p_extension == "tga" ||
-			p_extension == "bmp" || p_extension == "psd" || p_extension == "exr" || p_extension == "hdr" ||
+			p_extension == "bmp" || p_extension == "gif" || p_extension == "exr" || p_extension == "hdr" ||
 			p_extension == "webp" || p_extension == "svg";
 }
 
@@ -346,6 +346,10 @@ Variant _load_asset_reference(BuildContext &ctx, const String &p_guid) {
 		if (stream.is_valid()) {
 			return Variant(static_cast<Object *>(stream.ptr()));
 		}
+		return Variant();
+	}
+	if (extension == "psd" || extension == "tif" || extension == "tiff" || extension == "dds" || extension == "ico") {
+		ctx.warn(vformat("Texture '%s' uses a format Redot cannot decode and was skipped.", path.get_file()), path);
 		return Variant();
 	}
 	if (ctx.options.direct_open) {
@@ -1782,7 +1786,16 @@ private:
 			} else if (property == "m_IsActive" || property == "m_Enabled") {
 				Node3D *node_3d = Object::cast_to<Node3D>(node);
 				if (node_3d) {
-					node_3d->set_visible(value.get_type() == Variant::BOOL ? (bool)value : ((String)value).to_int() != 0);
+					bool enabled = false;
+					if (value.get_type() == Variant::BOOL) {
+						enabled = value;
+					} else if (value.get_type() == Variant::INT || value.get_type() == Variant::FLOAT) {
+						enabled = (double)value != 0.0;
+					} else {
+						const String text = String(value).strip_edges();
+						enabled = text == "true" || text == "1";
+					}
+					node_3d->set_visible(enabled);
 				}
 			} else if (property.begins_with("m_LocalPosition.")) {
 				Node3D *node_3d = Object::cast_to<Node3D>(node);

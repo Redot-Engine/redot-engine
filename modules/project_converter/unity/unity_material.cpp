@@ -88,7 +88,16 @@ String _builtin_shader_kind(const String &p_guid, const String &p_name) {
 	return "standard";
 }
 
+bool _is_image_extension(const String &p_extension) {
+	return p_extension == "png" || p_extension == "jpg" || p_extension == "jpeg" || p_extension == "tga" ||
+			p_extension == "bmp" || p_extension == "exr" || p_extension == "hdr" || p_extension == "webp" ||
+			p_extension == "svg" || p_extension == "gif";
+}
+
 Ref<Texture2D> _texture_from_absolute(const String &p_absolute, const String &p_res_path) {
+	if (!_is_image_extension(p_absolute.get_extension().to_lower())) {
+		return Ref<Texture2D>();
+	}
 	const Ref<Image> image = Image::load_from_file(p_absolute);
 	if (image.is_null()) {
 		return Ref<Texture2D>();
@@ -110,12 +119,18 @@ Color _color_from(const Variant &p_value, const Color &p_default = Color(1, 1, 1
 
 } // namespace
 
-Ref<Texture2D> UnityMaterialBuilder::load_texture(Ref<UnityProject> p_project, const String &p_guid, const String &p_target_prefix, bool p_direct_open) {
+Ref<Texture2D> UnityMaterialBuilder::load_texture(Ref<UnityProject> p_project, const String &p_guid, const String &p_target_prefix, bool p_direct_open, Vector<String> *r_warnings) {
 	if (p_guid.is_empty() || p_project.is_null()) {
 		return Ref<Texture2D>();
 	}
 	const String absolute = p_project->get_path_for_guid(p_guid);
 	if (absolute.is_empty()) {
+		return Ref<Texture2D>();
+	}
+	if (!_is_image_extension(absolute.get_extension().to_lower())) {
+		if (r_warnings) {
+			r_warnings->push_back(vformat("Texture '%s' uses a format Redot cannot decode and was skipped.", absolute.get_file()));
+		}
 		return Ref<Texture2D>();
 	}
 
@@ -200,7 +215,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		for (int i = 0; i < texture_keys.size(); i++) {
 			const Dictionary env = tex_envs[texture_keys[i]];
 			const String guid = UnityYaml::ref_guid(env.get("m_Texture", Variant()));
-			const Ref<Texture2D> texture = load_texture(p_project, guid, p_target_prefix, p_direct_open);
+			const Ref<Texture2D> texture = load_texture(p_project, guid, p_target_prefix, p_direct_open, r_warnings);
 			if (texture.is_valid()) {
 				material->set_shader_parameter(texture_keys[i], texture);
 			}
@@ -237,7 +252,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		}
 		const Dictionary env = tex_envs[key];
 		const String guid = UnityYaml::ref_guid(env.get("m_Texture", Variant()));
-		const Ref<Texture2D> texture = load_texture(p_project, guid, p_target_prefix, p_direct_open);
+		const Ref<Texture2D> texture = load_texture(p_project, guid, p_target_prefix, p_direct_open, r_warnings);
 		if (texture.is_valid()) {
 			material->set_texture(BaseMaterial3D::TEXTURE_ALBEDO, texture);
 			const Dictionary scale = env.get("m_Scale", Dictionary());
@@ -272,7 +287,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		if (bump_value.get_type() == Variant::DICTIONARY) {
 			env = bump_value;
 		}
-		const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix, p_direct_open);
+		const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix, p_direct_open, r_warnings);
 		if (texture.is_valid()) {
 			material->set_feature(BaseMaterial3D::FEATURE_NORMAL_MAPPING, true);
 			material->set_texture(BaseMaterial3D::TEXTURE_NORMAL, texture);
@@ -294,7 +309,7 @@ Ref<Material> UnityMaterialBuilder::build_from_document(Ref<UnityProject> p_proj
 		}
 		if (tex_envs.has("_EmissionMap")) {
 			const Dictionary env = tex_envs["_EmissionMap"];
-			const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix, p_direct_open);
+			const Ref<Texture2D> texture = load_texture(p_project, UnityYaml::ref_guid(env.get("m_Texture", Variant())), p_target_prefix, p_direct_open, r_warnings);
 			if (texture.is_valid()) {
 				material->set_texture(BaseMaterial3D::TEXTURE_EMISSION, texture);
 			}
