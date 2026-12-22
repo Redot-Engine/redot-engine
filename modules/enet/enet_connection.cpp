@@ -331,6 +331,12 @@ Error ENetConnection::_create(ENetAddress *p_address, int p_max_peers, int p_max
 			p_out_bandwidth /* limit outgoing bandwidth if > 0 */);
 
 	ERR_FAIL_NULL_V_MSG(host, ERR_CANT_CREATE, "Couldn't create an ENet host.");
+	// Servers receive from every peer between two polls, so scale the socket buffers with the peer count.
+	const int buffer_size = CLAMP(p_max_peers * 8192, ENET_HOST_RECEIVE_BUFFER_SIZE, 8 * 1024 * 1024);
+	if (buffer_size > ENET_HOST_RECEIVE_BUFFER_SIZE) {
+		enet_socket_set_option(host->socket, ENET_SOCKOPT_RCVBUF, buffer_size);
+		enet_socket_set_option(host->socket, ENET_SOCKOPT_SNDBUF, buffer_size);
+	}
 	return OK;
 }
 
