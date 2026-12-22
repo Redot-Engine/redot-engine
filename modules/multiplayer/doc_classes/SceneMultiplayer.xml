@@ -165,6 +165,15 @@
 			[b]Note:[/b] Changing this option while other peers are connected may lead to unexpected behaviors.
 			[b]Note:[/b] Support for this feature may depend on the current [MultiplayerPeer] configuration. See [method MultiplayerPeer.is_server_relay_supported].
 		</member>
+		<member name="simulated_jitter" type="float" setter="set_simulated_jitter" getter="get_simulated_jitter" default="0.0">
+			Random extra delay in seconds, between [code]0[/code] and this value, added to each packet received by this [SceneMultiplayer]. Reliable and ordered packets are still delivered in order, while unreliable packets may arrive out of order. Intended for testing gameplay under poor network conditions.
+		</member>
+		<member name="simulated_latency" type="float" setter="set_simulated_latency" getter="get_simulated_latency" default="0.0">
+			Delay in seconds added to each packet received by this [SceneMultiplayer], simulating one-way network latency. Set it on both the server and the clients to simulate a round trip. Intended for testing prediction, interpolation and lag compensation without an external network emulator.
+		</member>
+		<member name="simulated_packet_loss" type="float" setter="set_simulated_packet_loss" getter="get_simulated_packet_loss" default="0.0">
+			Ratio, from [code]0.0[/code] to [code]1.0[/code], of unreliable packets received by this [SceneMultiplayer] that are dropped. Reliable packets are never dropped, since the transport guarantees their delivery. Intended for testing gameplay under poor network conditions.
+		</member>
 		<member name="sync_bandwidth_limit" type="int" setter="set_sync_bandwidth_limit" getter="get_sync_bandwidth_limit" default="0">
 			Maximum bytes per second of [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] state sent to each peer. When the budget is exhausted, the remaining states wait for a later frame, ordered by [member MultiplayerSynchronizer.replication_priority]. [code]0[/code] means unlimited. On-change (delta) state is reliable and not limited.
 		</member>

@@ -102,56 +102,35 @@ Error SceneMultiplayer::poll() {
 		_profile_bandwidth("in", len);
 #endif
 
-		if (pending_peers.has(sender)) {
-			if (len < 2 || (packet[0] & CMD_MASK) != NETWORK_COMMAND_SYS || packet[1] != SYS_COMMAND_AUTH || ++pending_peers[sender].packets > MAX_AUTH_PACKETS) {
-				print_verbose(vformat("Disconnecting peer %d: invalid or excessive authentication packets.", sender));
-				multiplayer_peer->disconnect_peer(sender);
-				continue;
-			}
-			// Auth message.
-			PackedByteArray pba;
-			pba.resize(len - 2);
-			if (pba.size()) {
-				memcpy(pba.ptrw(), &packet[2], len - 2);
-				// User callback
-				const Variant sv = sender;
-				const Variant pbav = pba;
-				const Variant *argv[2] = { &sv, &pbav };
-				Variant ret;
-				Callable::CallError ce;
-				auth_callback.callp(argv, 2, ret, ce);
-				ERR_CONTINUE_MSG(ce.error != Callable::CallError::CALL_OK, "Failed to call authentication callback");
-			} else {
-				// Remote complete notification.
-				pending_peers[sender].remote = true;
-				if (pending_peers[sender].local) {
-					pending_peers.erase(sender);
-					_admit_peer(sender);
-				}
-			}
-			continue; // Auth in progress.
+		if (_is_simulating() && connected_peers.has(sender)) {
+			_simulate_packet(sender, packet, len, channel, mode);
+			continue;
 		}
-
-		ERR_CONTINUE(!connected_peers.has(sender));
-
-		if (len && (packet[0] & CMD_MASK) == NETWORK_COMMAND_SYS) {
-			// Sys messages are processed separately since they might call _process_packet themselves.
-			if (len > 1 && packet[1] == SYS_COMMAND_AUTH) {
-				ERR_CONTINUE(len != 2);
-				// If we are here, we already admitted the peer locally, and this is just a confirmation packet.
-				continue;
-			}
-
-			_process_sys(sender, packet, len, mode, channel);
-		} else {
-			remote_sender_id = sender;
-			_process_packet(sender, packet, len);
-			remote_sender_id = 0;
-		}
-
-		_update_status();
-		if (last_connection_status != MultiplayerPeer::CONNECTION_CONNECTED) { // It's possible that processing a packet might have resulted in a disconnection, so check here.
+		if (!_handle_packet(sender, packet, len, channel, mode)) {
 			return OK;
+		}
+	}
+	if (simulated_packets.size()) {
+		const uint64_t now = OS::get_singleton()->get_ticks_usec();
+		uint32_t released = 0;
+		while (released < simulated_packets.size() && simulated_packets[released].release_usec <= now) {
+			released++;
+		}
+		LocalVector<SimulatedPacket> due;
+		for (uint32_t i = 0; i < released; i++) {
+			due.push_back(simulated_packets[i]);
+		}
+		for (uint32_t i = released; i < simulated_packets.size(); i++) {
+			simulated_packets[i - released] = simulated_packets[i];
+		}
+		simulated_packets.resize(simulated_packets.size() - released);
+		for (const SimulatedPacket &sp : due) {
+			if (!connected_peers.has(sp.sender)) {
+				continue;
+			}
+			if (!_handle_packet(sp.sender, sp.data.ptr(), sp.data.size(), sp.channel, sp.mode)) {
+				return OK;
+			}
 		}
 	}
 	if (pending_peers.size() && auth_timeout) {
@@ -187,6 +166,103 @@ Error SceneMultiplayer::poll() {
 	return OK;
 }
 
+bool SceneMultiplayer::_handle_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode) {
+	if (pending_peers.has(p_sender)) {
+		if (p_len < 2 || (p_packet[0] & CMD_MASK) != NETWORK_COMMAND_SYS || p_packet[1] != SYS_COMMAND_AUTH || ++pending_peers[p_sender].packets > MAX_AUTH_PACKETS) {
+			print_verbose(vformat("Disconnecting peer %d: invalid or excessive authentication packets.", p_sender));
+			multiplayer_peer->disconnect_peer(p_sender);
+			return true;
+		}
+		// Auth message.
+		PackedByteArray pba;
+		pba.resize(p_len - 2);
+		if (pba.size()) {
+			memcpy(pba.ptrw(), &p_packet[2], p_len - 2);
+			// User callback
+			const Variant sv = p_sender;
+			const Variant pbav = pba;
+			const Variant *argv[2] = { &sv, &pbav };
+			Variant ret;
+			Callable::CallError ce;
+			auth_callback.callp(argv, 2, ret, ce);
+			ERR_FAIL_COND_V_MSG(ce.error != Callable::CallError::CALL_OK, true, "Failed to call authentication callback");
+		} else {
+			// Remote complete notification.
+			pending_peers[p_sender].remote = true;
+			if (pending_peers[p_sender].local) {
+				pending_peers.erase(p_sender);
+				_admit_peer(p_sender);
+			}
+		}
+		return true; // Auth in progress.
+	}
+
+	ERR_FAIL_COND_V(!connected_peers.has(p_sender), true);
+
+	if (p_len && (p_packet[0] & CMD_MASK) == NETWORK_COMMAND_SYS) {
+		// Sys messages are processed separately since they might call _process_packet themselves.
+		if (p_len > 1 && p_packet[1] == SYS_COMMAND_AUTH) {
+			// If we are here, we already admitted the peer locally, and this is just a confirmation packet.
+			ERR_FAIL_COND_V(p_len != 2, true);
+			return true;
+		}
+
+		_process_sys(p_sender, p_packet, p_len, p_mode, p_channel);
+	} else {
+		remote_sender_id = p_sender;
+		_process_packet(p_sender, p_packet, p_len);
+		remote_sender_id = 0;
+	}
+
+	_update_status();
+	// Processing a packet might have resulted in a disconnection.
+	return last_connection_status == MultiplayerPeer::CONNECTION_CONNECTED;
+}
+
+void SceneMultiplayer::_simulate_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode) {
+	const bool reliable = p_mode == MultiplayerPeer::TRANSFER_MODE_RELIABLE;
+	if (!reliable && simulated_packet_loss > 0 && simulated_rng.randf() < simulated_packet_loss) {
+		return;
+	}
+	SimulatedPacket sp;
+	sp.release_usec = OS::get_singleton()->get_ticks_usec() + uint64_t((simulated_latency + simulated_jitter * simulated_rng.randf()) * 1000000.0);
+	if (p_mode != MultiplayerPeer::TRANSFER_MODE_UNRELIABLE) {
+		// Ordered modes are delivered in order per sender and channel.
+		const uint64_t key = (uint64_t(uint32_t(p_sender)) << 32) | (uint64_t(p_channel) << 1) | (reliable ? 1 : 0);
+		uint64_t *last = simulated_ordered_release.getptr(key);
+		if (last) {
+			sp.release_usec = MAX(sp.release_usec, *last);
+			*last = sp.release_usec;
+		} else {
+			simulated_ordered_release.insert(key, sp.release_usec);
+		}
+	}
+	sp.sender = p_sender;
+	sp.channel = p_channel;
+	sp.mode = p_mode;
+	sp.data.resize(p_len);
+	if (p_len) {
+		memcpy(sp.data.ptrw(), p_packet, p_len);
+	}
+	uint32_t pos = simulated_packets.size();
+	while (pos > 0 && simulated_packets[pos - 1].release_usec > sp.release_usec) {
+		pos--;
+	}
+	simulated_packets.insert(pos, sp);
+}
+
+void SceneMultiplayer::set_simulated_latency(double p_seconds) {
+	simulated_latency = MAX(p_seconds, 0.0);
+}
+
+void SceneMultiplayer::set_simulated_jitter(double p_seconds) {
+	simulated_jitter = MAX(p_seconds, 0.0);
+}
+
+void SceneMultiplayer::set_simulated_packet_loss(float p_ratio) {
+	simulated_packet_loss = CLAMP(p_ratio, 0.0f, 1.0f);
+}
+
 void SceneMultiplayer::clear() {
 	last_connection_status = MultiplayerPeer::CONNECTION_DISCONNECTED;
 	pending_peers.clear();
@@ -202,6 +278,8 @@ void SceneMultiplayer::clear() {
 	cache->clear();
 	relay_buffer->clear();
 	relay_budgets.clear();
+	simulated_packets.clear();
+	simulated_ordered_release.clear();
 }
 
 void SceneMultiplayer::set_root_path(const NodePath &p_path) {
@@ -585,6 +663,13 @@ void SceneMultiplayer::_del_peer(int p_id) {
 	cache->on_peer_change(p_id, false);
 	connected_peers.erase(p_id);
 	relay_budgets.erase(p_id);
+	for (HashMap<uint64_t, uint64_t>::Iterator I = simulated_ordered_release.begin(); I;) {
+		const uint64_t key = I->key;
+		++I;
+		if (int(key >> 32) == p_id) {
+			simulated_ordered_release.erase(key);
+		}
+	}
 	peer_clocks.erase(p_id);
 	peer_view_nodes.erase(p_id);
 	emit_signal(SNAME("peer_disconnected"), p_id);
@@ -901,6 +986,12 @@ void SceneMultiplayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_server_relay_enabled"), &SceneMultiplayer::is_server_relay_enabled);
 	ClassDB::bind_method(D_METHOD("set_relay_bandwidth_limit", "bytes_per_second"), &SceneMultiplayer::set_relay_bandwidth_limit);
 	ClassDB::bind_method(D_METHOD("get_relay_bandwidth_limit"), &SceneMultiplayer::get_relay_bandwidth_limit);
+	ClassDB::bind_method(D_METHOD("set_simulated_latency", "seconds"), &SceneMultiplayer::set_simulated_latency);
+	ClassDB::bind_method(D_METHOD("get_simulated_latency"), &SceneMultiplayer::get_simulated_latency);
+	ClassDB::bind_method(D_METHOD("set_simulated_jitter", "seconds"), &SceneMultiplayer::set_simulated_jitter);
+	ClassDB::bind_method(D_METHOD("get_simulated_jitter"), &SceneMultiplayer::get_simulated_jitter);
+	ClassDB::bind_method(D_METHOD("set_simulated_packet_loss", "ratio"), &SceneMultiplayer::set_simulated_packet_loss);
+	ClassDB::bind_method(D_METHOD("get_simulated_packet_loss"), &SceneMultiplayer::get_simulated_packet_loss);
 	ClassDB::bind_method(D_METHOD("send_bytes", "bytes", "id", "mode", "channel"), &SceneMultiplayer::send_bytes, DEFVAL(MultiplayerPeer::TARGET_PEER_BROADCAST), DEFVAL(MultiplayerPeer::TRANSFER_MODE_RELIABLE), DEFVAL(0));
 
 	ClassDB::bind_method(D_METHOD("get_max_sync_packet_size"), &SceneMultiplayer::get_max_sync_packet_size);
@@ -939,6 +1030,10 @@ void SceneMultiplayer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lag_compensation_window", PROPERTY_HINT_RANGE, "0,2,0.01,or_greater,suffix:s"), "set_lag_compensation_window", "get_lag_compensation_window");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_delta_packet_size"), "set_max_delta_packet_size", "get_max_delta_packet_size");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ping_interval", PROPERTY_HINT_RANGE, "0,10,0.01,or_greater,suffix:s"), "set_ping_interval", "get_ping_interval");
+	ADD_GROUP("Network Simulation", "simulated_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "simulated_latency", PROPERTY_HINT_RANGE, "0,2,0.001,or_greater,suffix:s"), "set_simulated_latency", "get_simulated_latency");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "simulated_jitter", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:s"), "set_simulated_jitter", "get_simulated_jitter");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "simulated_packet_loss", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_simulated_packet_loss", "get_simulated_packet_loss");
 
 	ADD_PROPERTY_DEFAULT("refuse_new_connections", false);
 
@@ -948,6 +1043,7 @@ void SceneMultiplayer::_bind_methods() {
 }
 
 SceneMultiplayer::SceneMultiplayer() {
+	simulated_rng.randomize();
 	relay_buffer.instantiate();
 	cache.instantiate(this);
 	replicator.instantiate(this, cache.ptr());

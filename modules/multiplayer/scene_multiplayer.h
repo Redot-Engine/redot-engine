@@ -42,6 +42,7 @@
 #include "scene_replication_interface.h"
 #include "scene_rpc_interface.h"
 
+#include "core/math/random_pcg.h"
 #include "scene/main/multiplayer_api.h"
 
 class OfflineMultiplayerPeer : public MultiplayerPeer {
@@ -160,6 +161,24 @@ private:
 	bool server_relay = true;
 	int relay_bandwidth_limit = 4194304;
 	HashMap<int, RelayBudget> relay_budgets;
+
+	struct SimulatedPacket {
+		uint64_t release_usec = 0;
+		int sender = 0;
+		int channel = 0;
+		MultiplayerPeer::TransferMode mode = MultiplayerPeer::TRANSFER_MODE_RELIABLE;
+		Vector<uint8_t> data;
+	};
+	double simulated_latency = 0;
+	double simulated_jitter = 0;
+	float simulated_packet_loss = 0;
+	LocalVector<SimulatedPacket> simulated_packets;
+	HashMap<uint64_t, uint64_t> simulated_ordered_release;
+	RandomPCG simulated_rng;
+
+	bool _is_simulating() const { return simulated_latency > 0 || simulated_jitter > 0 || simulated_packet_loss > 0; }
+	void _simulate_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
+	bool _handle_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
 	Ref<StreamPeerBuffer> relay_buffer;
 
 	bool _consume_relay_budget(int p_from, int p_bytes);
@@ -239,6 +258,13 @@ public:
 	bool is_server_relay_enabled() const;
 	void set_relay_bandwidth_limit(int p_bytes_per_second);
 	int get_relay_bandwidth_limit() const;
+
+	void set_simulated_latency(double p_seconds);
+	double get_simulated_latency() const { return simulated_latency; }
+	void set_simulated_jitter(double p_seconds);
+	double get_simulated_jitter() const { return simulated_jitter; }
+	void set_simulated_packet_loss(float p_ratio);
+	float get_simulated_packet_loss() const { return simulated_packet_loss; }
 
 	void set_max_sync_packet_size(int p_size);
 	int get_max_sync_packet_size() const;

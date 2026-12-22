@@ -1257,6 +1257,86 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Spawn receive rejects replays, bad 
 	CHECK(test_spawn_calls == 7);
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Network simulation delays received packets") {
+	LoopbackWorld world(1);
+	world.poll();
+	Vector<Node *> targets = _make_rpc_targets(world);
+	SceneMultiplayer *client = world.endpoints[1].mp.ptr();
+	client->set_simulated_latency(0.05);
+	targets[0]->rpc_id(world.endpoints[1].peer->id, "set_meta", "k", 1);
+	world.poll();
+	CHECK_FALSE(targets[1]->has_meta("k"));
+	OS::get_singleton()->delay_usec(60000);
+	world.poll();
+	CHECK(int(targets[1]->get_meta("k", 0)) == 1);
+
+	client->set_simulated_latency(0);
+	OS::get_singleton()->delay_usec(10000);
+	world.poll(10);
+	const double rtt_before = client->get_peer_rtt(1);
+	client->set_ping_interval(0.001);
+	client->set_simulated_latency(0.03);
+	world.endpoints[0].mp->set_simulated_latency(0.03);
+	for (int i = 0; i < 60; i++) {
+		OS::get_singleton()->delay_usec(10000);
+		world.poll();
+	}
+	CHECK(client->get_peer_rtt(1) >= 0.055);
+	CHECK(rtt_before < 0.06);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Network simulation drops only unreliable packets") {
+	LoopbackWorld world(1);
+	world.poll();
+	Vector<Node *> targets = _make_rpc_targets(world);
+	Dictionary unreliable_cfg;
+	unreliable_cfg["rpc_mode"] = MultiplayerAPI::RPC_MODE_ANY_PEER;
+	unreliable_cfg["transfer_mode"] = MultiplayerPeer::TRANSFER_MODE_UNRELIABLE;
+	Node *lossy[2];
+	for (int i = 0; i < 2; i++) {
+		lossy[i] = memnew(Node);
+		lossy[i]->set_name("Lossy");
+		lossy[i]->rpc_config("set_meta", unreliable_cfg);
+		world.endpoints[i].root->add_child(lossy[i]);
+	}
+	world.poll();
+	lossy[0]->rpc_id(world.endpoints[1].peer->id, "set_meta", "k", 1);
+	world.poll();
+	REQUIRE(int(lossy[1]->get_meta("k", 0)) == 1);
+
+	world.endpoints[1].mp->set_simulated_packet_loss(1.0);
+	for (int i = 0; i < 20; i++) {
+		lossy[0]->rpc_id(world.endpoints[1].peer->id, "set_meta", "k", 2);
+	}
+	targets[0]->rpc_id(world.endpoints[1].peer->id, "set_meta", "reliable", 1);
+	world.poll();
+	CHECK(int(lossy[1]->get_meta("k", 0)) == 1);
+	CHECK(int(targets[1]->get_meta("reliable", 0)) == 1);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Network simulation keeps reliable packets in order under jitter") {
+	LoopbackWorld world(1);
+	world.poll();
+	Vector<Node *> targets = _make_rpc_targets(world);
+	world.endpoints[1].mp->set_simulated_jitter(0.03);
+	const int count = 40;
+	for (int i = 1; i <= count; i++) {
+		targets[0]->rpc_id(world.endpoints[1].peer->id, "set_meta", "k", i);
+	}
+	world.poll();
+	int last = 0;
+	bool ordered = true;
+	for (int r = 0; r < 50 && last < count; r++) {
+		OS::get_singleton()->delay_usec(1000);
+		world.endpoints[1].mp->poll();
+		const int value = targets[1]->get_meta("k", 0);
+		ordered = ordered && value >= last;
+		last = value;
+	}
+	CHECK(ordered);
+	CHECK(last == count);
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Ping measures RTT and syncs network time") {
 	LoopbackWorld world(2);
 	world.poll(4);
@@ -1592,6 +1672,43 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Spawn burst and bandwidt
 		}
 		MESSAGE(vformat("clients=%d nodes=%d: spawn burst %.1f us, %.0f bytes/client; limited tick %.1f us, %.0f bytes/client/tick",
 				clients, node_count, double(spawn_usec), spawn_bytes_per_client, double(server_usec) / ticks, double(world.endpoints[0].peer->bytes_sent - bytes_before) / ticks / clients));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] RPC send and receive cost" * doctest::skip()) {
+	const int client_counts[] = { 8, 32 };
+	const int calls = 200;
+	for (int clients : client_counts) {
+		LoopbackWorld world(clients);
+		world.poll();
+		Vector<Node *> targets = _make_rpc_targets(world);
+		const int rounds = 20;
+		uint64_t broadcast_usec = 0;
+		uint64_t targeted_usec = 0;
+		uint64_t receive_usec = 0;
+		for (int r = 0; r < rounds; r++) {
+			uint64_t begin = OS::get_singleton()->get_ticks_usec();
+			for (int i = 0; i < calls; i++) {
+				targets[0]->rpc("set_meta", "k", i);
+			}
+			broadcast_usec += OS::get_singleton()->get_ticks_usec() - begin;
+			begin = OS::get_singleton()->get_ticks_usec();
+			for (int i = 0; i < calls; i++) {
+				targets[0]->rpc_id(world.endpoints[1 + (i % clients)].peer->id, "set_meta", "k", i);
+			}
+			targeted_usec += OS::get_singleton()->get_ticks_usec() - begin;
+			for (uint32_t c = 1; c < world.endpoints.size(); c++) {
+				world.endpoints[c].mp->poll();
+				for (int i = 0; i < calls / clients + 1; i++) {
+					targets[c]->rpc_id(1, "set_meta", "k", i);
+				}
+			}
+			begin = OS::get_singleton()->get_ticks_usec();
+			world.endpoints[0].mp->poll();
+			receive_usec += OS::get_singleton()->get_ticks_usec() - begin;
+		}
+		MESSAGE(vformat("clients=%d: broadcast %.2f us/call, rpc_id %.2f us/call, server receive %.2f us/call",
+				clients, double(broadcast_usec) / rounds / calls, double(targeted_usec) / rounds / calls, double(receive_usec) / rounds / ((calls / clients + 1) * clients)));
 	}
 }
 
