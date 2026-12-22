@@ -129,11 +129,11 @@ public:
 			} break;
 
 			case ENET_SOCKOPT_RCVBUF: {
-				return -1;
+				return sock->set_receive_buffer_size(p_value) == OK ? 0 : -1;
 			} break;
 
 			case ENET_SOCKOPT_SNDBUF: {
-				return -1;
+				return sock->set_send_buffer_size(p_value) == OK ? 0 : -1;
 			} break;
 
 			case ENET_SOCKOPT_RCVTIMEO: {

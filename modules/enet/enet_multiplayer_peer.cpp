@@ -184,62 +184,74 @@ void ENetMultiplayerPeer::poll() {
 				close();
 				return;
 			}
-			ENetConnection::Event event;
-			ENetConnection::EventType ret = hosts[0]->service(0, event);
-			do {
-				if (ret == ENetConnection::EVENT_CONNECT) {
-					connection_status = CONNECTION_CONNECTED;
-					emit_signal(SNAME("peer_connected"), 1);
-				} else if (ret == ENetConnection::EVENT_DISCONNECT) {
-					if (connection_status == CONNECTION_CONNECTED) {
-						// Client just disconnected from server.
-						emit_signal(SNAME("peer_disconnected"), 1);
+			for (int pass = 0; pass < MAX_SERVICE_PASSES && hosts.has(0); pass++) {
+				const uint32_t received = hosts[0]->get_received_datagram_count();
+				ENetConnection::Event event;
+				ENetConnection::EventType ret = hosts[0]->service(0, event);
+				do {
+					if (ret == ENetConnection::EVENT_CONNECT) {
+						connection_status = CONNECTION_CONNECTED;
+						emit_signal(SNAME("peer_connected"), 1);
+					} else if (ret == ENetConnection::EVENT_DISCONNECT) {
+						if (connection_status == CONNECTION_CONNECTED) {
+							// Client just disconnected from server.
+							emit_signal(SNAME("peer_disconnected"), 1);
+						}
+						close();
+					} else if (ret == ENetConnection::EVENT_RECEIVE) {
+						_store_packet(1, event);
+					} else if (ret != ENetConnection::EVENT_NONE) {
+						close(); // Error.
 					}
-					close();
-				} else if (ret == ENetConnection::EVENT_RECEIVE) {
-					_store_packet(1, event);
-				} else if (ret != ENetConnection::EVENT_NONE) {
-					close(); // Error.
+				} while (hosts.has(0) && hosts[0]->check_events(ret, event) > 0);
+				if (!hosts.has(0) || hosts[0]->get_received_datagram_count() - received < ENET_RECEIVE_BATCH) {
+					break; // Socket drained.
 				}
-			} while (hosts.has(0) && hosts[0]->check_events(ret, event) > 0);
+			}
 		} break;
 		case MODE_SERVER: {
-			ENetConnection::Event event;
-			ENetConnection::EventType ret = hosts[0]->service(0, event);
-			do {
-				if (ret == ENetConnection::EVENT_CONNECT) {
-					if (is_refusing_new_connections()) {
-						event.peer->reset();
-						continue;
+			for (int pass = 0; pass < MAX_SERVICE_PASSES && hosts.has(0); pass++) {
+				const uint32_t received = hosts[0]->get_received_datagram_count();
+				ENetConnection::Event event;
+				ENetConnection::EventType ret = hosts[0]->service(0, event);
+				do {
+					if (ret == ENetConnection::EVENT_CONNECT) {
+						if (is_refusing_new_connections()) {
+							event.peer->reset();
+							continue;
+						}
+						// Client joined with invalid ID, probably trying to exploit us.
+						if (event.data < 2 || event.data > INT32_MAX || peers.has((int)event.data)) {
+							event.peer->reset();
+							continue;
+						}
+						if (event.peer->get_channels() < SYSCH_MAX || (hosts[0]->get_max_channels() < ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT && event.peer->get_channels() < hosts[0]->get_max_channels())) {
+							event.peer->reset();
+							continue;
+						}
+						int id = event.data;
+						event.peer->set_meta(SNAME("_net_id"), id);
+						peers[id] = event.peer;
+						emit_signal(SNAME("peer_connected"), id);
+					} else if (ret == ENetConnection::EVENT_DISCONNECT) {
+						int id = event.peer->get_meta(SNAME("_net_id"));
+						if (!peers.has(id) || peers[id] != event.peer) {
+							// Never fully connected.
+							continue;
+						}
+						emit_signal(SNAME("peer_disconnected"), id);
+						peers.erase(id);
+					} else if (ret == ENetConnection::EVENT_RECEIVE) {
+						int32_t source = event.peer->get_meta(SNAME("_net_id"));
+						_store_packet(source, event);
+					} else if (ret != ENetConnection::EVENT_NONE) {
+						close(); // Error
 					}
-					// Client joined with invalid ID, probably trying to exploit us.
-					if (event.data < 2 || event.data > INT32_MAX || peers.has((int)event.data)) {
-						event.peer->reset();
-						continue;
-					}
-					if (event.peer->get_channels() < SYSCH_MAX || (hosts[0]->get_max_channels() < ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT && event.peer->get_channels() < hosts[0]->get_max_channels())) {
-						event.peer->reset();
-						continue;
-					}
-					int id = event.data;
-					event.peer->set_meta(SNAME("_net_id"), id);
-					peers[id] = event.peer;
-					emit_signal(SNAME("peer_connected"), id);
-				} else if (ret == ENetConnection::EVENT_DISCONNECT) {
-					int id = event.peer->get_meta(SNAME("_net_id"));
-					if (!peers.has(id) || peers[id] != event.peer) {
-						// Never fully connected.
-						continue;
-					}
-					emit_signal(SNAME("peer_disconnected"), id);
-					peers.erase(id);
-				} else if (ret == ENetConnection::EVENT_RECEIVE) {
-					int32_t source = event.peer->get_meta(SNAME("_net_id"));
-					_store_packet(source, event);
-				} else if (ret != ENetConnection::EVENT_NONE) {
-					close(); // Error
+				} while (hosts.has(0) && hosts[0]->check_events(ret, event) > 0);
+				if (!hosts.has(0) || hosts[0]->get_received_datagram_count() - received < ENET_RECEIVE_BATCH) {
+					break; // Socket drained.
 				}
-			} while (hosts.has(0) && hosts[0]->check_events(ret, event) > 0);
+			}
 		} break;
 		case MODE_MESH: {
 			HashSet<int> to_drop;

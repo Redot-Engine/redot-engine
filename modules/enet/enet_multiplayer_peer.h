@@ -54,6 +54,9 @@ private:
 		SYSMSG_REMOVE_PEER
 	};
 
+	static constexpr int MAX_SERVICE_PASSES = 16;
+	static constexpr uint32_t ENET_RECEIVE_BATCH = 256; // Datagrams read per enet_host_service() call.
+
 	enum {
 		SYSCH_RELIABLE = 0,
 		SYSCH_UNRELIABLE = 1,

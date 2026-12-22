@@ -325,6 +325,24 @@ TEST_CASE("[Network][ENet][SceneTree] Sending to peers that disconnected in the 
 	w.stop();
 }
 
+TEST_CASE("[Network][ENet][SceneTree] One poll drains a backlog of more than 256 datagrams") {
+	ENetTestWorld w;
+	REQUIRE(w.start(1));
+	Ref<ENetPacketPeer> to_server = w.clients[0]->get_peer(1);
+	REQUIRE(to_server.is_valid());
+	const int count = 300;
+	uint8_t data[64] = {};
+	for (int i = 0; i < count; i++) {
+		ENetPacket *packet = enet_packet_create(data, sizeof(data), ENET_PACKET_FLAG_UNSEQUENCED);
+		REQUIRE(to_server->send(1, packet) == 0); // Unreliable system channel.
+		w.clients[0]->get_host()->flush();
+	}
+	OS::get_singleton()->delay_usec(50000);
+	w.server->poll();
+	CHECK(w.server->get_available_packet_count() == count);
+	w.stop();
+}
+
 TEST_CASE("[Network][ENet][SceneTree][Benchmark] Server send cost per frame" * doctest::skip(true)) {
 	const int CLIENTS = 32;
 	const int FRAMES = 300;

@@ -198,7 +198,10 @@ bool SceneMultiplayer::_handle_packet(int p_sender, const uint8_t *p_packet, int
 		return true; // Auth in progress.
 	}
 
-	ERR_FAIL_COND_V(!connected_peers.has(p_sender), true);
+	if (!connected_peers.has(p_sender)) {
+		// Received before the peer disconnected, but delivered after.
+		return true;
+	}
 	_count_traffic(p_sender, 0, p_packet, p_len);
 
 	if (p_len && (p_packet[0] & CMD_MASK) == NETWORK_COMMAND_SYS) {
