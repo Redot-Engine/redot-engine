@@ -61,6 +61,18 @@
 				Clears the whole configuration (not recommended, may break things).
 			</description>
 		</method>
+		<method name="get_foreign_project_engine" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the engine identifier of the foreign project currently opened in place (for example [code]unity[/code]), or an empty string for a native Redot project.
+			</description>
+		</method>
+		<method name="get_foreign_project_root" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns the root directory of the foreign project currently opened in place, or an empty string for a native Redot project.
+			</description>
+		</method>
 		<method name="get_global_class_list">
 			<return type="Dictionary[]" />
 			<description>
@@ -151,6 +163,12 @@
 			<description>
 				Returns [code]true[/code] if a configuration value is present.
 				[b]Note:[/b] In order to be be detected, custom settings have to be either defined with [method set_setting], or exist in the [code]project.godot[/code] file. This is especially relevant when using [method set_initial_value].
+			</description>
+		</method>
+		<method name="is_foreign_project" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the current project was opened in place from another engine, such as a Unity project without a [code]project.godot[/code] file.
 			</description>
 		</method>
 		<method name="load_resource_pack">
