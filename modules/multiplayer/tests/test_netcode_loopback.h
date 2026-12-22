@@ -1337,6 +1337,51 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Network simulation keeps reliable p
 	CHECK(last == count);
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Peer stats count traffic by type") {
+	LoopbackWorld world(1);
+	world.poll();
+	Vector<Node *> targets = _make_rpc_targets(world);
+	const int client_id = world.endpoints[1].peer->id;
+	for (int i = 0; i < 10; i++) {
+		targets[0]->rpc_id(client_id, "set_meta", "k", i);
+	}
+	world.poll();
+	const Dictionary s = world.endpoints[0].mp->get_peer_stats(client_id);
+	const Dictionary c = world.endpoints[1].mp->get_peer_stats(1);
+	const int64_t rpc_sent = Dictionary(s["bytes_sent_by_type"])["rpc"];
+	CHECK(rpc_sent > 0);
+	CHECK(rpc_sent == int64_t(Dictionary(c["bytes_received_by_type"])["rpc"]));
+	CHECK(int64_t(Dictionary(c["bytes_sent_by_type"])["path"]) > 0);
+	CHECK(int64_t(s["packets_sent"]) >= 10);
+	CHECK(int64_t(c["packets_received"]) >= 10);
+	CHECK(int64_t(s["bytes_sent"]) >= rpc_sent);
+	CHECK(world.endpoints[0].mp->get_peer_stats(12345).is_empty());
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Peer stats estimate packet loss and rates") {
+	LoopbackWorld world(1);
+	SceneMultiplayer *server = world.endpoints[0].mp.ptr();
+	SceneMultiplayer *client = world.endpoints[1].mp.ptr();
+	server->set_ping_interval(0.01);
+	client->set_ping_interval(0.01);
+	world.poll();
+	for (int i = 0; i < 40; i++) {
+		OS::get_singleton()->delay_usec(10000);
+		world.poll();
+	}
+	CHECK(double(client->get_peer_stats(1)["packet_loss"]) == 0.0);
+
+	server->set_simulated_packet_loss(1.0);
+	for (int i = 0; i < 70; i++) {
+		OS::get_singleton()->delay_usec(10000);
+		world.poll();
+	}
+	const Dictionary c = client->get_peer_stats(1);
+	CHECK(double(c["packet_loss"]) > 0.5);
+	CHECK(double(c["bytes_sent_per_second"]) > 0.0);
+	CHECK(double(c["packets_sent_per_second"]) > 0.0);
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Ping measures RTT and syncs network time") {
 	LoopbackWorld world(2);
 	world.poll(4);

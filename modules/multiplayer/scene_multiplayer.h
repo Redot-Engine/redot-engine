@@ -141,6 +141,36 @@ private:
 		bool has_rtt = false;
 	};
 	HashMap<int, PeerClock> peer_clocks;
+
+	enum TrafficType {
+		TRAFFIC_SYSTEM,
+		TRAFFIC_RELAY,
+		TRAFFIC_RPC,
+		TRAFFIC_SYNC,
+		TRAFFIC_SPAWN,
+		TRAFFIC_PATH,
+		TRAFFIC_RAW,
+		TRAFFIC_MAX,
+	};
+	struct PeerStats {
+		uint64_t bytes[2][TRAFFIC_MAX] = {};
+		uint64_t packets[2] = {};
+		uint64_t window_bytes[2] = {};
+		uint64_t window_packets[2] = {};
+		double bytes_rate[2] = {};
+		double packets_rate[2] = {};
+		LocalVector<uint64_t> pings;
+		double loss = 0;
+		bool has_loss = false;
+	};
+	static constexpr uint32_t MAX_OUTSTANDING_PINGS = 64;
+	HashMap<int, PeerStats> peer_stats;
+	uint64_t stats_window_usec = 0;
+	static TrafficType _get_traffic_type(const uint8_t *p_packet, int p_len);
+	_FORCE_INLINE_ void _count_traffic(int p_peer, int p_dir, const uint8_t *p_packet, int p_len);
+	void _update_stats(uint64_t p_usec);
+	void _ping_outcome(PeerStats &r_stats, bool p_lost);
+	void _send_ping(int p_to, const uint8_t *p_packet, int p_len, uint64_t p_usec);
 	HashMap<int, ObjectID> peer_view_nodes;
 	uint64_t ping_interval_usec = 1000000;
 	uint64_t last_ping_usec = 0;
@@ -189,12 +219,8 @@ private:
 
 #ifdef DEBUG_ENABLED
 	_FORCE_INLINE_ void _profile_bandwidth(const char *p_what, int p_value);
-	_FORCE_INLINE_ Error _send(const uint8_t *p_packet, int p_packet_len); ///< Also profiles.
-#else
-	_FORCE_INLINE_ Error _send(const uint8_t *p_packet, int p_packet_len) {
-		return multiplayer_peer->put_packet(p_packet, p_packet_len);
-	}
 #endif
+	Error _send(int p_to, const uint8_t *p_packet, int p_packet_len);
 
 protected:
 	static void _bind_methods();
@@ -288,6 +314,7 @@ public:
 	double get_ping_interval() const;
 	double get_peer_rtt(int p_peer) const;
 	double get_peer_rtt_jitter(int p_peer) const;
+	Dictionary get_peer_stats(int p_peer) const;
 	double get_network_time() const;
 	bool is_network_time_synced() const;
 

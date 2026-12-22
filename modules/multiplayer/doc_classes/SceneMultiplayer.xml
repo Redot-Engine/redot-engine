@@ -60,6 +60,19 @@
 				Returns the smoothed round trip time variation to [param peer] in seconds, or [code]-1.0[/code] if unknown.
 			</description>
 		</method>
+		<method name="get_peer_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="peer" type="int" />
+			<description>
+				Returns traffic statistics for the connection to [param peer], or an empty [Dictionary] if [param peer] is not connected. Only traffic exchanged directly with [param peer] is counted: when using [member server_relay], traffic relayed to other clients is counted against the server.
+				- [code]bytes_sent[/code], [code]bytes_received[/code], [code]packets_sent[/code], [code]packets_received[/code]: totals since the peer connected.
+				- [code]bytes_sent_per_second[/code], [code]bytes_received_per_second[/code], [code]packets_sent_per_second[/code], [code]packets_received_per_second[/code]: rates measured over the last second.
+				- [code]bytes_sent_by_type[/code], [code]bytes_received_by_type[/code]: [Dictionary] of byte totals with the keys [code]"sync"[/code], [code]"spawn"[/code], [code]"rpc"[/code], [code]"path"[/code], [code]"raw"[/code], [code]"relay"[/code] and [code]"system"[/code].
+				- [code]rtt[/code], [code]rtt_jitter[/code]: same as [method get_peer_rtt] and [method get_peer_rtt_jitter].
+				- [code]packet_loss[/code]: smoothed ratio of pings that got no answer, or [code]-1.0[/code] if unknown. Pings travel both ways, so this is the round trip loss of unreliable packets. It updates once per [member ping_interval].
+				Packets dropped by [member simulated_packet_loss] are not counted as received.
+			</description>
+		</method>
 		<method name="get_peer_view_node" qualifiers="const">
 			<return type="Node" />
 			<param index="0" name="peer" type="int" />

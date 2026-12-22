@@ -154,8 +154,9 @@ Error SceneMultiplayer::poll() {
 		return OK;
 	}
 
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	_update_stats(now);
 	if (ping_interval_usec) {
-		const uint64_t now = OS::get_singleton()->get_ticks_usec();
 		if (last_ping_usec == 0 || now - last_ping_usec >= ping_interval_usec) {
 			last_ping_usec = now;
 			_send_pings(now);
@@ -198,6 +199,7 @@ bool SceneMultiplayer::_handle_packet(int p_sender, const uint8_t *p_packet, int
 	}
 
 	ERR_FAIL_COND_V(!connected_peers.has(p_sender), true);
+	_count_traffic(p_sender, 0, p_packet, p_len);
 
 	if (p_len && (p_packet[0] & CMD_MASK) == NETWORK_COMMAND_SYS) {
 		// Sys messages are processed separately since they might call _process_packet themselves.
@@ -268,6 +270,8 @@ void SceneMultiplayer::clear() {
 	pending_peers.clear();
 	connected_peers.clear();
 	peer_clocks.clear();
+	peer_stats.clear();
+	stats_window_usec = 0;
 	peer_view_nodes.clear();
 	last_ping_usec = 0;
 	clock_synced = false;
@@ -356,12 +360,78 @@ void SceneMultiplayer::_process_packet(int p_from, const uint8_t *p_packet, int 
 	}
 }
 
-#ifdef DEBUG_ENABLED
-_FORCE_INLINE_ Error SceneMultiplayer::_send(const uint8_t *p_packet, int p_packet_len) {
-	_profile_bandwidth("out", p_packet_len);
-	return multiplayer_peer->put_packet(p_packet, p_packet_len);
+SceneMultiplayer::TrafficType SceneMultiplayer::_get_traffic_type(const uint8_t *p_packet, int p_len) {
+	if (p_len < 1) {
+		return TRAFFIC_SYSTEM;
+	}
+	switch (p_packet[0] & CMD_MASK) {
+		case NETWORK_COMMAND_REMOTE_CALL:
+			return TRAFFIC_RPC;
+		case NETWORK_COMMAND_SIMPLIFY_PATH:
+		case NETWORK_COMMAND_CONFIRM_PATH:
+			return TRAFFIC_PATH;
+		case NETWORK_COMMAND_RAW:
+			return TRAFFIC_RAW;
+		case NETWORK_COMMAND_SPAWN:
+		case NETWORK_COMMAND_DESPAWN:
+			return TRAFFIC_SPAWN;
+		case NETWORK_COMMAND_SYNC:
+			return TRAFFIC_SYNC;
+		default:
+			return p_len > 1 && p_packet[1] == SYS_COMMAND_RELAY ? TRAFFIC_RELAY : TRAFFIC_SYSTEM;
+	}
 }
+
+_FORCE_INLINE_ void SceneMultiplayer::_count_traffic(int p_peer, int p_dir, const uint8_t *p_packet, int p_len) {
+	PeerStats *ps = peer_stats.getptr(p_peer);
+	if (!ps) {
+		return;
+	}
+	ps->bytes[p_dir][_get_traffic_type(p_packet, p_len)] += p_len;
+	ps->packets[p_dir]++;
+	ps->window_bytes[p_dir] += p_len;
+	ps->window_packets[p_dir]++;
+}
+
+void SceneMultiplayer::_update_stats(uint64_t p_usec) {
+	if (stats_window_usec == 0) {
+		stats_window_usec = p_usec;
+		return;
+	}
+	const uint64_t elapsed = p_usec - stats_window_usec;
+	if (elapsed < 1000000) {
+		return;
+	}
+	const double seconds = double(elapsed) / 1000000.0;
+	for (KeyValue<int, PeerStats> &E : peer_stats) {
+		PeerStats &ps = E.value;
+		for (int d = 0; d < 2; d++) {
+			ps.bytes_rate[d] = double(ps.window_bytes[d]) / seconds;
+			ps.packets_rate[d] = double(ps.window_packets[d]) / seconds;
+			ps.window_bytes[d] = 0;
+			ps.window_packets[d] = 0;
+		}
+	}
+	stats_window_usec = p_usec;
+}
+
+void SceneMultiplayer::_ping_outcome(PeerStats &r_stats, bool p_lost) {
+	const double outcome = p_lost ? 1.0 : 0.0;
+	r_stats.loss = r_stats.has_loss ? r_stats.loss + (outcome - r_stats.loss) / 16.0 : outcome;
+	r_stats.has_loss = true;
+}
+
+Error SceneMultiplayer::_send(int p_to, const uint8_t *p_packet, int p_packet_len) {
+#ifdef DEBUG_ENABLED
+	_profile_bandwidth("out", p_packet_len);
 #endif
+	multiplayer_peer->set_target_peer(p_to);
+	const Error err = multiplayer_peer->put_packet(p_packet, p_packet_len);
+	if (err == OK) {
+		_count_traffic(p_to, 1, p_packet, p_packet_len);
+	}
+	return err;
+}
 
 Error SceneMultiplayer::send_command(int p_to, const uint8_t *p_packet, int p_packet_len) {
 	if (server_relay && get_unique_id() != 1 && p_to != 1 && multiplayer_peer->is_server_relay_supported()) {
@@ -371,21 +441,18 @@ Error SceneMultiplayer::send_command(int p_to, const uint8_t *p_packet, int p_pa
 		relay_buffer->put_u8(SYS_COMMAND_RELAY);
 		relay_buffer->put_32(p_to); // Set the destination.
 		relay_buffer->put_data(p_packet, p_packet_len);
-		multiplayer_peer->set_target_peer(1);
 		const Vector<uint8_t> data = relay_buffer->get_data_array();
-		return _send(data.ptr(), relay_buffer->get_position());
+		return _send(1, data.ptr(), relay_buffer->get_position());
 	}
 	if (p_to > 0) {
 		ERR_FAIL_COND_V(!connected_peers.has(p_to), ERR_BUG);
-		multiplayer_peer->set_target_peer(p_to);
-		return _send(p_packet, p_packet_len);
+		return _send(p_to, p_packet, p_packet_len);
 	} else {
 		for (const int &pid : connected_peers) {
 			if (p_to && pid == -p_to) {
 				continue;
 			}
-			multiplayer_peer->set_target_peer(pid);
-			_send(p_packet, p_packet_len);
+			_send(pid, p_packet, p_packet_len);
 		}
 		return OK;
 	}
@@ -437,8 +504,7 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 				multiplayer_peer->set_transfer_channel(p_channel);
 				if (peer > 0) {
 					// Single destination.
-					multiplayer_peer->set_target_peer(peer);
-					_send(data.ptr(), relay_buffer->get_position());
+					_send(peer, data.ptr(), relay_buffer->get_position());
 					multiplayer_peer->set_transfer_mode(prev_mode);
 					multiplayer_peer->set_transfer_channel(prev_channel);
 				} else {
@@ -448,8 +514,7 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 						if (P == p_from || P == -peer) {
 							continue;
 						}
-						multiplayer_peer->set_target_peer(P);
-						_send(data.ptr(), relay_buffer->get_position());
+						_send(P, data.ptr(), relay_buffer->get_position());
 					}
 					multiplayer_peer->set_transfer_mode(prev_mode);
 					multiplayer_peer->set_transfer_channel(prev_channel);
@@ -480,8 +545,7 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 			encode_uint64(OS::get_singleton()->get_ticks_usec(), &buf[SYS_CMD_SIZE + 8]);
 			multiplayer_peer->set_transfer_channel(0);
 			multiplayer_peer->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_UNRELIABLE);
-			multiplayer_peer->set_target_peer(p_from);
-			_send(buf, sizeof(buf));
+			_send(p_from, buf, sizeof(buf));
 		} break;
 		case SYS_COMMAND_PONG: {
 			ERR_FAIL_COND(p_packet_len < SYS_CMD_SIZE + 16);
@@ -494,6 +558,22 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 }
 
 void SceneMultiplayer::_send_pings(uint64_t p_usec) {
+	for (KeyValue<int, PeerStats> &E : peer_stats) {
+		PeerStats &ps = E.value;
+		const PeerClock *pc = peer_clocks.getptr(E.key);
+		const uint64_t timeout = 250000 + (pc && pc->has_rtt ? uint64_t(4.0 * pc->rtt_usec) : 0);
+		uint32_t expired = 0;
+		while (expired < ps.pings.size() && (p_usec - ps.pings[expired] > timeout || ps.pings.size() - expired >= MAX_OUTSTANDING_PINGS)) {
+			_ping_outcome(ps, true);
+			expired++;
+		}
+		if (expired) {
+			for (uint32_t i = expired; i < ps.pings.size(); i++) {
+				ps.pings[i - expired] = ps.pings[i];
+			}
+			ps.pings.resize(ps.pings.size() - expired);
+		}
+	}
 	uint8_t buf[SYS_CMD_SIZE + 8];
 	buf[0] = NETWORK_COMMAND_SYS;
 	buf[1] = SYS_COMMAND_PING;
@@ -503,18 +583,34 @@ void SceneMultiplayer::_send_pings(uint64_t p_usec) {
 	multiplayer_peer->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_UNRELIABLE);
 	if (get_unique_id() == 1) {
 		for (const int &P : connected_peers) {
-			multiplayer_peer->set_target_peer(P);
-			_send(buf, sizeof(buf));
+			_send_ping(P, buf, sizeof(buf), p_usec);
 		}
 	} else if (connected_peers.has(1)) {
-		multiplayer_peer->set_target_peer(1);
-		_send(buf, sizeof(buf));
+		_send_ping(1, buf, sizeof(buf), p_usec);
+	}
+}
+
+void SceneMultiplayer::_send_ping(int p_to, const uint8_t *p_packet, int p_len, uint64_t p_usec) {
+	if (_send(p_to, p_packet, p_len) != OK) {
+		return;
+	}
+	PeerStats *ps = peer_stats.getptr(p_to);
+	if (ps) {
+		ps->pings.push_back(p_usec);
 	}
 }
 
 void SceneMultiplayer::_on_pong(int p_from, uint64_t p_sent_usec, uint64_t p_remote_usec) {
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	ERR_FAIL_COND(p_sent_usec > now || now - p_sent_usec > 60000000);
+	PeerStats *ps = peer_stats.getptr(p_from);
+	if (ps) {
+		const int64_t idx = ps->pings.find(p_sent_usec);
+		if (idx >= 0) {
+			ps->pings.remove_at(idx);
+			_ping_outcome(*ps, false);
+		}
+	}
 	const double rtt = double(now - p_sent_usec);
 	PeerClock &pc = peer_clocks[p_from];
 	if (!pc.has_rtt) {
@@ -576,6 +672,37 @@ double SceneMultiplayer::get_peer_rtt_jitter(int p_peer) const {
 	return pc && pc->has_rtt ? pc->rtt_var_usec / 1000000.0 : -1.0;
 }
 
+Dictionary SceneMultiplayer::get_peer_stats(int p_peer) const {
+	Dictionary ret;
+	const PeerStats *ps = peer_stats.getptr(p_peer);
+	if (!ps) {
+		return ret;
+	}
+	static const char *type_names[TRAFFIC_MAX] = { "system", "relay", "rpc", "sync", "spawn", "path", "raw" };
+	uint64_t totals[2] = {};
+	Dictionary by_type[2];
+	for (int d = 0; d < 2; d++) {
+		for (int t = 0; t < TRAFFIC_MAX; t++) {
+			totals[d] += ps->bytes[d][t];
+			by_type[d][type_names[t]] = ps->bytes[d][t];
+		}
+	}
+	ret["rtt"] = get_peer_rtt(p_peer);
+	ret["rtt_jitter"] = get_peer_rtt_jitter(p_peer);
+	ret["packet_loss"] = ps->has_loss ? ps->loss : -1.0;
+	ret["bytes_received"] = totals[0];
+	ret["bytes_sent"] = totals[1];
+	ret["packets_received"] = ps->packets[0];
+	ret["packets_sent"] = ps->packets[1];
+	ret["bytes_received_per_second"] = ps->bytes_rate[0];
+	ret["bytes_sent_per_second"] = ps->bytes_rate[1];
+	ret["packets_received_per_second"] = ps->packets_rate[0];
+	ret["packets_sent_per_second"] = ps->packets_rate[1];
+	ret["bytes_received_by_type"] = by_type[0];
+	ret["bytes_sent_by_type"] = by_type[1];
+	return ret;
+}
+
 double SceneMultiplayer::get_network_time() const {
 	const double local = double(OS::get_singleton()->get_ticks_usec());
 	if (multiplayer_peer.is_valid() && multiplayer_peer->get_unique_id() != 1 && clock_synced) {
@@ -605,6 +732,7 @@ void SceneMultiplayer::_add_peer(int p_id) {
 }
 
 void SceneMultiplayer::_admit_peer(int p_id) {
+	peer_stats.insert(p_id, PeerStats());
 	if (server_relay && get_unique_id() == 1 && multiplayer_peer->is_server_relay_supported()) {
 		// Notify others of connection, and send connected peers to newly connected one.
 		uint8_t buf[SYS_CMD_SIZE];
@@ -615,12 +743,10 @@ void SceneMultiplayer::_admit_peer(int p_id) {
 		for (const int &P : connected_peers) {
 			// Send new peer to already connected.
 			encode_uint32(p_id, &buf[2]);
-			multiplayer_peer->set_target_peer(P);
-			_send(buf, sizeof(buf));
+			_send(P, buf, sizeof(buf));
 			// Send already connected to new peer.
 			encode_uint32(P, &buf[2]);
-			multiplayer_peer->set_target_peer(p_id);
-			_send(buf, sizeof(buf));
+			_send(p_id, buf, sizeof(buf));
 		}
 	}
 
@@ -654,8 +780,7 @@ void SceneMultiplayer::_del_peer(int p_id) {
 			if (P == p_id) {
 				continue;
 			}
-			multiplayer_peer->set_target_peer(P);
-			_send(buf, sizeof(buf));
+			_send(P, buf, sizeof(buf));
 		}
 	}
 
@@ -671,6 +796,7 @@ void SceneMultiplayer::_del_peer(int p_id) {
 		}
 	}
 	peer_clocks.erase(p_id);
+	peer_stats.erase(p_id);
 	peer_view_nodes.erase(p_id);
 	emit_signal(SNAME("peer_disconnected"), p_id);
 }
@@ -718,10 +844,9 @@ Error SceneMultiplayer::send_auth(int p_to, Vector<uint8_t> p_data) {
 	packet_cache.write[1] = SYS_COMMAND_AUTH;
 	memcpy(&packet_cache.write[2], p_data.ptr(), p_data.size());
 
-	multiplayer_peer->set_target_peer(p_to);
 	multiplayer_peer->set_transfer_channel(0);
 	multiplayer_peer->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
-	return _send(packet_cache.ptr(), p_data.size() + 2);
+	return _send(p_to, packet_cache.ptr(), p_data.size() + 2);
 }
 
 Error SceneMultiplayer::complete_auth(int p_peer) {
@@ -732,10 +857,9 @@ Error SceneMultiplayer::complete_auth(int p_peer) {
 
 	// Notify the remote peer that the authentication has completed.
 	uint8_t buf[2] = { NETWORK_COMMAND_SYS, SYS_COMMAND_AUTH };
-	multiplayer_peer->set_target_peer(p_peer);
 	multiplayer_peer->set_transfer_channel(0);
 	multiplayer_peer->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
-	Error err = _send(buf, 2);
+	Error err = _send(p_peer, buf, 2);
 
 	// The remote peer already reported the authentication as completed, so admit the peer.
 	// May generate new packets, so it must happen after sending confirmation.
@@ -1013,6 +1137,7 @@ void SceneMultiplayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_ping_interval"), &SceneMultiplayer::get_ping_interval);
 	ClassDB::bind_method(D_METHOD("get_peer_rtt", "peer"), &SceneMultiplayer::get_peer_rtt);
 	ClassDB::bind_method(D_METHOD("get_peer_rtt_jitter", "peer"), &SceneMultiplayer::get_peer_rtt_jitter);
+	ClassDB::bind_method(D_METHOD("get_peer_stats", "peer"), &SceneMultiplayer::get_peer_stats);
 	ClassDB::bind_method(D_METHOD("get_network_time"), &SceneMultiplayer::get_network_time);
 	ClassDB::bind_method(D_METHOD("is_network_time_synced"), &SceneMultiplayer::is_network_time_synced);
 
