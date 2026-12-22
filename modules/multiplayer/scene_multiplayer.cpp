@@ -78,6 +78,19 @@ void SceneMultiplayer::_profile_peers() {
 	snapshot["replaying"] = is_replaying();
 	snapshot["recording"] = recording;
 	snapshot["peers"] = peers;
+	Array predictions;
+	for (const ObjectID &oid : replicator->get_sync_nodes()) {
+		MultiplayerSynchronizer *sync = ObjectDB::get_instance<MultiplayerSynchronizer>(oid);
+		if (!sync || !sync->is_input_authority()) {
+			continue;
+		}
+		Dictionary stats = sync->take_prediction_stats();
+		if (int(stats["reconciles"]) > 0) {
+			stats["path"] = String(sync->get_path());
+			predictions.push_back(stats);
+		}
+	}
+	snapshot["predictions"] = predictions;
 	EngineDebugger::profiler_add_frame_data(SNAME("multiplayer:peers"), Array{ uint64_t(get_instance_id()), snapshot });
 }
 #endif

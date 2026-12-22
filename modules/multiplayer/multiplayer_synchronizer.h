@@ -132,6 +132,12 @@ private:
 	float replication_priority = 1.0;
 	real_t priority_distance = 0;
 	HashSet<int> relevant_peers;
+#ifdef DEBUG_ENABLED
+	uint32_t debug_reconciles = 0;
+	uint32_t debug_corrections = 0;
+	double debug_error_sum = 0;
+	double debug_error_max = 0;
+#endif
 	HashSet<int> fast_relevant_peers;
 	HashSet<int> fast_relevancy_dirty;
 	bool fast_relevancy_synced = false;
@@ -183,6 +189,11 @@ public:
 	int get_owner_peer() const { return input_authority ? input_authority : get_multiplayer_authority(); }
 	SceneReplicationConfig::Audience get_audience_for(int p_peer) const { return p_peer == get_owner_peer() ? SceneReplicationConfig::AUDIENCE_OWNER : SceneReplicationConfig::AUDIENCE_OTHERS; }
 	SceneReplicationConfig::Audience get_local_audience() const;
+#ifdef DEBUG_ENABLED
+	Dictionary take_prediction_stats();
+	static double _prediction_error(const Variant &p_predicted, const Variant &p_actual);
+	static double _prediction_magnitude(const Variant &p_value);
+#endif
 	int submit_input(const Variant &p_input);
 	Variant pop_input();
 	int get_pending_input_count() const { return input_queue.size(); }

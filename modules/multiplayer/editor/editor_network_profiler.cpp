@@ -38,6 +38,7 @@
 
 #include "editor_network_profiler.h"
 
+#include "core/os/os.h"
 #include "editor/editor_string_names.h"
 #include "editor/run/editor_run_bar.h"
 #include "editor/settings/editor_settings.h"
@@ -45,6 +46,7 @@
 #include "scene/gui/check_box.h"
 #include "scene/gui/flow_container.h"
 #include "scene/gui/line_edit.h"
+#include "scene/gui/tab_container.h"
 
 void EditorNetworkProfiler::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("enable_profiling", PropertyInfo(Variant::BOOL, "enable")));
@@ -89,20 +91,169 @@ void EditorNetworkProfiler::_update_theme_item_cache() {
 	theme_cache.outgoing_bandwidth_color = get_theme_color(SceneStringName(font_color), EditorStringName(Editor));
 }
 
+void NetworkGraph::set_series(const String &p_title, const PackedFloat32Array &p_out, const PackedFloat32Array &p_in) {
+	title = p_title;
+	out_series = p_out;
+	in_series = p_in;
+	set_tooltip_text(p_title);
+	queue_redraw();
+}
+
+void NetworkGraph::_notification(int p_what) {
+	if (p_what != NOTIFICATION_DRAW) {
+		return;
+	}
+	const Ref<Font> font = get_theme_font(SceneStringName(font), SNAME("Label"));
+	const int font_size = get_theme_font_size(SceneStringName(font_size), SNAME("Label"));
+	const Color text_color = get_theme_color(SceneStringName(font_color), EditorStringName(Editor));
+	const Color out_color = get_theme_color(SNAME("accent_color"), EditorStringName(Editor));
+	const Color in_color = get_theme_color(SNAME("success_color"), EditorStringName(Editor));
+	const Size2 size = get_size();
+	draw_rect(Rect2(Point2(), size), text_color * Color(1, 1, 1, 0.05));
+	const real_t line_h = font->get_height(font_size);
+	if (title.is_empty()) {
+		draw_string(font, Point2(4, line_h), TTR("Select a connection or synchronizer to graph it."), HORIZONTAL_ALIGNMENT_LEFT, size.x - 8, font_size, text_color * Color(1, 1, 1, 0.6));
+		return;
+	}
+	float peak = 1;
+	for (float v : out_series) {
+		peak = MAX(peak, v);
+	}
+	for (float v : in_series) {
+		peak = MAX(peak, v);
+	}
+	const float last_out = out_series.is_empty() ? 0 : out_series[out_series.size() - 1];
+	const float last_in = in_series.is_empty() ? 0 : in_series[in_series.size() - 1];
+	draw_string(font, Point2(4, line_h), title, HORIZONTAL_ALIGNMENT_LEFT, size.x - 8, font_size, text_color);
+	draw_string(font, Point2(4, line_h * 2), vformat(TTR("Up %s/s"), String::humanize_size(uint64_t(last_out))), HORIZONTAL_ALIGNMENT_LEFT, size.x / 2, font_size, out_color);
+	draw_string(font, Point2(size.x / 2, line_h * 2), vformat(TTR("Down %s/s"), String::humanize_size(uint64_t(last_in))), HORIZONTAL_ALIGNMENT_LEFT, size.x / 2 - 4, font_size, in_color);
+	draw_string(font, Point2(4, size.y - 4), vformat(TTR("Peak %s/s"), String::humanize_size(uint64_t(peak))), HORIZONTAL_ALIGNMENT_LEFT, size.x - 8, font_size, text_color * Color(1, 1, 1, 0.6));
+	const Rect2 area(Point2(4, line_h * 2 + 4), Size2(size.x - 8, size.y - line_h * 3 - 12));
+	if (area.size.y <= 4) {
+		return;
+	}
+	draw_line(area.position + Point2(0, area.size.y), area.position + area.size, text_color * Color(1, 1, 1, 0.3));
+	const PackedFloat32Array *series[2] = { &in_series, &out_series };
+	const Color colors[2] = { in_color, out_color };
+	for (int s = 0; s < 2; s++) {
+		const PackedFloat32Array &data = *series[s];
+		if (data.size() < 2) {
+			continue;
+		}
+		PackedVector2Array points;
+		points.resize(data.size());
+		const real_t step = area.size.x / (NETWORK_HISTORY_SIZE - 1);
+		const real_t start = area.size.x - step * (data.size() - 1);
+		for (int i = 0; i < data.size(); i++) {
+			points.write[i] = area.position + Point2(start + step * i, area.size.y * (1.0 - data[i] / peak));
+		}
+		draw_polyline(points, colors[s], Math::round(EDSCALE));
+	}
+}
+
+void EditorNetworkProfiler::History::push(float p_out, float p_in) {
+	out.push_back(p_out);
+	in.push_back(p_in);
+	if (out.size() > NETWORK_HISTORY_SIZE) {
+		out.remove_at(0);
+		in.remove_at(0);
+	}
+}
+
 void EditorNetworkProfiler::_refresh() {
 	if (!dirty) {
 		return;
 	}
 	dirty = false;
+	_record_sync_history();
 	refresh_rpc_data();
 	refresh_replication_data();
 	refresh_peer_data();
+	refresh_prediction_data();
+	_update_graph();
+}
+
+void EditorNetworkProfiler::_record_sync_history() {
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	const float seconds = last_sync_history_msec ? (now - last_sync_history_msec) / 1000.0f : 0.5f;
+	last_sync_history_msec = now;
+	if (seconds <= 0) {
+		return;
+	}
+	for (const KeyValue<ObjectID, SyncInfo> &E : sync_data) {
+		const Vector2i *w = sync_window.getptr(E.key);
+		sync_history[E.key].push(w ? w->y / seconds : 0, w ? w->x / seconds : 0);
+	}
+	sync_window.clear();
+}
+
+void EditorNetworkProfiler::_peer_selected() {
+	TreeItem *item = peers_display->get_selected();
+	if (!item || item->get_metadata(0).get_type() != Variant::STRING) {
+		return;
+	}
+	graph_peer = item->get_metadata(0);
+	graph_sync = ObjectID();
+	_update_graph();
+}
+
+void EditorNetworkProfiler::_sync_selected() {
+	TreeItem *item = replication_display->get_selected();
+	if (!item) {
+		return;
+	}
+	graph_sync = ObjectID(uint64_t(item->get_metadata(1)));
+	graph_peer = String();
+	_update_graph();
+}
+
+void EditorNetworkProfiler::_update_graph() {
+	if (!graph_peer.is_empty() && peer_history.has(graph_peer)) {
+		const History &h = peer_history[graph_peer];
+		graph->set_series(vformat(TTR("Connection %s"), graph_peer), h.out, h.in);
+	} else if (graph_sync.is_valid() && sync_history.has(graph_sync)) {
+		const History &h = sync_history[graph_sync];
+		const NodeInfo *info = node_data.getptr(graph_sync);
+		graph->set_series(info ? info->path : String::num_uint64(uint64_t(graph_sync)), h.out, h.in);
+	} else {
+		graph->set_series(String(), PackedFloat32Array(), PackedFloat32Array());
+	}
 }
 
 void EditorNetworkProfiler::set_peer_stats(const Array &p_snapshots) {
 	peer_stats = p_snapshots;
+	for (int i = 0; i < peer_stats.size(); i++) {
+		const Dictionary snapshot = peer_stats[i];
+		const int local_id = snapshot.get("id", 0);
+		const Dictionary peers = snapshot.get("peers", Dictionary());
+		for (const KeyValue<Variant, Variant> &E : peers) {
+			const Dictionary st = E.value;
+			peer_history[vformat("%d > %d", local_id, int(E.key))].push(double(st.get("bytes_sent_per_second", 0.0)), double(st.get("bytes_received_per_second", 0.0)));
+		}
+	}
 	dirty = true;
 	clear_button->set_disabled(false);
+}
+
+void EditorNetworkProfiler::refresh_prediction_data() {
+	prediction_display->clear();
+	TreeItem *root = prediction_display->create_item();
+	for (int i = 0; i < peer_stats.size(); i++) {
+		const Dictionary snapshot = peer_stats[i];
+		const Array predictions = snapshot.get("predictions", Array());
+		for (int j = 0; j < predictions.size(); j++) {
+			const Dictionary p = predictions[j];
+			TreeItem *item = prediction_display->create_item(root);
+			const String path = p.get("path", String());
+			item->set_text(0, path.get_file().is_empty() ? path : path.get_base_dir().get_file() + "/" + path.get_file());
+			item->set_tooltip_text(0, path);
+			// Snapshots cover 250 ms.
+			item->set_text(1, itos(int(p.get("reconciles", 0)) * 4));
+			item->set_text(2, itos(int(p.get("corrections", 0)) * 4));
+			item->set_text(3, vformat("%.3f", double(p.get("error_avg", 0.0))));
+			item->set_text(4, vformat("%.3f", double(p.get("error_max", 0.0))));
+		}
+	}
 }
 
 void EditorNetworkProfiler::refresh_peer_data() {
@@ -131,6 +282,11 @@ void EditorNetworkProfiler::refresh_peer_data() {
 			}
 			TreeItem *item = peers_display->create_item(local);
 			item->set_text(0, vformat(TTR("Peer %d"), int(E.key)));
+			const String key = vformat("%d > %d", int(snapshot.get("id", 0)), int(E.key));
+			item->set_metadata(0, key);
+			if (key == graph_peer) {
+				item->select(0);
+			}
 			const double rtt = st.get("rtt", -1.0);
 			const double jitter = st.get("rtt_jitter", -1.0);
 			const double loss = st.get("packet_loss", -1.0);
@@ -203,6 +359,10 @@ void EditorNetworkProfiler::refresh_replication_data() {
 		node->set_tooltip_text(0, root_info.path);
 
 		node->set_text(1, sync_info.path.get_file());
+		node->set_metadata(1, uint64_t(E.key));
+		if (E.key == graph_sync) {
+			node->select(0);
+		}
 		node->set_icon(1, theme_cache.multiplayer_synchronizer_icon);
 		node->set_tooltip_text(1, sync_info.path);
 
@@ -289,10 +449,16 @@ void EditorNetworkProfiler::_clear_pressed() {
 	node_data.clear();
 	missing_node_data.clear();
 	peer_stats.clear();
+	peer_history.clear();
+	sync_history.clear();
+	sync_window.clear();
+	last_sync_history_msec = 0;
 	set_bandwidth(0, 0);
 	refresh_rpc_data();
 	refresh_replication_data();
 	refresh_peer_data();
+	refresh_prediction_data();
+	_update_graph();
 	clear_button->set_disabled(true);
 }
 
@@ -341,6 +507,8 @@ void EditorNetworkProfiler::add_sync_frame_data(const SyncInfo &p_frame) {
 		sync_data[p_frame.synchronizer].incoming_syncs += p_frame.incoming_syncs;
 		sync_data[p_frame.synchronizer].outgoing_syncs += p_frame.outgoing_syncs;
 	}
+	Vector2i &window = sync_window[p_frame.synchronizer];
+	window += Vector2i(p_frame.incoming_size, p_frame.outgoing_size);
 	SyncInfo &info = sync_data[p_frame.synchronizer];
 	if (p_frame.incoming_syncs) {
 		info.incoming_size = p_frame.incoming_size / p_frame.incoming_syncs;
@@ -514,7 +682,36 @@ EditorNetworkProfiler::EditorNetworkProfiler() {
 		peers_display->set_column_clip_content(i, true);
 		peers_display->set_column_custom_minimum_width(i, peer_widths[i] * EDSCALE);
 	}
-	vsc->add_child(peers_display);
+	peers_display->set_name(TTR("Connections"));
+	peers_display->connect("item_selected", callable_mp(this, &EditorNetworkProfiler::_peer_selected));
+	replication_display->connect("item_selected", callable_mp(this, &EditorNetworkProfiler::_sync_selected));
+
+	prediction_display = memnew(Tree);
+	prediction_display->set_name(TTR("Prediction"));
+	prediction_display->set_hide_root(true);
+	prediction_display->set_columns(5);
+	prediction_display->set_column_titles_visible(true);
+	const String prediction_titles[5] = { TTR("Predicted Node"), TTR("Updates/s"), TTR("Corrections/s"), TTR("Avg Error"), TTR("Max Error") };
+	for (int i = 0; i < 5; i++) {
+		prediction_display->set_column_title(i, prediction_titles[i]);
+		prediction_display->set_column_expand(i, i == 0);
+		prediction_display->set_column_clip_content(i, true);
+		prediction_display->set_column_custom_minimum_width(i, (i == 0 ? 160 : 100) * EDSCALE);
+	}
+
+	TabContainer *tabs = memnew(TabContainer);
+	tabs->set_h_size_flags(SIZE_EXPAND_FILL);
+	tabs->add_child(peers_display);
+	tabs->add_child(prediction_display);
+
+	graph = memnew(NetworkGraph);
+	graph->set_custom_minimum_size(Size2(280, 120) * EDSCALE);
+
+	HSplitContainer *bottom = memnew(HSplitContainer);
+	bottom->set_v_size_flags(SIZE_EXPAND_FILL);
+	bottom->add_child(tabs);
+	bottom->add_child(graph);
+	vsc->add_child(bottom);
 
 	refresh_timer = memnew(Timer);
 	refresh_timer->set_wait_time(0.5);

@@ -39,6 +39,7 @@
 #include "multiplayer_synchronizer.h"
 
 #include "core/config/engine.h"
+#include "core/debugger/engine_debugger.h"
 #include "core/io/marshalls.h"
 #include "core/math/math_funcs.h"
 #include "core/os/os.h"
@@ -735,6 +736,14 @@ Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Obj
 		global_2d = visual_2d->get_global_transform();
 	}
 
+#ifdef DEBUG_ENABLED
+	const bool profiling = EngineDebugger::is_profiling(SNAME("multiplayer:peers"));
+	Vector<Variant> predicted;
+	if (profiling) {
+		Vector<const Variant *> ptrs;
+		get_state(p_properties, p_obj, predicted, ptrs);
+	}
+#endif
 	Error err = set_state(p_properties, p_obj, p_state);
 	ERR_FAIL_COND_V(err != OK, err);
 	uint32_t drop = 0;
@@ -750,6 +759,38 @@ Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Obj
 	for (uint32_t i = 0; i < pending_inputs.size(); i++) {
 		emit_signal(SNAME("replay_input"), pending_inputs[i].input);
 	}
+#ifdef DEBUG_ENABLED
+	if (profiling && predicted.size()) {
+		Vector<Variant> replayed;
+		Vector<const Variant *> ptrs;
+		if (get_state(p_properties, p_obj, replayed, ptrs) == OK && replayed.size() == predicted.size()) {
+			bool corrected = false;
+			double error = 0;
+			const SceneReplicationConfig::PropertySet &set = replication_config->get_sync_set(get_local_audience());
+			for (int i = 0; i < predicted.size(); i++) {
+				const double e = _prediction_error(predicted[i], replayed[i]);
+				// Differences within the property's precision are not mispredictions.
+				double tolerance = 1e-5;
+				if (i < set.precisions.size() && set.precisions[i] == SceneReplicationConfig::PRECISION_RANGED) {
+					const SceneReplicationConfig::QuantizeRange &r = set.ranges[i];
+					tolerance = 2.0 * (r.max - r.min) / double((1u << CLAMP(r.bits, 1, 31)) - 1);
+				} else if (i < set.precisions.size() && set.precisions[i] == SceneReplicationConfig::PRECISION_HALF) {
+					tolerance = 2e-3 * MAX(1.0, _prediction_magnitude(replayed[i]));
+				}
+				if (e > tolerance) {
+					corrected = true;
+					error = MAX(error, e);
+				}
+			}
+			debug_reconciles++;
+			if (corrected) {
+				debug_corrections++;
+				debug_error_sum += error;
+				debug_error_max = MAX(debug_error_max, error);
+			}
+		}
+	}
+#endif
 
 	if (!visual || !ObjectDB::get_instance(visual_id)) {
 		return OK;
@@ -778,6 +819,64 @@ Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Obj
 	}
 	return OK;
 }
+
+#ifdef DEBUG_ENABLED
+double MultiplayerSynchronizer::_prediction_error(const Variant &p_predicted, const Variant &p_actual) {
+	if (p_predicted.get_type() != p_actual.get_type()) {
+		return 1.0;
+	}
+	switch (p_predicted.get_type()) {
+		case Variant::INT:
+		case Variant::FLOAT:
+			return Math::abs(double(p_predicted) - double(p_actual));
+		case Variant::VECTOR2:
+			return Vector2(p_predicted).distance_to(p_actual);
+		case Variant::VECTOR2I:
+			return Vector2(Vector2i(p_predicted)).distance_to(Vector2(Vector2i(p_actual)));
+		case Variant::VECTOR3:
+			return Vector3(p_predicted).distance_to(p_actual);
+		case Variant::VECTOR3I:
+			return Vector3(Vector3i(p_predicted)).distance_to(Vector3(Vector3i(p_actual)));
+		case Variant::TRANSFORM2D:
+			return Transform2D(p_predicted).get_origin().distance_to(Transform2D(p_actual).get_origin());
+		case Variant::TRANSFORM3D:
+			return Transform3D(p_predicted).origin.distance_to(Transform3D(p_actual).origin);
+		default:
+			return p_predicted == p_actual ? 0.0 : 1.0;
+	}
+}
+
+double MultiplayerSynchronizer::_prediction_magnitude(const Variant &p_value) {
+	switch (p_value.get_type()) {
+		case Variant::INT:
+		case Variant::FLOAT:
+			return Math::abs(double(p_value));
+		case Variant::VECTOR2:
+			return Vector2(p_value).length();
+		case Variant::VECTOR3:
+			return Vector3(p_value).length();
+		case Variant::TRANSFORM2D:
+			return Transform2D(p_value).get_origin().length();
+		case Variant::TRANSFORM3D:
+			return Transform3D(p_value).origin.length();
+		default:
+			return 1.0;
+	}
+}
+
+Dictionary MultiplayerSynchronizer::take_prediction_stats() {
+	Dictionary d;
+	d["reconciles"] = debug_reconciles;
+	d["corrections"] = debug_corrections;
+	d["error_avg"] = debug_corrections ? debug_error_sum / debug_corrections : 0.0;
+	d["error_max"] = debug_error_max;
+	debug_reconciles = 0;
+	debug_corrections = 0;
+	debug_error_sum = 0;
+	debug_error_max = 0;
+	return d;
+}
+#endif
 
 Node *MultiplayerSynchronizer::_get_correction_node() const {
 	if (correction_node.is_empty() || !is_inside_tree()) {
