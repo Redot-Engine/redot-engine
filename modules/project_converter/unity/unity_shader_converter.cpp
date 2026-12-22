@@ -216,7 +216,9 @@ ShaderNode *UnityShaderConverter::parse_shader_ast(ShaderLabToken *p_tokens) {
 			if (!shader->properties) {
 				shader->properties = memnew(ShaderPropertiesNode);
 			}
-			current = current->next;
+			// Skip both the "Properties" keyword and its opening brace; the
+			// property parser starts inside the block with depth 1.
+			current = current->next->next;
 			_parse_properties(current, shader->properties);
 			continue;
 		}
