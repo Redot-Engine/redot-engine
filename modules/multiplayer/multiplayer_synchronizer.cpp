@@ -582,7 +582,11 @@ SceneReplicationConfig::Audience MultiplayerSynchronizer::get_local_audience() c
 }
 
 bool MultiplayerSynchronizer::is_input_authority() const {
-	return input_authority != 0 && is_inside_tree() && get_multiplayer().is_valid() && get_multiplayer()->get_unique_id() == input_authority;
+	if (input_authority == 0 || !is_inside_tree() || get_multiplayer().is_null() || get_multiplayer()->get_unique_id() != input_authority) {
+		return false;
+	}
+	const SceneMultiplayer *mp = Object::cast_to<SceneMultiplayer>(get_multiplayer().ptr());
+	return !mp || !mp->is_replaying();
 }
 
 int MultiplayerSynchronizer::submit_input(const Variant &p_input) {

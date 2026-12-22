@@ -1736,7 +1736,7 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 				continue;
 			}
 		}
-		const bool predicted = sync->get_input_authority() != 0 && sync->get_input_authority() == multiplayer->get_unique_id();
+		const bool predicted = sync->is_input_authority();
 		if (predicted) {
 			sync->set_input_net_id(net_id);
 			if (has_ack) {

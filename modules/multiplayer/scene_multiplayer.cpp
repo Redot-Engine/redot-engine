@@ -38,6 +38,8 @@
 
 #include "scene_multiplayer.h"
 
+#include "multiplayer_replay_peer.h"
+
 #include "core/debugger/engine_debugger.h"
 #include "core/io/marshalls.h"
 
@@ -156,7 +158,7 @@ Error SceneMultiplayer::poll() {
 
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	_update_stats(now);
-	if (ping_interval_usec) {
+	if (ping_interval_usec && !is_replaying()) {
 		if (last_ping_usec == 0 || now - last_ping_usec >= ping_interval_usec) {
 			last_ping_usec = now;
 			_send_pings(now);
@@ -203,6 +205,9 @@ bool SceneMultiplayer::_handle_packet(int p_sender, const uint8_t *p_packet, int
 		return true;
 	}
 	_count_traffic(p_sender, 0, p_packet, p_len);
+	if (recording) {
+		_record_packet(p_sender, p_packet, p_len, p_channel, p_mode);
+	}
 
 	if (p_len && (p_packet[0] & CMD_MASK) == NETWORK_COMMAND_SYS) {
 		// Sys messages are processed separately since they might call _process_packet themselves.
@@ -675,6 +680,77 @@ double SceneMultiplayer::get_peer_rtt_jitter(int p_peer) const {
 	return pc && pc->has_rtt ? pc->rtt_var_usec / 1000000.0 : -1.0;
 }
 
+static void _append_varint(LocalVector<uint8_t> &r_data, uint64_t p_value) {
+	do {
+		uint8_t b = p_value & 0x7F;
+		p_value >>= 7;
+		r_data.push_back(p_value ? (b | 0x80) : b);
+	} while (p_value);
+}
+
+void SceneMultiplayer::_record_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode) {
+	if (p_len < 1) {
+		return;
+	}
+	if ((p_packet[0] & CMD_MASK) == NETWORK_COMMAND_SYS && p_len > 1 && (p_packet[1] == SYS_COMMAND_PING || p_packet[1] == SYS_COMMAND_PONG || p_packet[1] == SYS_COMMAND_AUTH)) {
+		return;
+	}
+	if (recording_id == 0) {
+		if (multiplayer_peer->is_server()) {
+			recording = false;
+			ERR_FAIL_MSG("Only clients can record replays. Record on a client, for example a headless spectator.");
+		}
+		recording_id = multiplayer_peer->get_unique_id();
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_usec() - recording_start_usec;
+	_append_varint(recording_data, now - recording_last_usec);
+	recording_last_usec = now;
+	const uint32_t at = recording_data.size();
+	recording_data.resize(at + 6);
+	encode_uint32(uint32_t(p_sender), &recording_data[at]);
+	recording_data[at + 4] = uint8_t(p_channel);
+	recording_data[at + 5] = uint8_t(p_mode);
+	_append_varint(recording_data, uint64_t(p_len));
+	const uint32_t body = recording_data.size();
+	recording_data.resize(body + p_len);
+	memcpy(&recording_data[body], p_packet, p_len);
+}
+
+Error SceneMultiplayer::start_recording() {
+	ERR_FAIL_COND_V_MSG(recording, ERR_ALREADY_IN_USE, "Already recording.");
+	ERR_FAIL_COND_V_MSG(is_replaying(), ERR_UNAVAILABLE, "Cannot record while playing a replay.");
+	ERR_FAIL_COND_V_MSG(!connected_peers.is_empty(), ERR_ALREADY_IN_USE, "Start recording before connecting, so the replay contains the initial state.");
+	recording = true;
+	recording_id = 0;
+	recording_start_usec = OS::get_singleton()->get_ticks_usec();
+	recording_last_usec = 0;
+	recording_data.clear();
+	return OK;
+}
+
+PackedByteArray SceneMultiplayer::stop_recording() {
+	PackedByteArray out;
+	ERR_FAIL_COND_V_MSG(!recording && recording_data.is_empty(), out, "Not recording.");
+	recording = false;
+	if (recording_id == 0) {
+		recording_data.clear();
+		ERR_FAIL_V_MSG(out, "Nothing was recorded.");
+	}
+	out.resize(9 + recording_data.size());
+	uint8_t *w = out.ptrw();
+	encode_uint32(MultiplayerReplayPeer::FORMAT_MAGIC, w);
+	w[4] = MultiplayerReplayPeer::FORMAT_VERSION;
+	encode_uint32(uint32_t(recording_id), &w[5]);
+	memcpy(&w[9], recording_data.ptr(), recording_data.size());
+	recording_data.clear();
+	recording_id = 0;
+	return out;
+}
+
+bool SceneMultiplayer::is_replaying() const {
+	return Object::cast_to<MultiplayerReplayPeer>(multiplayer_peer.ptr()) != nullptr;
+}
+
 Dictionary SceneMultiplayer::get_peer_stats(int p_peer) const {
 	Dictionary ret;
 	const PeerStats *ps = peer_stats.getptr(p_peer);
@@ -719,7 +795,7 @@ bool SceneMultiplayer::is_network_time_synced() const {
 }
 
 void SceneMultiplayer::_add_peer(int p_id) {
-	if (auth_callback.is_valid()) {
+	if (auth_callback.is_valid() && !is_replaying()) {
 		if (int(pending_peers.size()) >= max_auth_pending) {
 			print_verbose(vformat("Disconnecting peer %d: too many peers authenticating.", p_id));
 			multiplayer_peer->disconnect_peer(p_id);
@@ -1144,6 +1220,10 @@ void SceneMultiplayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_peer_rtt", "peer"), &SceneMultiplayer::get_peer_rtt);
 	ClassDB::bind_method(D_METHOD("get_peer_rtt_jitter", "peer"), &SceneMultiplayer::get_peer_rtt_jitter);
 	ClassDB::bind_method(D_METHOD("get_peer_stats", "peer"), &SceneMultiplayer::get_peer_stats);
+	ClassDB::bind_method(D_METHOD("start_recording"), &SceneMultiplayer::start_recording);
+	ClassDB::bind_method(D_METHOD("stop_recording"), &SceneMultiplayer::stop_recording);
+	ClassDB::bind_method(D_METHOD("is_recording"), &SceneMultiplayer::is_recording);
+	ClassDB::bind_method(D_METHOD("is_replaying"), &SceneMultiplayer::is_replaying);
 	ClassDB::bind_method(D_METHOD("get_network_time"), &SceneMultiplayer::get_network_time);
 	ClassDB::bind_method(D_METHOD("is_network_time_synced"), &SceneMultiplayer::is_network_time_synced);
 

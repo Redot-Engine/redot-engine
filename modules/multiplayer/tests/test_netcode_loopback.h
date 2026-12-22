@@ -34,6 +34,7 @@
 
 #include "tests/test_macros.h"
 
+#include "../multiplayer_replay_peer.h"
 #include "../multiplayer_spawner.h"
 #include "../multiplayer_synchronizer.h"
 #include "../scene_multiplayer.h"
@@ -1751,6 +1752,171 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Replication conditions apply to spa
 	CHECK(at_other->get_rotation() == Vector3());
 	CHECK(at_other->get_scale() == Vector3(3, 3, 3));
 	condition_spawn_local = true;
+}
+
+static Node *_test_spawn_replayed(const Variant &p_data) {
+	Node3D *node = memnew(Node3D);
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(_make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS));
+	node->add_child(sync);
+	return node;
+}
+
+struct ReplayScene {
+	Node *container = nullptr;
+	Node3D *fixed = nullptr;
+
+	void build(Node *p_root, const Ref<SceneReplicationConfig> &p_config) {
+		container = memnew(Node);
+		container->set_name("Spawned");
+		p_root->add_child(container);
+		MultiplayerSpawner *spawner = memnew(MultiplayerSpawner);
+		spawner->set_name("Spawner");
+		spawner->set_spawn_function(callable_mp_static(&_test_spawn_replayed));
+		container->add_child(spawner);
+		spawner->set_spawn_path(NodePath(".."));
+		fixed = memnew(Node3D);
+		fixed->set_name("Fixed");
+		Dictionary rpc_cfg;
+		rpc_cfg["rpc_mode"] = MultiplayerAPI::RPC_MODE_AUTHORITY;
+		fixed->rpc_config("set_meta", rpc_cfg);
+		p_root->add_child(fixed);
+		MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+		sync->set_name("Sync");
+		sync->set_replication_config(p_config);
+		sync->set_input_authority(1001);
+		fixed->add_child(sync);
+	}
+};
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Replays reproduce what the recording client received") {
+	LoopbackWorld world(0);
+	LoopbackWorld::Endpoint client;
+	client.root = memnew(Node);
+	client.root->set_name("Net1");
+	SceneTree::get_singleton()->get_root()->add_child(client.root);
+	client.mp.instantiate();
+	client.peer.instantiate();
+	client.peer->id = 1001;
+	client.mp->set_multiplayer_peer(client.peer);
+	SceneTree::get_singleton()->set_multiplayer(client.mp, client.root->get_path());
+	world.endpoints.push_back(client);
+
+	REQUIRE(client.mp->start_recording() == OK);
+	CHECK(client.mp->is_recording());
+	LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), client.peer.ptr());
+	ERR_PRINT_OFF;
+	CHECK(client.mp->start_recording() == ERR_ALREADY_IN_USE);
+	CHECK(world.endpoints[0].mp->start_recording() == ERR_ALREADY_IN_USE);
+	ERR_PRINT_ON;
+
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	ReplayScene server_scene;
+	ReplayScene client_scene;
+	server_scene.build(world.endpoints[0].root, cfg);
+	client_scene.build(client.root, cfg);
+	world.poll();
+
+	MultiplayerSpawner *spawner = Object::cast_to<MultiplayerSpawner>(server_scene.container->get_node(NodePath("Spawner")));
+	Vector<Node3D *> spawned;
+	for (int i = 0; i < 3; i++) {
+		spawned.push_back(Object::cast_to<Node3D>(spawner->spawn(i)));
+	}
+	for (int t = 0; t < 30; t++) {
+		for (int i = 0; i < spawned.size(); i++) {
+			spawned[i]->set_position(Vector3(t, i, t % 3 == 0 ? i : 0));
+		}
+		server_scene.fixed->set_rotation(Vector3(0, t * 0.01, 0));
+		if (t == 20) {
+			server_scene.fixed->rpc("set_meta", "k", 7);
+		}
+		world.poll(1);
+	}
+	world.poll();
+	const PackedByteArray data = client.mp->stop_recording();
+	CHECK_FALSE(client.mp->is_recording());
+	REQUIRE(data.size() > 9);
+	REQUIRE(client_scene.container->get_child_count() == 4);
+	REQUIRE(int(client_scene.fixed->get_meta("k", 0)) == 7);
+	CHECK(_sync_of(client_scene.fixed)->is_input_authority());
+
+	Node *replay_root = memnew(Node);
+	replay_root->set_name("Replay");
+	SceneTree::get_singleton()->get_root()->add_child(replay_root);
+	Ref<SceneMultiplayer> replay_mp;
+	replay_mp.instantiate();
+	Ref<MultiplayerReplayPeer> replay;
+	replay.instantiate();
+	REQUIRE(replay->load(data) == OK);
+	replay_mp->set_multiplayer_peer(replay);
+	SceneTree::get_singleton()->set_multiplayer(replay_mp, replay_root->get_path());
+	ReplayScene replay_scene;
+	replay_scene.build(replay_root, cfg);
+	CHECK(replay_mp->is_replaying());
+	CHECK(replay->get_length() >= 0);
+	replay_mp->poll();
+	CHECK(replay_mp->get_unique_id() == 1001);
+	replay->seek(replay->get_length());
+	replay_mp->poll();
+	replay_mp->poll();
+	CHECK(replay->is_finished());
+
+	REQUIRE(replay_scene.container->get_child_count() == client_scene.container->get_child_count());
+	for (int i = 1; i < client_scene.container->get_child_count(); i++) {
+		Node3D *recorded = Object::cast_to<Node3D>(client_scene.container->get_child(i));
+		Node3D *replayed = Object::cast_to<Node3D>(replay_scene.container->get_node(NodePath(recorded->get_name())));
+		REQUIRE(replayed);
+		CHECK(replayed->get_position() == recorded->get_position());
+	}
+	CHECK(replay_scene.fixed->get_rotation() == client_scene.fixed->get_rotation());
+	CHECK(int(replay_scene.fixed->get_meta("k", 0)) == 7);
+	CHECK_FALSE(_sync_of(replay_scene.fixed)->is_input_authority());
+
+	const NodePath replay_path = replay_root->get_path();
+	memdelete(replay_root);
+	SceneTree::get_singleton()->set_multiplayer(Ref<MultiplayerAPI>(), replay_path);
+	replay_mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
+}
+
+TEST_CASE("[Multiplayer][Netcode] Replay peer follows speed and pause") {
+	Ref<MultiplayerReplayPeer> replay;
+	replay.instantiate();
+	PackedByteArray data;
+	data.resize(9);
+	encode_uint32(MultiplayerReplayPeer::FORMAT_MAGIC, data.ptrw());
+	data.write[4] = MultiplayerReplayPeer::FORMAT_VERSION;
+	encode_uint32(1001, &data.write[5]);
+	const uint8_t entry[] = { 0x80, 0x89, 0x7A, 1, 0, 0, 0, 0, 2, 1, SceneMultiplayer::NETWORK_COMMAND_RAW }; // 2 s after start, raw packet from peer 1.
+	for (uint8_t b : entry) {
+		data.push_back(b);
+	}
+	REQUIRE(replay->load(data) == OK);
+	CHECK(replay->get_length() == doctest::Approx(2.0));
+	ERR_PRINT_OFF;
+	CHECK(replay->load(PackedByteArray()) != OK);
+	ERR_PRINT_ON;
+	REQUIRE(replay->load(data) == OK);
+	replay->poll();
+	CHECK(replay->get_connection_status() == MultiplayerPeer::CONNECTION_CONNECTED);
+	replay->set_speed(8.0);
+	OS::get_singleton()->delay_usec(50000);
+	replay->poll();
+	CHECK(replay->get_position() >= 0.35);
+	replay->set_paused(true);
+	const double paused_at = replay->get_position();
+	OS::get_singleton()->delay_usec(30000);
+	replay->poll();
+	CHECK(replay->get_position() == paused_at);
+	CHECK(replay->get_available_packet_count() == 0);
+	replay->seek(2.0);
+	replay->poll();
+	CHECK(replay->get_available_packet_count() == 1);
+	CHECK(replay->get_packet_peer() == 1);
+	ERR_PRINT_OFF;
+	replay->seek(1.0);
+	ERR_PRINT_ON;
+	CHECK(replay->get_position() == doctest::Approx(2.0));
 }
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Relevancy update cost vs peers and nodes" * doctest::skip()) {

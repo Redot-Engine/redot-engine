@@ -166,6 +166,13 @@ private:
 	static constexpr uint32_t MAX_OUTSTANDING_PINGS = 64;
 	HashMap<int, PeerStats> peer_stats;
 	uint64_t stats_window_usec = 0;
+
+	bool recording = false;
+	int recording_id = 0;
+	uint64_t recording_start_usec = 0;
+	uint64_t recording_last_usec = 0;
+	LocalVector<uint8_t> recording_data;
+	void _record_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
 	static TrafficType _get_traffic_type(const uint8_t *p_packet, int p_len);
 	_FORCE_INLINE_ void _count_traffic(int p_peer, int p_dir, const uint8_t *p_packet, int p_len);
 	void _update_stats(uint64_t p_usec);
@@ -315,6 +322,11 @@ public:
 	double get_peer_rtt(int p_peer) const;
 	double get_peer_rtt_jitter(int p_peer) const;
 	Dictionary get_peer_stats(int p_peer) const;
+
+	Error start_recording();
+	PackedByteArray stop_recording();
+	bool is_recording() const { return recording; }
+	bool is_replaying() const;
 	double get_network_time() const;
 	bool is_network_time_synced() const;
 

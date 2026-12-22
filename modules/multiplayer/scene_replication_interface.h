@@ -202,7 +202,7 @@ private:
 	LocalVector<ObjectID> sync_scratch;
 	LocalVector<RankedSync> ranked_scratch;
 	int sync_bandwidth_limit = 0;
-	bool sync_delta_compression = false;
+	bool sync_delta_compression = true;
 	uint32_t sync_slot_count = 0;
 	LocalVector<uint32_t> free_sync_slots;
 	HashMap<ObjectID, StateHistory> sync_history;

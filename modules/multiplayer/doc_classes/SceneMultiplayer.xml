@@ -86,6 +86,18 @@
 				Returns [code]true[/code] if [method get_network_time] is reliable: always on the server, and on clients after the first ping round trip.
 			</description>
 		</method>
+		<method name="is_recording" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while recording. See [method start_recording].
+			</description>
+		</method>
+		<method name="is_replaying" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the [member MultiplayerAPI.multiplayer_peer] is a [MultiplayerReplayPeer].
+			</description>
+		</method>
 		<method name="restore">
 			<return type="void" />
 			<description>
@@ -134,6 +146,18 @@
 			<param index="1" name="node" type="Node" />
 			<description>
 				Sets the [Node2D] or [Node3D] whose position represents what [param peer] is looking at, usually its player character or camera. Used by [member MultiplayerSynchronizer.relevancy_radius]. Pass [code]null[/code] to clear. Cleared automatically when the peer disconnects.
+			</description>
+		</method>
+		<method name="start_recording">
+			<return type="int" enum="Error" />
+			<description>
+				Starts recording every packet this client receives, for playback with [MultiplayerReplayPeer]. Call it before connecting, so the replay contains the initial state. Only clients can record; to record a whole match on a server, connect a headless spectator client and record on it. Recordings are kept in memory, roughly the size of the traffic this client receives.
+			</description>
+		</method>
+		<method name="stop_recording">
+			<return type="PackedByteArray" />
+			<description>
+				Stops recording and returns the replay data, which can be saved with [method FileAccess.store_buffer].
 			</description>
 		</method>
 	</methods>
@@ -190,8 +214,9 @@
 		<member name="sync_bandwidth_limit" type="int" setter="set_sync_bandwidth_limit" getter="get_sync_bandwidth_limit" default="0">
 			Maximum bytes per second of [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] state sent to each peer. When the budget is exhausted, the remaining states wait for a later frame, ordered by [member MultiplayerSynchronizer.replication_priority]. [code]0[/code] means unlimited. On-change (delta) state is reliable and not limited.
 		</member>
-		<member name="sync_delta_compression" type="bool" setter="set_sync_delta_compression" getter="is_sync_delta_compression_enabled" default="false">
+		<member name="sync_delta_compression" type="bool" setter="set_sync_delta_compression" getter="is_sync_delta_compression_enabled" default="true">
 			If [code]true[/code], [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] state sent by this peer only includes the properties that changed since the last state each receiver acknowledged. Receivers acknowledge sync packets automatically and rebuild the full state, so only the sending peer (usually the server) needs this enabled. Falls back to the full state when no recent acknowledged state is available (about 64 frames) or when it is smaller. Saves the most bandwidth when synchronizers have several properties that rarely change, at the cost of some CPU and memory for the per-peer history.
+			[b]Note:[/b] Peers running engine versions without delta compression cannot decode these packets. Disable this when they must be supported.
 		</member>
 	</members>
 	<signals>
