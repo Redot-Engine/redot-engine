@@ -48,7 +48,10 @@
 
 static Error _parse_material_library(const String &p_path, HashMap<String, Ref<StandardMaterial3D>> &material_map, List<String> *r_missing_deps) {
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
-	ERR_FAIL_COND_V_MSG(f.is_null(), ERR_CANT_OPEN, vformat("Couldn't open MTL file '%s', it may not exist or not be readable.", p_path));
+	if (f.is_null()) {
+		WARN_PRINT(vformat("Couldn't open MTL file '%s', it may not exist or not be readable.", p_path));
+		return ERR_CANT_OPEN;
+	}
 
 	Ref<StandardMaterial3D> current;
 	String current_name;

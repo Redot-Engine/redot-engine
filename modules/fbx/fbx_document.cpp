@@ -924,28 +924,24 @@ Error FBXDocument::_parse_meshes(Ref<FBXState> p_state) {
 Ref<Image> FBXDocument::_parse_image_bytes_into_image(Ref<FBXState> p_state, const Vector<uint8_t> &p_bytes, const String &p_filename, int p_index) {
 	Ref<Image> r_image;
 	r_image.instantiate();
-	// Try to import first based on filename.
+	// Sniff the common signatures before handing bytes to the image loaders.
+	// FBX files in the wild embed formats such as PSD; passing those to the
+	// PNG/JPEG drivers only produces driver errors.
+	const bool is_png = p_bytes.size() >= 8 && p_bytes[0] == 0x89 && p_bytes[1] == 'P' && p_bytes[2] == 'N' && p_bytes[3] == 'G';
+	const bool is_jpg = p_bytes.size() >= 3 && p_bytes[0] == 0xFF && p_bytes[1] == 0xD8 && p_bytes[2] == 0xFF;
 	String filename_lower = p_filename.to_lower();
-	if (filename_lower.ends_with(".png")) {
+	// Dispatch by signature where possible; TGA has no magic, so use the
+	// extension as its hint. Mislabeled PNG/JPEG data is still detected.
+	if (is_png) {
 		r_image->load_png_from_buffer(p_bytes);
-	} else if (filename_lower.ends_with(".jpg")) {
+	} else if (is_jpg) {
 		r_image->load_jpg_from_buffer(p_bytes);
 	} else if (filename_lower.ends_with(".tga")) {
 		r_image->load_tga_from_buffer(p_bytes);
 	}
-	// If we didn't pass the above tests, try loading as each option.
-	if (r_image->is_empty()) { // Try PNG first.
-		r_image->load_png_from_buffer(p_bytes);
-	}
-	if (r_image->is_empty()) { // And then JPEG.
-		r_image->load_jpg_from_buffer(p_bytes);
-	}
-	if (r_image->is_empty()) { // And then TGA.
-		r_image->load_jpg_from_buffer(p_bytes);
-	}
 	// If it still can't be loaded, give up and insert an empty image as placeholder.
 	if (r_image->is_empty()) {
-		ERR_PRINT(vformat("FBX: Couldn't load image index '%d'", p_index));
+		WARN_PRINT(vformat("FBX: Couldn't load image index '%d'", p_index));
 	}
 	return r_image;
 }
@@ -1080,14 +1076,19 @@ Error FBXDocument::_parse_images(Ref<FBXState> p_state, const String &p_base_pat
 			memcpy(data.ptrw(), fbx_texture_file.content.data, fbx_texture_file.content.size);
 		} else {
 			String base_dir = p_state->get_base_path();
-			Ref<Texture2D> texture = ResourceLoader::load(_get_texture_path(base_dir, path), "Texture2D");
-			if (texture.is_valid()) {
-				p_state->images.push_back(texture);
-				p_state->source_images.push_back(texture->get_image());
-				continue;
+			const String texture_path = _get_texture_path(base_dir, path);
+			if (!texture_path.is_empty()) {
+				Ref<Texture2D> texture = ResourceLoader::load(texture_path, "Texture2D");
+				if (texture.is_valid()) {
+					p_state->images.push_back(texture);
+					p_state->source_images.push_back(texture->get_image());
+					continue;
+				}
+				// Fallback to loading as byte array.
+				if (FileAccess::exists(texture_path)) {
+					data = FileAccess::get_file_as_bytes(texture_path);
+				}
 			}
-			// Fallback to loading as byte array.
-			data = FileAccess::get_file_as_bytes(path);
 			if (data.is_empty()) {
 				WARN_PRINT(vformat("FBX: Image index '%d' couldn't be loaded from path: %s because there was no data to load. Skipping it.", texture_i, path));
 				p_state->images.push_back(Ref<Texture2D>()); // Placeholder to keep count.
