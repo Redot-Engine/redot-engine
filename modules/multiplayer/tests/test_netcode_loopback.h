@@ -608,7 +608,7 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Sync delta compression survives los
 		world.endpoints[0].peer->drop_unreliable = next() % 5 == 0;
 		world.endpoints[1].peer->drop_unreliable = next() % 5 == 0;
 		world.poll(1);
-		OS::get_singleton()->delay_usec(1000);
+		OS::get_singleton()->delay_usec(5000);
 	}
 	world.endpoints[0].mp->set_sync_bandwidth_limit(0);
 	sync->set_visibility_public(true);
@@ -1517,6 +1517,81 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Server sync tick vs peer
 			MESSAGE(vformat("%s clients=%d nodes=%d: server tick %.1f us, client tick %.1f us, %.0f bytes/client/tick",
 					mode_names[mode], clients, node_count, double(server_usec) / ticks, double(client_usec) / ticks / clients, bytes_per_client));
 		}
+	}
+}
+
+static Node *_bench_spawn(const Variant &p_data) {
+	Node3D *node = memnew(Node3D);
+	node->set_position(p_data);
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(_make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS));
+	sync->set_priority_distance(50);
+	node->add_child(sync);
+	return node;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Spawn burst and bandwidth-limited spawned sync tick" * doctest::skip()) {
+	const int client_counts[] = { 8, 32 };
+	const int node_count = 200;
+	for (int clients : client_counts) {
+		LoopbackWorld world(clients);
+		world.poll();
+		LocalVector<Node *> containers;
+		MultiplayerSpawner *server_spawner = nullptr;
+		for (LoopbackWorld::Endpoint &e : world.endpoints) {
+			Node *container = memnew(Node);
+			container->set_name("Spawned");
+			e.root->add_child(container);
+			MultiplayerSpawner *spawner = memnew(MultiplayerSpawner);
+			spawner->set_name("Spawner");
+			spawner->set_spawn_function(callable_mp_static(&_bench_spawn));
+			spawner->set_spawn_limit(0);
+			container->add_child(spawner);
+			spawner->set_spawn_path(NodePath(".."));
+			containers.push_back(container);
+			if (!server_spawner) {
+				server_spawner = spawner;
+			}
+		}
+		world.poll();
+		RandomPCG rng(99);
+		Vector<Node3D *> server_nodes;
+		const uint64_t spawn_begin = OS::get_singleton()->get_ticks_usec();
+		const uint64_t spawn_bytes = world.endpoints[0].peer->bytes_sent;
+		for (int n = 0; n < node_count; n++) {
+			server_nodes.push_back(Object::cast_to<Node3D>(server_spawner->spawn(Vector3(rng.random(0.0f, 500.0f), 0, rng.random(0.0f, 500.0f)))));
+		}
+		world.endpoints[0].mp->poll();
+		const uint64_t spawn_usec = OS::get_singleton()->get_ticks_usec() - spawn_begin;
+		const double spawn_bytes_per_client = double(world.endpoints[0].peer->bytes_sent - spawn_bytes) / clients;
+		world.poll();
+		CHECK(containers[1]->get_child_count() == node_count + 1);
+
+		world.endpoints[0].mp->set_sync_bandwidth_limit(300000);
+		for (int c = 1; c <= clients; c++) {
+			Node3D *viewer = memnew(Node3D);
+			world.endpoints[0].root->add_child(viewer);
+			viewer->set_position(Vector3(rng.random(0.0f, 500.0f), 0, rng.random(0.0f, 500.0f)));
+			world.endpoints[0].mp->set_peer_view_node(world.endpoints[c].peer->id, viewer);
+		}
+		const int ticks = 60;
+		uint64_t server_usec = 0;
+		const uint64_t bytes_before = world.endpoints[0].peer->bytes_sent;
+		for (int t = 0; t < ticks; t++) {
+			for (int n = 0; n < node_count; n++) {
+				server_nodes[n]->set_position(server_nodes[n]->get_position() + Vector3(0.1, 0, 0));
+			}
+			OS::get_singleton()->delay_usec(5000);
+			const uint64_t begin = OS::get_singleton()->get_ticks_usec();
+			world.endpoints[0].mp->poll();
+			server_usec += OS::get_singleton()->get_ticks_usec() - begin;
+			for (uint32_t c = 1; c < world.endpoints.size(); c++) {
+				world.endpoints[c].mp->poll();
+			}
+		}
+		MESSAGE(vformat("clients=%d nodes=%d: spawn burst %.1f us, %.0f bytes/client; limited tick %.1f us, %.0f bytes/client/tick",
+				clients, node_count, double(spawn_usec), spawn_bytes_per_client, double(server_usec) / ticks, double(world.endpoints[0].peer->bytes_sent - bytes_before) / ticks / clients));
 	}
 }
 

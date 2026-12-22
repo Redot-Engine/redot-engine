@@ -117,7 +117,7 @@ private:
 		HashMap<uint32_t, ObjectID> recv_sync_ids;
 		HashMap<uint32_t, ObjectID> recv_nodes;
 		uint16_t last_sent_sync = 0;
-		HashMap<ObjectID, float> sync_pending;
+		LocalVector<float> sync_pending; ///< Accumulated priority, indexed by replication slot. Negative when nothing is pending.
 		double sync_tokens = 0;
 		uint64_t sync_budget_usec = 0;
 
@@ -136,7 +136,9 @@ private:
 	struct RankedSync {
 		float priority = 0;
 		ObjectID oid;
-		bool operator<(const RankedSync &p_other) const { return priority > p_other.priority; }
+	};
+	struct RankedSyncLower {
+		bool operator()(const RankedSync &p_a, const RankedSync &p_b) const { return p_a.priority < p_b.priority; }
 	};
 
 	struct EncodedState {
@@ -197,7 +199,6 @@ private:
 	PackedByteArray packet_cache;
 	uint64_t network_tick = 0;
 	LocalVector<ObjectID> sync_scratch;
-	LocalVector<ObjectID> sync_order_scratch;
 	LocalVector<RankedSync> ranked_scratch;
 	int sync_bandwidth_limit = 0;
 	bool sync_delta_compression = false;
@@ -235,13 +236,14 @@ private:
 	static int _encode_varint(uint32_t p_value, uint8_t *p_buffer);
 	static int _decode_varint(const uint8_t *p_buffer, int p_len, uint32_t &r_value);
 	SentRecord &_begin_sent_record(PeerInfo &p_info);
+	void _clear_sync_pending(PeerInfo &p_info, uint32_t p_slot);
 	void _forget_sync_baseline(PeerInfo &p_info, uint32_t p_slot);
 	int _write_sync_delta(const EncodedState &p_state, const StateSnapshot &p_base, uint8_t p_age);
 	void _record_received_sync(int p_from, uint16_t p_seq);
 	void _apply_sync_ack(PeerInfo &p_info, uint16_t p_seq);
 	Error _on_sync_ack(int p_from, const uint8_t *p_buffer, int p_buffer_len);
 	void _send_sync_acks();
-	const LocalVector<ObjectID> &_prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
+	void _prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
 	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len);
 	Error _make_despawn_packet(Node *p_node, int &r_len);
 	Error _send_raw(const uint8_t *p_buffer, int p_size, int p_peer, bool p_reliable);

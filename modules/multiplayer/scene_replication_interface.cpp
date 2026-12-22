@@ -386,7 +386,7 @@ Error SceneReplicationInterface::on_replication_stop(Object *p_obj, Variant p_co
 	for (KeyValue<int, PeerInfo> &E : peers_info) {
 		E.value.sync_nodes.erase(sid);
 		E.value.last_watch_usecs.erase(sid);
-		E.value.sync_pending.erase(sid);
+		_clear_sync_pending(E.value, slot);
 		_forget_sync_baseline(E.value, slot);
 		const ObjectID *recv_sid = sync->get_net_id() ? E.value.recv_sync_ids.getptr(sync->get_net_id()) : nullptr;
 		if (recv_sid && *recv_sid == sid) {
@@ -623,7 +623,7 @@ Error SceneReplicationInterface::_update_sync_visibility(int p_peer, Multiplayer
 			} else {
 				E.value.sync_nodes.erase(sid);
 				E.value.last_watch_usecs.erase(sid);
-				E.value.sync_pending.erase(sid);
+				_clear_sync_pending(E.value, p_sync->get_replication_slot());
 				_forget_sync_baseline(E.value, p_sync->get_replication_slot());
 			}
 		}
@@ -638,7 +638,7 @@ Error SceneReplicationInterface::_update_sync_visibility(int p_peer, Multiplayer
 		} else {
 			peers_info[p_peer].sync_nodes.erase(sid);
 			peers_info[p_peer].last_watch_usecs.erase(sid);
-			peers_info[p_peer].sync_pending.erase(sid);
+			_clear_sync_pending(peers_info[p_peer], p_sync->get_replication_slot());
 			_forget_sync_baseline(peers_info[p_peer], p_sync->get_replication_slot());
 		}
 		return OK;
@@ -1198,7 +1198,7 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_s
 	return &es;
 }
 
-const LocalVector<ObjectID> &SceneReplicationInterface::_prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec) {
+void SceneReplicationInterface::_prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec) {
 	const double cap = MAX(sync_bandwidth_limit * 0.1, (double)sync_mtu);
 	if (p_info.sync_budget_usec != 0 && p_usec > p_info.sync_budget_usec) {
 		p_info.sync_tokens = MIN(p_info.sync_tokens + sync_bandwidth_limit * (p_usec - p_info.sync_budget_usec) / 1000000.0, cap);
@@ -1219,7 +1219,18 @@ const LocalVector<ObjectID> &SceneReplicationInterface::_prioritize_syncs(int p_
 		if (!sync || !sync->get_replication_config_ptr() || !_has_authority(sync)) {
 			continue;
 		}
-		float *pending = p_info.sync_pending.getptr(oid);
+		const uint32_t slot = sync->get_replication_slot();
+		if (slot == UINT32_MAX) {
+			continue;
+		}
+		if (slot >= p_info.sync_pending.size()) {
+			const uint32_t old_size = p_info.sync_pending.size();
+			p_info.sync_pending.resize(slot + 1);
+			for (uint32_t i = old_size; i <= slot; i++) {
+				p_info.sync_pending[i] = -1;
+			}
+		}
+		float &pending = p_info.sync_pending[slot];
 		if (sync->update_outbound_sync_time(p_usec)) {
 			float priority = sync->get_replication_priority();
 			const real_t falloff = sync->get_priority_distance();
@@ -1240,29 +1251,25 @@ const LocalVector<ObjectID> &SceneReplicationInterface::_prioritize_syncs(int p_
 					priority *= falloff / (falloff + dist);
 				}
 			}
-			if (pending) {
-				*pending += priority;
-			} else {
-				pending = &p_info.sync_pending.insert(oid, priority)->value;
-			}
+			pending = pending < 0 ? priority : pending + priority;
 		}
-		if (pending) {
-			ranked_scratch.push_back({ *pending, oid });
+		if (pending >= 0) {
+			ranked_scratch.push_back({ pending, oid });
 		}
 	}
-	ranked_scratch.sort();
-	sync_order_scratch.clear();
-	for (const RankedSync &r : ranked_scratch) {
-		sync_order_scratch.push_back(r.oid);
-	}
-	return sync_order_scratch;
+	// Heap with the highest priority on top, popped only while the budget lasts.
+	SortArray<RankedSync, RankedSyncLower>().make_heap(0, ranked_scratch.size(), ranked_scratch.ptr());
 }
 
 void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint16_t p_sync_net_time, uint64_t p_usec) {
 	PeerInfo *info = peers_info.getptr(p_peer);
 	ERR_FAIL_NULL(info);
 	const bool limited = sync_bandwidth_limit > 0;
-	const LocalVector<ObjectID> &order = limited ? _prioritize_syncs(p_peer, *info, p_synchronizers, p_usec) : p_synchronizers;
+	int64_t heap_end = 0;
+	if (limited) {
+		_prioritize_syncs(p_peer, *info, p_synchronizers, p_usec);
+		heap_end = ranked_scratch.size();
+	}
 	const bool use_delta = sync_delta_compression;
 	const uint32_t tick = uint32_t(network_tick);
 	MAKE_ROOM(/* header */ 13 + /* element */ 4 + 4 + 6 + sync_mtu);
@@ -1282,9 +1289,19 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 	const int header_size = ofs;
 	// Can only send updates for already notified nodes.
 	// This is a lazy implementation, we could optimize much more here with by grouping by replication config.
-	for (const ObjectID &oid : order) {
-		if (limited && info->sync_tokens <= 0) {
-			break;
+	for (uint32_t next = 0;; next++) {
+		ObjectID oid;
+		if (limited) {
+			if (heap_end == 0 || info->sync_tokens <= 0) {
+				break;
+			}
+			SortArray<RankedSync, RankedSyncLower>().pop_heap(0, heap_end, ranked_scratch.ptr());
+			oid = ranked_scratch[--heap_end].oid;
+		} else {
+			if (next >= p_synchronizers.size()) {
+				break;
+			}
+			oid = p_synchronizers[next];
 		}
 		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(oid);
 		ERR_CONTINUE(!sync || !sync->get_replication_config_ptr() || !_has_authority(sync));
@@ -1350,7 +1367,7 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 		}
 		if (limited) {
 			info->sync_tokens -= ofs - entry_start;
-			info->sync_pending.erase(oid);
+			_clear_sync_pending(*info, slot);
 		}
 #ifdef DEBUG_ENABLED
 		_profile_node_data("sync_out", oid, size);
@@ -1420,6 +1437,12 @@ int SceneReplicationInterface::_write_sync_delta(const EncodedState &p_state, co
 		pos += len;
 	}
 	return pos;
+}
+
+void SceneReplicationInterface::_clear_sync_pending(PeerInfo &p_info, uint32_t p_slot) {
+	if (p_slot < p_info.sync_pending.size()) {
+		p_info.sync_pending[p_slot] = -1;
+	}
 }
 
 void SceneReplicationInterface::_forget_sync_baseline(PeerInfo &p_info, uint32_t p_slot) {
