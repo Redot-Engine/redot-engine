@@ -133,6 +133,7 @@ private:
 	real_t priority_distance = 0;
 	HashSet<int> relevant_peers;
 	HashSet<int> fast_relevant_peers;
+	HashSet<int> fast_relevancy_dirty;
 	bool fast_relevancy_synced = false;
 	bool relevancy_frozen = false;
 
@@ -252,7 +253,18 @@ public:
 	HashSet<int> &get_fast_relevant_peers() { return fast_relevant_peers; }
 	HashSet<int> &get_relevant_peers() { return relevant_peers; }
 	bool is_fast_relevancy_synced() const { return fast_relevancy_synced; }
-	void set_fast_relevancy_synced(bool p_synced) { fast_relevancy_synced = p_synced; }
+	void set_fast_relevancy_synced(bool p_synced) {
+		fast_relevancy_synced = p_synced;
+		fast_relevancy_dirty.clear();
+	}
+	void invalidate_fast_relevancy(int p_peer) {
+		if (p_peer > 0 && fast_relevancy_synced) {
+			fast_relevancy_dirty.insert(p_peer);
+		} else {
+			set_fast_relevancy_synced(false);
+		}
+	}
+	HashSet<int> &get_fast_relevancy_dirty() { return fast_relevancy_dirty; }
 	bool is_relevancy_frozen() const { return relevancy_frozen; }
 	void set_relevancy_frozen(bool p_frozen) { relevancy_frozen = p_frozen; }
 	bool is_visible_to(int p_peer);

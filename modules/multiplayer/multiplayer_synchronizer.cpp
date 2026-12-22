@@ -306,7 +306,7 @@ void MultiplayerSynchronizer::reset() {
 	watchers.clear();
 	relevant_peers.clear();
 	fast_relevant_peers.clear();
-	fast_relevancy_synced = false;
+	set_fast_relevancy_synced(false);
 	reset_interpolation();
 	clear_lag_history();
 	clear_inputs();
@@ -877,7 +877,7 @@ void MultiplayerSynchronizer::set_relevancy_radius(real_t p_radius) {
 	relevancy_radius = p_radius;
 	relevant_peers.clear();
 	fast_relevant_peers.clear();
-	fast_relevancy_synced = false;
+	set_fast_relevancy_synced(false);
 	_update_process();
 }
 

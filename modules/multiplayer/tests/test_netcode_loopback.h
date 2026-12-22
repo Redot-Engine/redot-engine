@@ -2057,6 +2057,69 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Predicted spawns are adopted by the
 	CHECK(containers[1]->get_child_count() == 2);
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy stays correct for peers that join later") {
+	LoopbackWorld world(1);
+	world.poll();
+	auto add_containers = [](Node *p_root) {
+		Node *container = memnew(Node);
+		container->set_name("Spawned");
+		p_root->add_child(container);
+		MultiplayerSpawner *spawner = memnew(MultiplayerSpawner);
+		spawner->set_name("Spawner");
+		spawner->set_spawn_function(callable_mp_static(&_test_spawn_relevant));
+		container->add_child(spawner);
+		spawner->set_spawn_path(NodePath(".."));
+		return container;
+	};
+	Node *server_container = add_containers(world.endpoints[0].root);
+	Node *first_container = add_containers(world.endpoints[1].root);
+	Node3D *near_view = memnew(Node3D);
+	world.endpoints[0].root->add_child(near_view);
+	world.endpoints[0].mp->set_peer_view_node(world.endpoints[1].peer->id, near_view);
+	world.poll();
+	MultiplayerSpawner *spawner = Object::cast_to<MultiplayerSpawner>(server_container->get_node(NodePath("Spawner")));
+	Node3D *spawned = Object::cast_to<Node3D>(spawner->spawn(0));
+	REQUIRE(spawned);
+	MultiplayerSynchronizer *sync = _sync_of(spawned);
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	REQUIRE(first_container->get_child_count() == 2);
+	REQUIRE(sync->is_fast_relevancy_synced());
+
+	LoopbackWorld::Endpoint late;
+	late.root = memnew(Node);
+	late.root->set_name("Net2");
+	SceneTree::get_singleton()->get_root()->add_child(late.root);
+	late.mp.instantiate();
+	late.peer.instantiate();
+	late.peer->id = 1002;
+	late.mp->set_multiplayer_peer(late.peer);
+	SceneTree::get_singleton()->set_multiplayer(late.mp, late.root->get_path());
+	world.endpoints.push_back(late);
+	Node *late_container = add_containers(late.root);
+	Node3D *far_view = memnew(Node3D);
+	far_view->set_position(Vector3(100, 0, 0));
+	world.endpoints[0].root->add_child(far_view);
+	LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), late.peer.ptr());
+	world.endpoints[0].mp->set_peer_view_node(1002, far_view);
+	world.poll();
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	CHECK(sync->is_fast_relevancy_synced());
+	CHECK(late_container->get_child_count() == 1);
+	CHECK(first_container->get_child_count() == 2);
+
+	far_view->set_position(Vector3(2, 0, 0));
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	CHECK(late_container->get_child_count() == 2);
+	near_view->set_position(Vector3(100, 0, 0));
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	CHECK(first_container->get_child_count() == 1);
+	CHECK(late_container->get_child_count() == 2);
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Relevancy update cost vs peers and nodes" * doctest::skip()) {
 	const int client_counts[] = { 8, 32, 64 };
 	const int node_count = 1000;

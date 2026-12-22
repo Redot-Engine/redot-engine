@@ -550,6 +550,19 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 			relevancy_changed.push_back(p);
 		}
 	}
+	// Peers whose visibility was updated elsewhere since the last pass.
+	HashSet<int> &dirty = p_sync->get_fast_relevancy_dirty();
+	for (const int p : dirty) {
+		if (relevancy_desired.has(p)) {
+			relevant.insert(p);
+		} else {
+			relevant.erase(p);
+		}
+		if (relevancy_changed.find(p) < 0) {
+			relevancy_changed.push_back(p);
+		}
+	}
+	dirty.clear();
 
 	HashSet<int> &live = p_sync->get_relevant_peers();
 	for (const int p : relevancy_changed) {
@@ -634,7 +647,7 @@ Error SceneReplicationInterface::_update_sync_visibility(int p_peer, Multiplayer
 	}
 
 	if (!p_sync->is_relevancy_frozen()) {
-		p_sync->set_fast_relevancy_synced(false);
+		p_sync->invalidate_fast_relevancy(p_peer);
 	}
 	const ObjectID &sid = p_sync->get_instance_id();
 	bool is_visible = p_sync->is_visible_to(p_peer);
@@ -681,7 +694,7 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 	ERR_FAIL_NULL_V(spawner, ERR_BUG);
 	ERR_FAIL_COND_V(!_has_authority(spawner), ERR_BUG);
 	ERR_FAIL_COND_V(!tracked_nodes.has(p_oid), ERR_BUG);
-	const HashSet<ObjectID> synchronizers = tracked_nodes[p_oid].synchronizers;
+	const HashSet<ObjectID> &synchronizers = tnode->synchronizers;
 	bool is_visible = true;
 	for (const ObjectID &sid : synchronizers) {
 		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(sid);
@@ -690,7 +703,7 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 			continue;
 		}
 		if (!sync->is_relevancy_frozen()) {
-			sync->set_fast_relevancy_synced(false);
+			sync->invalidate_fast_relevancy(p_peer);
 		}
 		// Spawn visibility is composed using OR when multiple synchronizers are present.
 		if (sync->is_visible_to(p_peer)) {
