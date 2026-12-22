@@ -154,7 +154,7 @@
 			If [code]true[/code], the MultiplayerAPI's [member MultiplayerAPI.multiplayer_peer] refuses new incoming connections.
 		</member>
 		<member name="relay_bandwidth_limit" type="int" setter="set_relay_bandwidth_limit" getter="get_relay_bandwidth_limit" default="4194304">
-			The maximum number of bytes per second the server relays on behalf of each peer, counted once per recipient. A packet sent to every peer costs its size multiplied by the number of recipients. Packets over the limit are dropped. Set to [code]0[/code] to disable the limit. Only used when [member server_relay] is enabled.
+			The maximum number of bytes per second the server relays on behalf of each peer, counted once per recipient. A packet sent to every peer costs its size multiplied by the number of recipients, and every packet is charged an extra 32 bytes for transport overhead and at least one recipient. Packets over the limit are dropped. Set to [code]0[/code] to disable the limit. Only used when [member server_relay] is enabled.
 		</member>
 		<member name="root_path" type="NodePath" setter="set_root_path" getter="get_root_path" default="NodePath(&quot;&quot;)">
 			The root path to use for RPCs and replication. Instead of an absolute path, a relative path will be used to find the node upon which the RPC should be executed.

@@ -1378,7 +1378,7 @@ uint64_t MultiplayerSynchronizer::get_delta_indexes(uint64_t p_cur_usec, uint64_
 
 	uint64_t indexes = 0;
 	const Watcher *ptr = watchers.size() ? watchers.ptr() : nullptr;
-	for (int i = 0; i < watchers.size(); i++) {
+	for (int i = 0; i < watchers.size() && i < 64; i++) {
 		if (ptr[i].last_change_usec > p_last_usec) {
 			indexes |= 1ULL << i;
 		}
@@ -1389,7 +1389,7 @@ uint64_t MultiplayerSynchronizer::get_delta_indexes(uint64_t p_cur_usec, uint64_
 List<Variant> MultiplayerSynchronizer::get_delta_state(uint64_t p_cur_usec, uint64_t p_last_usec, uint64_t &r_indexes) {
 	r_indexes = get_delta_indexes(p_cur_usec, p_last_usec);
 	List<Variant> out;
-	for (int i = 0; i < watchers.size(); i++) {
+	for (int i = 0; i < watchers.size() && i < 64; i++) {
 		if (r_indexes & (1ULL << i)) {
 			out.push_back(watchers[i].value);
 		}
@@ -1403,6 +1403,9 @@ List<NodePath> MultiplayerSynchronizer::get_delta_properties(uint64_t p_indexes)
 	const List<NodePath> &watch_props = replication_config->get_watch_properties();
 	int idx = 0;
 	for (const NodePath &prop : watch_props) {
+		if (idx >= 64) {
+			break;
+		}
 		if ((p_indexes & (1ULL << idx++)) == 0) {
 			continue;
 		}

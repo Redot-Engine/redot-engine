@@ -1168,6 +1168,22 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Relay bandwidth limit drops excess 
 		received += targets[2]->has_meta(vformat("j%d", i)) ? 1 : 0;
 	}
 	CHECK(received == 5);
+
+	world.endpoints[0].mp->set_relay_bandwidth_limit(1000);
+	world.poll();
+	uint8_t flood[SceneMultiplayer::SYS_CMD_SIZE + 1] = {};
+	flood[0] = SceneMultiplayer::NETWORK_COMMAND_SYS;
+	flood[1] = SceneMultiplayer::SYS_COMMAND_RELAY;
+	encode_uint32(9999, &flood[2]);
+	world.endpoints[1].peer->set_target_peer(1);
+	for (int i = 0; i < 40; i++) {
+		world.endpoints[1].peer->put_packet(flood, sizeof(flood));
+	}
+	ERR_PRINT_OFF;
+	targets[1]->rpc_id(other, "set_meta", "after_flood", 1);
+	world.poll();
+	ERR_PRINT_ON;
+	CHECK_FALSE_MESSAGE(targets[2]->has_meta("after_flood"), "Relay packets to missing peers must count against the budget.");
 }
 
 static int test_spawn_calls = 0;

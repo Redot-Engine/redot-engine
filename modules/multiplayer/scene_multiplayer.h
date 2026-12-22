@@ -124,6 +124,7 @@ private:
 	};
 
 	static constexpr uint32_t MAX_AUTH_PACKETS = 256;
+	static constexpr int RELAY_PACKET_OVERHEAD = 32;
 
 	Ref<MultiplayerPeer> multiplayer_peer;
 	MultiplayerPeer::ConnectionStatus last_connection_status = MultiplayerPeer::CONNECTION_DISCONNECTED;
