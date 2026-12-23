@@ -243,6 +243,7 @@ Patches:
 
 - `0001-godot-socket.patch` (GH-7985)
 - `0002-sent-reliable-index.patch` (hash index for acknowledging sent reliable commands)
+- `0003-jitter-tolerant-throttle-and-backoff.patch` (throttle ignores plain jitter, retransmission backoff is capped)
 
 Important: Building against a system wide ENet is possible, but will limit its
 functionality to IPv4 only and no DTLS. We recommend against it.

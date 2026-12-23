@@ -1363,7 +1363,7 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
 
        if (peer -> earliestTimeout != 0 &&
              (ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMaximum ||
-               ((1 << (outgoingCommand -> sendAttempts - 1)) >= peer -> timeoutLimit &&
+               ((outgoingCommand -> sendAttempts > 31 || (1u << (outgoingCommand -> sendAttempts - 1)) >= peer -> timeoutLimit) &&
                  ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMinimum)))
        {
           enet_protocol_notify_disconnect (host, peer, event);
@@ -1373,7 +1373,12 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
 
        ++ peer -> packetsLost;
 
-       outgoingCommand -> roundTripTimeout *= 2;
+       /* Back off, but not past twice the current retransmission timeout, so a few
+          consecutive losses on a high latency link don't stall the channel for seconds. */
+       {
+          enet_uint32 backoffLimit = ENET_MAX (2 * (peer -> roundTripTime + 4 * peer -> roundTripTimeVariance), 500);
+          outgoingCommand -> roundTripTimeout = ENET_MIN (outgoingCommand -> roundTripTimeout * 2, ENET_MAX (backoffLimit, outgoingCommand -> roundTripTimeout));
+       }
 
        enet_peer_unindex_sent_reliable_command (peer, outgoingCommand);
 

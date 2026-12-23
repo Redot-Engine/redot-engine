@@ -1,0 +1,51 @@
+diff --git a/thirdparty/enet/peer.c b/thirdparty/enet/peer.c
+index eded191dc8..6c7fc2b265 100644
+--- a/thirdparty/enet/peer.c
++++ b/thirdparty/enet/peer.c
+@@ -66,7 +66,9 @@ enet_peer_throttle (ENetPeer * peer, enet_uint32 rtt)
+         peer -> packetThrottle = peer -> packetThrottleLimit;
+     }
+     else
+-    if (rtt <= peer -> lastRoundTripTime)
++    /* Judge the smoothed round trip time against the epoch baseline: single samples on a
++       jittery link sit far above the epoch minimum, but only queueing raises the average. */
++    if (rtt <= peer -> lastRoundTripTime || peer -> roundTripTime <= peer -> lastRoundTripTime + peer -> lastRoundTripTimeVariance)
+     {
+         peer -> packetThrottle += peer -> packetThrottleAcceleration;
+ 
+@@ -76,7 +78,7 @@ enet_peer_throttle (ENetPeer * peer, enet_uint32 rtt)
+         return 1;
+     }
+     else
+-    if (rtt > peer -> lastRoundTripTime + 2 * peer -> lastRoundTripTimeVariance)
++    if (peer -> roundTripTime > peer -> lastRoundTripTime + 2 * peer -> lastRoundTripTimeVariance)
+     {
+         if (peer -> packetThrottle > peer -> packetThrottleDeceleration)
+           peer -> packetThrottle -= peer -> packetThrottleDeceleration;
+diff --git a/thirdparty/enet/protocol.c b/thirdparty/enet/protocol.c
+index b3c9ae5696..6b2a1e04b2 100644
+--- a/thirdparty/enet/protocol.c
++++ b/thirdparty/enet/protocol.c
+@@ -1363,7 +1363,7 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
+ 
+        if (peer -> earliestTimeout != 0 &&
+              (ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMaximum ||
+-               ((1 << (outgoingCommand -> sendAttempts - 1)) >= peer -> timeoutLimit &&
++               ((outgoingCommand -> sendAttempts > 31 || (1u << (outgoingCommand -> sendAttempts - 1)) >= peer -> timeoutLimit) &&
+                  ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMinimum)))
+        {
+           enet_protocol_notify_disconnect (host, peer, event);
+@@ -1373,7 +1373,12 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
+ 
+        ++ peer -> packetsLost;
+ 
+-       outgoingCommand -> roundTripTimeout *= 2;
++       /* Back off, but not past twice the current retransmission timeout, so a few
++          consecutive losses on a high latency link don't stall the channel for seconds. */
++       {
++          enet_uint32 backoffLimit = ENET_MAX (2 * (peer -> roundTripTime + 4 * peer -> roundTripTimeVariance), 500);
++          outgoingCommand -> roundTripTimeout = ENET_MIN (outgoingCommand -> roundTripTimeout * 2, ENET_MAX (backoffLimit, outgoingCommand -> roundTripTimeout));
++       }
+ 
+        enet_peer_unindex_sent_reliable_command (peer, outgoingCommand);
+ 

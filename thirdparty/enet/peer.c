@@ -66,7 +66,9 @@ enet_peer_throttle (ENetPeer * peer, enet_uint32 rtt)
         peer -> packetThrottle = peer -> packetThrottleLimit;
     }
     else
-    if (rtt <= peer -> lastRoundTripTime)
+    /* Judge the smoothed round trip time against the epoch baseline: single samples on a
+       jittery link sit far above the epoch minimum, but only queueing raises the average. */
+    if (rtt <= peer -> lastRoundTripTime || peer -> roundTripTime <= peer -> lastRoundTripTime + peer -> lastRoundTripTimeVariance)
     {
         peer -> packetThrottle += peer -> packetThrottleAcceleration;
 
@@ -76,7 +78,7 @@ enet_peer_throttle (ENetPeer * peer, enet_uint32 rtt)
         return 1;
     }
     else
-    if (rtt > peer -> lastRoundTripTime + 2 * peer -> lastRoundTripTimeVariance)
+    if (peer -> roundTripTime > peer -> lastRoundTripTime + 2 * peer -> lastRoundTripTimeVariance)
     {
         if (peer -> packetThrottle > peer -> packetThrottleDeceleration)
           peer -> packetThrottle -= peer -> packetThrottleDeceleration;
