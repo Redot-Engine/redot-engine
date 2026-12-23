@@ -197,7 +197,7 @@ private:
 	NodePath root_path;
 	bool allow_object_decoding = false;
 	bool server_relay = true;
-	int relay_bandwidth_limit = 4194304;
+	int relay_bandwidth_limit = 0;
 	HashMap<int, RelayBudget> relay_budgets;
 
 	struct SimulatedPacket {
@@ -220,7 +220,7 @@ private:
 	bool _handle_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
 	Ref<StreamPeerBuffer> relay_buffer;
 
-	bool _consume_relay_budget(int p_from, int p_bytes);
+	bool _consume_relay_budget(int p_from, int64_t p_bytes);
 
 	Ref<SceneCacheInterface> cache;
 	Ref<SceneReplicationInterface> replicator;

@@ -320,6 +320,11 @@ Error ENetConnection::dtls_client_setup(const String &p_hostname, const Ref<TLSO
 // A connection request from the address of a live peer means that peer's socket is gone and the
 // address was reused. Its traffic would otherwise reach the new connection, since data packets only
 // carry a 2-bit session ID, so drop it before the new connection is set up.
+void ENetConnection::set_replace_stale_peers(bool p_enabled) {
+	ERR_FAIL_NULL_MSG(host, "The ENetConnection instance isn't currently active.");
+	host->intercept = p_enabled ? &ENetConnection::_intercept : nullptr;
+}
+
 int ENetConnection::_intercept(ENetHost *p_host, ENetEvent *p_event) {
 	const size_t min_header = offsetof(ENetProtocolHeader, sentTime);
 	if (p_host->receivedDataLength < min_header) {
@@ -363,7 +368,12 @@ int ENetConnection::_intercept(ENetHost *p_host, ENetEvent *p_event) {
 		if (peer->state == ENET_PEER_STATE_DISCONNECTED || peer->state == ENET_PEER_STATE_CONNECTING) {
 			continue;
 		}
-		if (!enet_host_equal(peer->address.host, p_host->receivedAddress.host) || peer->address.port != p_host->receivedAddress.port) {
+#ifdef GODOT_ENET
+		const bool same_host = enet_host_equal(peer->address.host, p_host->receivedAddress.host);
+#else
+		const bool same_host = peer->address.host == p_host->receivedAddress.host;
+#endif
+		if (!same_host || peer->address.port != p_host->receivedAddress.port) {
 			continue;
 		}
 		if (peer->connectID == connect.connectID) {
@@ -392,7 +402,6 @@ Error ENetConnection::_create(ENetAddress *p_address, int p_max_peers, int p_max
 			p_out_bandwidth /* limit outgoing bandwidth if > 0 */);
 
 	ERR_FAIL_NULL_V_MSG(host, ERR_CANT_CREATE, "Couldn't create an ENet host.");
-	host->intercept = &ENetConnection::_intercept;
 	// Servers receive from every peer between two polls, so scale the socket buffers with the peer count.
 	const int buffer_size = CLAMP(p_max_peers * 8192, ENET_HOST_RECEIVE_BUFFER_SIZE, 8 * 1024 * 1024);
 	if (buffer_size > ENET_HOST_RECEIVE_BUFFER_SIZE) {

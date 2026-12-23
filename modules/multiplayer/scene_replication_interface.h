@@ -175,6 +175,11 @@ private:
 		real_t cell = 0;
 		uint32_t peer_count = 0;
 		bool dirty = true;
+		HashMap<int, int> peer_layers; ///< -1 without a view node, -2 when it is outside the grid.
+		// Peers that changed layer, so synchronizers re-evaluate them. moved[i] is epoch moved_base + i + 1.
+		LocalVector<int> moved;
+		uint32_t moved_base = 0;
+		uint32_t epoch = 0;
 	};
 	RelevancyGrid relevancy_grid;
 	HashSet<int> relevancy_desired;

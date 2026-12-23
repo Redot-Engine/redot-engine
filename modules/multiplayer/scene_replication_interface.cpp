@@ -43,6 +43,7 @@
 #include "core/debugger/engine_debugger.h"
 #include "core/io/marshalls.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/variant/struct.h"
 #include "scene/2d/node_2d.h"
 #include "scene/main/node.h"
 #ifndef _3D_DISABLED
@@ -86,9 +87,65 @@ static bool _is_finite_value(const Variant &p_value, int p_depth = 0) {
 			return AABB(p_value).is_finite();
 		case Variant::PLANE:
 			return Plane(p_value).is_finite();
+		case Variant::COLOR: {
+			const Color c = p_value;
+			return Math::is_finite(c.r) && Math::is_finite(c.g) && Math::is_finite(c.b) && Math::is_finite(c.a);
+		}
+		case Variant::PACKED_FLOAT32_ARRAY: {
+			for (const float f : PackedFloat32Array(p_value)) {
+				if (!Math::is_finite(f)) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case Variant::PACKED_FLOAT64_ARRAY: {
+			for (const double f : PackedFloat64Array(p_value)) {
+				if (!Math::is_finite(f)) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case Variant::PACKED_VECTOR2_ARRAY: {
+			for (const Vector2 &v : PackedVector2Array(p_value)) {
+				if (!v.is_finite()) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case Variant::PACKED_VECTOR3_ARRAY: {
+			for (const Vector3 &v : PackedVector3Array(p_value)) {
+				if (!v.is_finite()) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case Variant::PACKED_VECTOR4_ARRAY: {
+			for (const Vector4 &v : PackedVector4Array(p_value)) {
+				if (!v.is_finite()) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case Variant::STRUCT: {
+			if (p_depth >= 16) {
+				return false;
+			}
+			const Struct s = p_value;
+			for (int i = 0; i < s.get_field_count(); i++) {
+				if (!_is_finite_value(s.get_member(i), p_depth + 1)) {
+					return false;
+				}
+			}
+			return true;
+		}
 		case Variant::ARRAY: {
-			if (p_depth >= 4) {
-				return true;
+			if (p_depth >= 16) {
+				return false;
 			}
 			const Array arr = p_value;
 			for (const Variant &v : arr) {
@@ -99,8 +156,8 @@ static bool _is_finite_value(const Variant &p_value, int p_depth = 0) {
 			return true;
 		}
 		case Variant::DICTIONARY: {
-			if (p_depth >= 4) {
-				return true;
+			if (p_depth >= 16) {
+				return false;
 			}
 			const Dictionary dict = p_value;
 			for (const KeyValue<Variant, Variant> &kv : dict) {
@@ -588,12 +645,19 @@ void SceneReplicationInterface::_visibility_changed(int p_peer, ObjectID p_sid) 
 	_update_sync_visibility(p_peer, sync);
 }
 
+// Cell coordinates must fit in an int with room for the neighbor cells around them.
+static bool _fits_relevancy_grid(const Vector3 &p_pos, real_t p_cell) {
+	const real_t limit = p_cell * real_t(1 << 30);
+	return p_pos.is_finite() && Math::abs(p_pos.x) < limit && Math::abs(p_pos.y) < limit && Math::abs(p_pos.z) < limit;
+}
+
 void SceneReplicationInterface::_rebuild_relevancy_grid() {
 	for (RelevancyGrid::Layer &layer : relevancy_grid.layers) {
 		layer.cells.clear();
 		layer.always.clear();
 	}
 	const real_t cell = relevancy_grid.cell;
+	HashMap<int, int> layers;
 	for (const KeyValue<int, PeerInfo> &E : peers_info) {
 		Node *viewer = multiplayer->get_peer_view_node(E.key);
 		int layer = -1;
@@ -614,11 +678,25 @@ void SceneReplicationInterface::_rebuild_relevancy_grid() {
 				relevancy_grid.layers[i].always.insert(E.key);
 			}
 		}
+		if (layer >= 0 && !_fits_relevancy_grid(pos, cell)) {
+			layer = -2; // Sees nothing on its own layer.
+		}
 		if (layer >= 0) {
 			const Vector3i key(Math::floor(pos.x / cell), Math::floor(pos.y / cell), Math::floor(pos.z / cell));
 			relevancy_grid.layers[layer].cells[key].push_back({ E.key, pos });
 		}
+		const int *old_layer = relevancy_grid.peer_layers.getptr(E.key);
+		if (old_layer && *old_layer != layer) {
+			if (relevancy_grid.moved.size() >= 1024) {
+				relevancy_grid.moved.clear();
+				relevancy_grid.moved_base = relevancy_grid.epoch;
+			}
+			relevancy_grid.moved.push_back(E.key);
+			relevancy_grid.epoch++;
+		}
+		layers.insert(E.key, layer);
 	}
+	relevancy_grid.peer_layers = std::move(layers);
 	relevancy_grid.peer_count = peers_info.size();
 	relevancy_grid.dirty = false;
 }
@@ -662,6 +740,9 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 	const real_t radius_sq = radius * radius;
 	const real_t reach_sq = reach * reach;
 	const real_t reach_z = layer ? reach : 0;
+	if (!_fits_relevancy_grid(pos, cell)) {
+		return false;
+	}
 	const Vector3i lo(Math::floor((pos.x - reach) / cell), Math::floor((pos.y - reach) / cell), Math::floor((pos.z - reach_z) / cell));
 	const Vector3i hi(Math::floor((pos.x + reach) / cell), Math::floor((pos.y + reach) / cell), Math::floor((pos.z + reach_z) / cell));
 	for (int x = lo.x; x <= hi.x; x++) {
@@ -685,6 +766,17 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 	const ObjectID oid = root->get_instance_id();
 	relevancy_changed.clear();
 	HashSet<int> &dirty = p_sync->get_fast_relevancy_dirty();
+	const uint32_t seen = p_sync->get_fast_relevancy_epoch();
+	if (seen != relevancy_grid.epoch) {
+		if (seen < relevancy_grid.moved_base) {
+			p_sync->set_fast_relevancy_synced(false);
+		} else {
+			for (uint32_t e = seen; e < relevancy_grid.epoch; e++) {
+				dirty.insert(relevancy_grid.moved[e - relevancy_grid.moved_base]);
+			}
+		}
+		p_sync->set_fast_relevancy_epoch(relevancy_grid.epoch);
+	}
 	bool unchanged = p_sync->is_fast_relevancy_synced() && dirty.is_empty() && relevancy_desired_list.size() == relevant.size();
 	for (uint32_t i = 0; unchanged && i < relevancy_desired_list.size(); i++) {
 		unchanged = relevant.has(relevancy_desired_list[i]);
@@ -1807,8 +1899,9 @@ void SceneReplicationInterface::_clear_sync_pending(PeerInfo &p_info, uint32_t p
 }
 
 void SceneReplicationInterface::_forget_sync_baseline(PeerInfo &p_info, uint32_t p_slot) {
+	// Sized up so the epoch bump also invalidates acks for full states sent before any baseline existed.
 	if (p_slot >= p_info.baselines.size()) {
-		return;
+		p_info.baselines.resize(p_slot + 1);
 	}
 	SyncBaseline &b = p_info.baselines[p_slot];
 	b.has_ack = false;
@@ -1827,8 +1920,7 @@ void SceneReplicationInterface::_record_received_sync(int p_from, uint16_t p_seq
 	} else {
 		const int diff = int16_t(p_seq - info->ack_latest);
 		if (diff > 0) {
-			const uint64_t bits = ((uint64_t(info->ack_bits) << 1) | 1) << (diff - 1);
-			info->ack_bits = diff > 32 ? 0 : uint32_t(bits);
+			info->ack_bits = diff > 32 ? 0 : uint32_t(((uint64_t(info->ack_bits) << 1) | 1) << (diff - 1));
 			info->ack_latest = p_seq;
 		} else if (diff < 0 && diff >= -32) {
 			info->ack_bits |= 1u << (-diff - 1);
@@ -2062,7 +2154,13 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 			if (has_ack) {
 				sync->receive_input_buffer_report(buffer_report);
 			}
+			const ObjectID sync_id = sync->get_instance_id();
+			const ObjectID node_id = node->get_instance_id();
 			err = sync->reconcile(props, node, vars, input_ack, local_usec);
+			if (!ObjectDB::get_instance(sync_id) || !ObjectDB::get_instance(node_id)) {
+				ofs += size;
+				continue; // Freed by a replay_input handler.
+			}
 			if (err == OK && sync->is_correcting()) {
 				correcting_syncs.insert(sync->get_instance_id());
 			}

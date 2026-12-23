@@ -126,6 +126,8 @@ public:
 	EventType service(int p_timeout, Event &r_event);
 	int check_events(EventType &r_type, Event &r_event);
 	void flush();
+	// Resets a live peer when its address sends a new connection request, for servers.
+	void set_replace_stale_peers(bool p_enabled);
 	uint32_t get_received_datagram_count() const { return host ? host->totalReceivedPackets : 0; }
 	void bandwidth_limit(int p_in_bandwidth = 0, int p_out_bandwidth = 0);
 	void channel_limit(int p_max_channels);

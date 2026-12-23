@@ -383,27 +383,27 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Snapshot interpolation buffers and 
 	Node3D *server = world.add_synced(0, "Player", cfg);
 	Node3D *client = world.add_synced(1, "Player", cfg);
 	MultiplayerSynchronizer *client_sync = Object::cast_to<MultiplayerSynchronizer>(client->get_node(NodePath("Sync")));
-	client_sync->set_interpolation_delay(0.1);
+	client_sync->set_interpolation_delay(0.5);
 
 	world.poll();
 	server->set_position(Vector3(0, 0, 0));
 	world.poll();
 	CHECK_MESSAGE(client->get_position() == Vector3(), "First snapshot must snap.");
 
-	OS::get_singleton()->delay_usec(40000);
+	OS::get_singleton()->delay_usec(200000);
 	server->set_position(Vector3(10, 0, 0));
 	server->set_rotation(Vector3(0, 0.5, 0));
 	world.poll(1);
 	CHECK_MESSAGE(client->get_position().x < 1, "New snapshots must be delayed by the interpolation buffer.");
 	CHECK_MESSAGE(client->get_rotation().is_equal_approx(Vector3(0, 0.5, 0)), "Non-interpolated properties apply immediately.");
 
-	OS::get_singleton()->delay_usec(80000);
+	OS::get_singleton()->delay_usec(400000);
 	world.endpoints[1].mp->poll();
 	const real_t mid = client->get_position().x;
 	CHECK_MESSAGE(mid > 0, "Render time between snapshots must blend.");
 	CHECK_MESSAGE(mid < 10, "Render time between snapshots must blend.");
 
-	OS::get_singleton()->delay_usec(120000);
+	OS::get_singleton()->delay_usec(600000);
 	world.endpoints[1].mp->poll();
 	CHECK(client->get_position().is_equal_approx(Vector3(10, 0, 0)));
 }
@@ -939,6 +939,50 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Physics rollback replays rigid body
 	CHECK(bystander->get_linear_velocity() == Vector2(0, 30));
 	memdelete(reference);
 	memdelete(bystander);
+}
+#endif // PHYSICS_2D_DISABLED
+
+#ifndef PHYSICS_2D_DISABLED
+struct FreeingReplayHarness : public Object {
+	Node *node = nullptr;
+	int replays = 0;
+	void replay(const Variant &p_input) {
+		replays++;
+		if (node) {
+			Node *n = node;
+			node = nullptr;
+			memdelete(n);
+		}
+	}
+};
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Freeing the predicted node during a replay is safe") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	cfg->add_property(NodePath(".:position"));
+	cfg->property_set_replication_mode(NodePath(".:position"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const int client_id = world.endpoints[1].peer->id;
+	RigidBody2D *server = _make_rigid_2d(world.endpoints[0].root, "Ball", cfg);
+	RigidBody2D *client = _make_rigid_2d(world.endpoints[1].root, "Ball", cfg);
+	MultiplayerSynchronizer *server_sync = Object::cast_to<MultiplayerSynchronizer>(server->get_node(NodePath("Sync")));
+	MultiplayerSynchronizer *client_sync = Object::cast_to<MultiplayerSynchronizer>(client->get_node(NodePath("Sync")));
+	server_sync->set_input_authority(client_id);
+	client_sync->set_input_authority(client_id);
+	client_sync->set_physics_rollback(true);
+	FreeingReplayHarness harness;
+	harness.node = client;
+	client_sync->connect("replay_input", callable_mp(&harness, &FreeingReplayHarness::replay));
+	world.poll();
+	for (int i = 0; i < 4; i++) {
+		client_sync->submit_input(1.0);
+	}
+	world.endpoints[0].mp->poll();
+	ERR_PRINT_OFF;
+	world.poll();
+	ERR_PRINT_ON;
+	CHECK(harness.replays == 1);
+	CHECK(world.endpoints[1].root->get_node_or_null(NodePath("Ball")) == nullptr);
 }
 #endif // PHYSICS_2D_DISABLED
 
@@ -2305,6 +2349,44 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy stays correct for peers t
 	world.poll();
 	CHECK(first_container->get_child_count() == 1);
 	CHECK(late_container->get_child_count() == 2);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy culls peers whose view node arrives after connecting") {
+	LoopbackWorld world(1);
+	world.poll();
+	Node *containers[2];
+	MultiplayerSpawner *spawners[2];
+	for (int i = 0; i < 2; i++) {
+		containers[i] = memnew(Node);
+		containers[i]->set_name("Spawned");
+		world.endpoints[i].root->add_child(containers[i]);
+		spawners[i] = memnew(MultiplayerSpawner);
+		spawners[i]->set_name("Spawner");
+		spawners[i]->set_spawn_function(callable_mp_static(&_test_spawn_relevant));
+		containers[i]->add_child(spawners[i]);
+		spawners[i]->set_spawn_path(NodePath(".."));
+	}
+	world.poll();
+	Node3D *spawned = Object::cast_to<Node3D>(spawners[0]->spawn(0));
+	REQUIRE(spawned);
+	MultiplayerSynchronizer *sync = _sync_of(spawned);
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	REQUIRE_MESSAGE(containers[1]->get_child_count() == 2, "Without a view node the peer sees everything.");
+	REQUIRE(sync->is_fast_relevancy_synced());
+
+	Node3D *view = memnew(Node3D);
+	view->set_position(Vector3(100, 0, 0));
+	world.endpoints[0].root->add_child(view);
+	world.endpoints[0].mp->set_peer_view_node(world.endpoints[1].peer->id, view);
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	CHECK_MESSAGE(containers[1]->get_child_count() == 1, "A view node far away must despawn the node.");
+
+	view->set_position(Vector3(1, 0, 0));
+	sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	world.poll();
+	CHECK(containers[1]->get_child_count() == 2);
 }
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] Relevancy update cost vs peers and nodes" * doctest::skip()) {

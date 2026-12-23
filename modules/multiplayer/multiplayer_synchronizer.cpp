@@ -570,7 +570,7 @@ bool MultiplayerSynchronizer::rewind(double p_time) {
 		return false;
 	}
 	const uint64_t now_ms = OS::get_singleton()->get_ticks_usec() / 1000;
-	const double t_ms = p_time * 1000.0;
+	const double t_ms = CLAMP(p_time, -1e9, 1e9) * 1000.0;
 	const double whole = Math::floor(t_ms);
 	const int32_t age = int32_t(uint32_t(now_ms) - uint32_t(int64_t(whole)));
 	const double target = CLAMP(double(now_ms) - age + (t_ms - whole), double(now_ms) - lag_window_ms, double(now_ms));
@@ -581,6 +581,10 @@ bool MultiplayerSynchronizer::rewind(double p_time) {
 	}
 	const Snapshot &a = lag_history[i];
 	const Snapshot *b = i + 1 < lag_history.size() ? &lag_history[i + 1] : nullptr;
+	// Snapshots taken before a property change have a different size.
+	if (a.values.size() != props.size() || (b && b->values.size() != props.size())) {
+		return false;
+	}
 	const real_t weight = b && target > a.time_ms ? CLAMP((target - a.time_ms) / (b->time_ms - a.time_ms), 0.0, 1.0) : 0;
 
 	if (!rewound) {
@@ -842,18 +846,32 @@ Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Obj
 		}
 		pending_inputs.resize(pending_inputs.size() - drop);
 	}
-	RollbackBody rollback;
-	const bool rolling_back = physics_rollback && !pending_inputs.is_empty() && _get_rollback_body(get_root_node(), rollback);
+	const bool rolling_back = physics_rollback && !pending_inputs.is_empty();
 	if (rolling_back) {
 		// The authoritative transform must reach the physics server before stepping.
 		_flush_transforms(get_root_node());
 	}
 	const real_t rollback_delta = 1.0 / MAX(1, Engine::get_singleton()->get_physics_ticks_per_second());
-	for (uint32_t i = 0; i < pending_inputs.size(); i++) {
-		emit_signal(SNAME("replay_input"), pending_inputs[i].input);
-		if (rolling_back) {
+	const ObjectID self_id = get_instance_id();
+	const ObjectID obj_id = p_obj->get_instance_id();
+	// Handlers may submit inputs or free nodes, so replay a copy and recheck after each one.
+	LocalVector<Variant> replay;
+	replay.reserve(pending_inputs.size());
+	for (const InputEntry &pending : pending_inputs) {
+		replay.push_back(pending.input);
+	}
+	for (const Variant &input : replay) {
+		emit_signal(SNAME("replay_input"), input);
+		if (!ObjectDB::get_instance(self_id)) {
+			return OK;
+		}
+		RollbackBody rollback;
+		if (rolling_back && _get_rollback_body(get_root_node(), rollback)) {
 			_step_rollback(rollback, rollback_delta);
 		}
+	}
+	if (!ObjectDB::get_instance(obj_id)) {
+		return OK;
 	}
 #ifdef DEBUG_ENABLED
 	if (profiling && predicted.size()) {

@@ -166,6 +166,20 @@ class GodotBody2D : public GodotCollisionObject2D {
 public:
 	_FORCE_INLINE_ bool is_state_query_pending() const { return direct_state_query_list.in_list(); }
 	void cancel_state_query();
+
+	// What a step consumes, so a body can be put back after a step it was not part of.
+	struct StepSnapshot {
+		Transform2D transform;
+		Transform2D new_transform;
+		Vector2 linear_velocity;
+		real_t angular_velocity = real_t();
+		Vector2 applied_force;
+		real_t applied_torque = real_t();
+		bool active = false;
+		bool query_pending = false;
+	};
+	void save_step_snapshot(StepSnapshot &r_snapshot) const;
+	void restore_step_snapshot(const StepSnapshot &p_snapshot);
 	void set_state_sync_callback(const Callable &p_callable);
 	void set_force_integration_callback(const Callable &p_callable, const Variant &p_udata = Variant());
 

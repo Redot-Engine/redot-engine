@@ -1361,10 +1361,14 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
            ENET_TIME_LESS (outgoingCommand -> sentTime, peer -> earliestTimeout))
          peer -> earliestTimeout = outgoingCommand -> sentTime;
 
+       /* Backoff is capped below, so also wait as long as uncapped doubling would have
+          before giving up, otherwise outages that used to be survived drop the peer. */
+       uint64_t doublingTime = peer -> timeoutLimit > 0 ? (uint64_t) (peer -> roundTripTime + 4 * peer -> roundTripTimeVariance) * (2 * (uint64_t) peer -> timeoutLimit - 1) : 0;
        if (peer -> earliestTimeout != 0 &&
              (ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMaximum ||
                ((outgoingCommand -> sendAttempts > 31 || (1u << (outgoingCommand -> sendAttempts - 1)) >= peer -> timeoutLimit) &&
-                 ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMinimum)))
+                 ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMinimum &&
+                 ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= doublingTime)))
        {
           enet_protocol_notify_disconnect (host, peer, event);
 

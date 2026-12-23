@@ -1652,14 +1652,13 @@ void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArr
 		ERR_CONTINUE_MSG(!body || body->get_space() != space, "Bodies to simulate must belong to the stepped space.");
 		simulated.insert(body);
 	}
+	if (!p_bodies.is_empty() && simulated.is_empty()) {
+		return;
+	}
 
 	struct SavedBody {
 		JoltBody3D *body = nullptr;
-		Variant transform;
-		Vector3 linear_velocity;
-		Vector3 angular_velocity;
-		bool sleeping = false;
-		bool query_pending = false;
+		JoltBody3D::StepSnapshot snapshot;
 	};
 	LocalVector<SavedBody> saved;
 	if (!simulated.is_empty()) {
@@ -1667,10 +1666,13 @@ void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArr
 		space->get_physics_system().GetBodies(ids);
 		for (const JPH::BodyID &id : ids) {
 			JoltBody3D *body = space->try_get_body(id);
-			if (body == nullptr || !body->is_rigid() || simulated.has(body)) {
+			if (body == nullptr || body->is_static() || simulated.has(body)) {
 				continue;
 			}
-			saved.push_back({ body, body->get_state(BODY_STATE_TRANSFORM), body->get_linear_velocity(), body->get_angular_velocity(), body->is_sleeping(), body->is_call_queries_pending() });
+			SavedBody entry;
+			entry.body = body;
+			body->save_step_snapshot(entry.snapshot);
+			saved.push_back(entry);
 		}
 	}
 
@@ -1680,17 +1682,8 @@ void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArr
 
 	// Bodies that were not simulated only acted as obstacles.
 	for (const SavedBody &E : saved) {
-		if (E.sleeping && E.body->is_sleeping()) {
-			continue;
-		}
-		E.body->set_state(BODY_STATE_TRANSFORM, E.transform);
-		E.body->set_linear_velocity(E.linear_velocity);
-		E.body->set_angular_velocity(E.angular_velocity);
-		if (E.sleeping) {
-			E.body->set_is_sleeping(true);
-		}
-		if (!E.query_pending) {
-			E.body->cancel_call_queries();
+		if (!E.snapshot.sleeping || !E.body->is_sleeping()) {
+			E.body->restore_step_snapshot(E.snapshot);
 		}
 	}
 

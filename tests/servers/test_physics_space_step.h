@@ -37,9 +37,11 @@
 
 #ifndef PHYSICS_2D_DISABLED
 #include "servers/physics_2d/physics_server_2d.h"
+#include "servers/physics_2d/physics_server_2d_dummy.h"
 #endif
 #ifndef PHYSICS_3D_DISABLED
 #include "servers/physics_3d/physics_server_3d.h"
+#include "servers/physics_3d/physics_server_3d_dummy.h"
 #endif
 
 namespace TestPhysicsSpaceStep {
@@ -55,6 +57,9 @@ public:
 #ifndef PHYSICS_2D_DISABLED
 TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	if (Object::cast_to<PhysicsServer2DDummy>(ps)) {
+		return; // No physics engine in this build.
+	}
 	const RID space = ps->space_create();
 	ps->space_set_active(space, true);
 	const RID shape = ps->circle_shape_create();
@@ -118,6 +123,33 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 		ps->free(b);
 	}
 
+	SUBCASE("Kinematic moves and per-step forces of other bodies are kept") {
+		const RID a = make_body(Vector2(0, 0), Vector2(10, 0));
+		const RID kinematic = ps->body_create();
+		ps->body_set_mode(kinematic, PhysicsServer2D::BODY_MODE_KINEMATIC);
+		ps->body_add_shape(kinematic, shape);
+		ps->body_set_state(kinematic, PhysicsServer2D::BODY_STATE_TRANSFORM, Transform2D(0, Vector2(0, 50)));
+		ps->body_set_space(kinematic, space);
+		ps->body_set_state(kinematic, PhysicsServer2D::BODY_STATE_TRANSFORM, Transform2D(0, Vector2(10, 50)));
+		const RID pushed = make_body(Vector2(0, -50), Vector2());
+		ps->body_apply_central_force(pushed, Vector2(60, 0));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+		const real_t dt = 1.0 / 60.0;
+
+		ps->space_step(space, dt, only_a);
+		CHECK_MESSAGE(pos(kinematic).is_equal_approx(Vector2(0, 50)), "A pending kinematic move must wait for a real step.");
+		CHECK(Vector2(ps->body_get_state(pushed, PhysicsServer2D::BODY_STATE_LINEAR_VELOCITY)).is_zero_approx());
+
+		ps->space_step(space, dt, TypedArray<RID>());
+		CHECK(pos(kinematic).is_equal_approx(Vector2(10, 50)));
+		CHECK(Vector2(ps->body_get_state(kinematic, PhysicsServer2D::BODY_STATE_LINEAR_VELOCITY)).is_equal_approx(Vector2(600, 0)));
+		CHECK_MESSAGE(Vector2(ps->body_get_state(pushed, PhysicsServer2D::BODY_STATE_LINEAR_VELOCITY)).is_equal_approx(Vector2(1, 0)), "Forces applied for this step must survive a step the body was not part of.");
+		ps->free(a);
+		ps->free(kinematic);
+		ps->free(pushed);
+	}
+
 	ps->free(shape);
 	ps->free(space);
 }
@@ -126,6 +158,9 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 #ifndef PHYSICS_3D_DISABLED
 TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	if (Object::cast_to<PhysicsServer3DDummy>(ps)) {
+		return; // No physics engine in this build.
+	}
 	const RID space = ps->space_create();
 	ps->space_set_active(space, true);
 	const RID shape = ps->sphere_shape_create();
@@ -181,6 +216,33 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		CHECK(bool(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_SLEEPING)));
 		ps->free(a);
 		ps->free(b);
+	}
+
+	SUBCASE("Kinematic moves and per-step forces of other bodies are kept") {
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(10, 0, 0));
+		const RID kinematic = ps->body_create();
+		ps->body_set_mode(kinematic, PhysicsServer3D::BODY_MODE_KINEMATIC);
+		ps->body_add_shape(kinematic, shape);
+		ps->body_set_state(kinematic, PhysicsServer3D::BODY_STATE_TRANSFORM, Transform3D(Basis(), Vector3(0, 50, 0)));
+		ps->body_set_space(kinematic, space);
+		ps->body_set_state(kinematic, PhysicsServer3D::BODY_STATE_TRANSFORM, Transform3D(Basis(), Vector3(10, 50, 0)));
+		const RID pushed = make_body(Vector3(0, -50, 0), Vector3());
+		ps->body_apply_central_force(pushed, Vector3(60, 0, 0));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+		const real_t dt = 1.0 / 60.0;
+
+		ps->space_step(space, dt, only_a);
+		CHECK_MESSAGE(pos(kinematic).is_equal_approx(Vector3(0, 50, 0)), "A pending kinematic move must wait for a real step.");
+		CHECK(Vector3(ps->body_get_state(pushed, PhysicsServer3D::BODY_STATE_LINEAR_VELOCITY)).is_zero_approx());
+
+		ps->space_step(space, dt, TypedArray<RID>());
+		CHECK(pos(kinematic).is_equal_approx(Vector3(10, 50, 0)));
+		CHECK(Vector3(ps->body_get_state(kinematic, PhysicsServer3D::BODY_STATE_LINEAR_VELOCITY)).is_equal_approx(Vector3(600, 0, 0)));
+		CHECK_MESSAGE(Vector3(ps->body_get_state(pushed, PhysicsServer3D::BODY_STATE_LINEAR_VELOCITY)).is_equal_approx(Vector3(1, 0, 0)), "Forces applied for this step must survive a step the body was not part of.");
+		ps->free(a);
+		ps->free(kinematic);
+		ps->free(pushed);
 	}
 
 	ps->free(shape);

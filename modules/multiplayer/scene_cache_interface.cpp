@@ -103,9 +103,6 @@ void SceneCacheInterface::on_peer_change(int p_id, bool p_connected) {
 
 Node *SceneCacheInterface::resolve_path(const NodePath &p_path) const {
 	ERR_FAIL_COND_V_MSG(p_path.is_absolute(), nullptr, vformat("Invalid node path received: '%s'. Absolute paths are not allowed.", String(p_path)));
-	for (int i = 0; i < p_path.get_name_count(); i++) {
-		ERR_FAIL_COND_V_MSG(p_path.get_name(i) == SNAME(".."), nullptr, vformat("Invalid node path received: '%s'. Paths outside the multiplayer root are not allowed.", String(p_path)));
-	}
 	Node *root_node = SceneTree::get_singleton()->get_root()->get_node_or_null(multiplayer->get_root_path());
 	ERR_FAIL_NULL_V(root_node, nullptr);
 	Node *node = root_node->get_node_or_null(p_path);

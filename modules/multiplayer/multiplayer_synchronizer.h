@@ -143,6 +143,7 @@ private:
 	HashSet<int> fast_relevant_peers;
 	HashSet<int> fast_relevancy_dirty;
 	bool fast_relevancy_synced = false;
+	uint32_t fast_relevancy_epoch = 0;
 	uint64_t last_relevancy_usec = 0;
 	bool relevancy_frozen = false;
 
@@ -269,6 +270,8 @@ public:
 	HashSet<int> &get_fast_relevant_peers() { return fast_relevant_peers; }
 	HashSet<int> &get_relevant_peers() { return relevant_peers; }
 	bool is_fast_relevancy_synced() const { return fast_relevancy_synced; }
+	uint32_t get_fast_relevancy_epoch() const { return fast_relevancy_epoch; }
+	void set_fast_relevancy_epoch(uint32_t p_epoch) { fast_relevancy_epoch = p_epoch; }
 	void set_fast_relevancy_synced(bool p_synced) {
 		fast_relevancy_synced = p_synced;
 		fast_relevancy_dirty.clear();

@@ -160,6 +160,20 @@ class GodotBody3D : public GodotCollisionObject3D {
 public:
 	_FORCE_INLINE_ bool is_state_query_pending() const { return direct_state_query_list.in_list(); }
 	void cancel_state_query();
+
+	// What a step consumes, so a body can be put back after a step it was not part of.
+	struct StepSnapshot {
+		Transform3D transform;
+		Transform3D new_transform;
+		Vector3 linear_velocity;
+		Vector3 angular_velocity = Vector3();
+		Vector3 applied_force;
+		Vector3 applied_torque = Vector3();
+		bool active = false;
+		bool query_pending = false;
+	};
+	void save_step_snapshot(StepSnapshot &r_snapshot) const;
+	void restore_step_snapshot(const StepSnapshot &p_snapshot);
 	void set_state_sync_callback(const Callable &p_callable);
 	void set_force_integration_callback(const Callable &p_callable, const Variant &p_udata = Variant());
 

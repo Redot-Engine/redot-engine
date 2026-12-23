@@ -23,19 +23,27 @@ index eded191dc8..6c7fc2b265 100644
          if (peer -> packetThrottle > peer -> packetThrottleDeceleration)
            peer -> packetThrottle -= peer -> packetThrottleDeceleration;
 diff --git a/thirdparty/enet/protocol.c b/thirdparty/enet/protocol.c
-index b3c9ae5696..6b2a1e04b2 100644
+index b3c9ae5696..4eda36c849 100644
 --- a/thirdparty/enet/protocol.c
 +++ b/thirdparty/enet/protocol.c
-@@ -1363,7 +1363,7 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
+@@ -1361,10 +1361,14 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
+            ENET_TIME_LESS (outgoingCommand -> sentTime, peer -> earliestTimeout))
+          peer -> earliestTimeout = outgoingCommand -> sentTime;
  
++       /* Backoff is capped below, so also wait as long as uncapped doubling would have
++          before giving up, otherwise outages that used to be survived drop the peer. */
++       uint64_t doublingTime = peer -> timeoutLimit > 0 ? (uint64_t) (peer -> roundTripTime + 4 * peer -> roundTripTimeVariance) * (2 * (uint64_t) peer -> timeoutLimit - 1) : 0;
         if (peer -> earliestTimeout != 0 &&
               (ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMaximum ||
 -               ((1 << (outgoingCommand -> sendAttempts - 1)) >= peer -> timeoutLimit &&
+-                 ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMinimum)))
 +               ((outgoingCommand -> sendAttempts > 31 || (1u << (outgoingCommand -> sendAttempts - 1)) >= peer -> timeoutLimit) &&
-                  ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMinimum)))
++                 ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= peer -> timeoutMinimum &&
++                 ENET_TIME_DIFFERENCE (host -> serviceTime, peer -> earliestTimeout) >= doublingTime)))
         {
            enet_protocol_notify_disconnect (host, peer, event);
-@@ -1373,7 +1373,12 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
+ 
+@@ -1373,7 +1377,12 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
  
         ++ peer -> packetsLost;
  

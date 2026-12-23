@@ -1329,14 +1329,13 @@ void GodotPhysicsServer2D::space_step(RID p_space, real_t p_delta, const TypedAr
 		ERR_CONTINUE_MSG(!body || body->get_space() != space, "Bodies to simulate must belong to the stepped space.");
 		simulated.insert(body);
 	}
+	if (!p_bodies.is_empty() && simulated.is_empty()) {
+		return;
+	}
 
 	struct SavedBody {
 		GodotBody2D *body = nullptr;
-		Transform2D transform;
-		Vector2 linear_velocity;
-		real_t angular_velocity = real_t();
-		bool active = false;
-		bool query_pending = false;
+		GodotBody2D::StepSnapshot snapshot;
 	};
 	LocalVector<SavedBody> saved;
 	if (!simulated.is_empty()) {
@@ -1345,10 +1344,13 @@ void GodotPhysicsServer2D::space_step(RID p_space, real_t p_delta, const TypedAr
 				continue;
 			}
 			GodotBody2D *body = static_cast<GodotBody2D *>(E);
-			if (body->get_mode() < PhysicsServer2D::BODY_MODE_RIGID || simulated.has(body)) {
+			if (body->get_mode() == PhysicsServer2D::BODY_MODE_STATIC || simulated.has(body)) {
 				continue;
 			}
-			saved.push_back({ body, body->get_transform(), body->get_linear_velocity(), body->get_angular_velocity(), body->is_active(), body->is_state_query_pending() });
+			SavedBody entry;
+			entry.body = body;
+			body->save_step_snapshot(entry.snapshot);
+			saved.push_back(entry);
 		}
 	}
 
@@ -1357,17 +1359,8 @@ void GodotPhysicsServer2D::space_step(RID p_space, real_t p_delta, const TypedAr
 
 	// Bodies that were not simulated only acted as obstacles.
 	for (const SavedBody &E : saved) {
-		if (!E.active && !E.body->is_active()) {
-			continue;
-		}
-		E.body->set_state(PhysicsServer2D::BODY_STATE_TRANSFORM, E.transform);
-		E.body->set_linear_velocity(E.linear_velocity);
-		E.body->set_angular_velocity(E.angular_velocity);
-		if (!E.active) {
-			E.body->set_active(false);
-		}
-		if (!E.query_pending) {
-			E.body->cancel_state_query();
+		if (E.snapshot.active || E.body->is_active()) {
+			E.body->restore_step_snapshot(E.snapshot);
 		}
 	}
 

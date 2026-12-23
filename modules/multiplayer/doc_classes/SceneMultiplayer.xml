@@ -119,7 +119,7 @@
 							PhysicsRayQueryParameters3D.create(origin, origin + direction * 100.0))
 					mp.restore()
 				[/codeblock]
-				The client gets [param view_time] from [method MultiplayerSynchronizer.get_view_time].
+				The client gets [code]view_time[/code] from [method MultiplayerSynchronizer.get_view_time].
 			</description>
 		</method>
 		<method name="send_auth">
@@ -190,8 +190,8 @@
 		<member name="refuse_new_connections" type="bool" setter="set_refuse_new_connections" getter="is_refusing_new_connections" default="false">
 			If [code]true[/code], the MultiplayerAPI's [member MultiplayerAPI.multiplayer_peer] refuses new incoming connections.
 		</member>
-		<member name="relay_bandwidth_limit" type="int" setter="set_relay_bandwidth_limit" getter="get_relay_bandwidth_limit" default="4194304">
-			The maximum number of bytes per second the server relays on behalf of each peer, counted once per recipient. A packet sent to every peer costs its size multiplied by the number of recipients, and every packet is charged an extra 32 bytes for transport overhead and at least one recipient. Packets over the limit are dropped. Set to [code]0[/code] to disable the limit. Only used when [member server_relay] is enabled.
+		<member name="relay_bandwidth_limit" type="int" setter="set_relay_bandwidth_limit" getter="get_relay_bandwidth_limit" default="0">
+			The maximum number of bytes per second the server relays on behalf of each peer, counted once per recipient. A packet sent to every peer costs its size multiplied by the number of recipients, and every packet is charged an extra 32 bytes for transport overhead and at least one recipient. Packets over the limit are dropped, including reliable ones, so set it above what legitimate clients relay. [code]0[/code] disables the limit. Only used when [member server_relay] is enabled.
 		</member>
 		<member name="root_path" type="NodePath" setter="set_root_path" getter="get_root_path" default="NodePath(&quot;&quot;)">
 			The root path to use for RPCs and replication. Instead of an absolute path, a relative path will be used to find the node upon which the RPC should be executed.
@@ -216,7 +216,7 @@
 		</member>
 		<member name="sync_delta_compression" type="bool" setter="set_sync_delta_compression" getter="is_sync_delta_compression_enabled" default="true">
 			If [code]true[/code], [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] state sent by this peer only includes the properties that changed since the last state each receiver acknowledged. Receivers acknowledge sync packets automatically and rebuild the full state, so only the sending peer (usually the server) needs this enabled. Falls back to the full state when no recent acknowledged state is available (about 64 frames) or when it is smaller. Saves the most bandwidth when synchronizers have several properties that rarely change, at the cost of some CPU and memory for the per-peer history.
-			[b]Note:[/b] Peers running engine versions without delta compression cannot decode these packets. Disable this when they must be supported.
+			[b]Note:[/b] The replication packet format changed in this engine version, so every peer must run the same version whether or not this is enabled.
 		</member>
 	</members>
 	<signals>

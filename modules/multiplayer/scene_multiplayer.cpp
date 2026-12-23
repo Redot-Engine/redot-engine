@@ -543,7 +543,7 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 				if (peer <= 0) {
 					fanout = connected_peers.size() - 1 - ((peer < 0 && -peer != p_from && connected_peers.has(-peer)) ? 1 : 0);
 				}
-				if (!_consume_relay_budget(p_from, (len + SYS_CMD_SIZE + RELAY_PACKET_OVERHEAD) * MAX(fanout, 1))) {
+				if (!_consume_relay_budget(p_from, int64_t(len + SYS_CMD_SIZE + RELAY_PACKET_OVERHEAD) * MAX(fanout, 1))) {
 					WARN_PRINT_ONCE("Relay bandwidth limit exceeded, dropping relayed packets.");
 					return;
 				}
@@ -664,13 +664,12 @@ void SceneMultiplayer::_on_pong(int p_from, uint64_t p_sent_usec, uint64_t p_rem
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	ERR_FAIL_COND(p_sent_usec > now || now - p_sent_usec > 60000000);
 	PeerStats *ps = peer_stats.getptr(p_from);
-	if (ps) {
-		const int64_t idx = ps->pings.find(p_sent_usec);
-		if (idx >= 0) {
-			ps->pings.remove_at(idx);
-			_ping_outcome(*ps, false);
-		}
+	const int64_t idx = ps ? ps->pings.find(p_sent_usec) : -1;
+	if (idx < 0) {
+		return; // Only answers to our own pings count, so a peer can't forge its round trip time.
 	}
+	ps->pings.remove_at(idx);
+	_ping_outcome(*ps, false);
 	const double rtt = double(now - p_sent_usec);
 	PeerClock &pc = peer_clocks[p_from];
 	if (!pc.has_rtt) {
@@ -1155,7 +1154,7 @@ int SceneMultiplayer::get_relay_bandwidth_limit() const {
 	return relay_bandwidth_limit;
 }
 
-bool SceneMultiplayer::_consume_relay_budget(int p_from, int p_bytes) {
+bool SceneMultiplayer::_consume_relay_budget(int p_from, int64_t p_bytes) {
 	if (relay_bandwidth_limit <= 0) {
 		return true;
 	}

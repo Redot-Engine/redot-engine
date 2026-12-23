@@ -39,6 +39,7 @@
 #include "enet_multiplayer_peer.h"
 
 #include "core/object/message_queue.h"
+#include "core/os/thread.h"
 
 void ENetMultiplayerPeer::set_target_peer(int p_peer) {
 	target_peer = p_peer;
@@ -77,6 +78,7 @@ Error ENetMultiplayerPeer::create_server(int p_port, int p_max_clients, int p_ma
 		return err;
 	}
 
+	host->set_replace_stale_peers(true);
 	active_mode = MODE_SERVER;
 	unique_id = 1;
 	connection_status = CONNECTION_CONNECTED;
@@ -451,12 +453,15 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 }
 
 void ENetMultiplayerPeer::_queue_flush(int p_host) {
-	pending_flush_hosts.insert(p_host);
-	if (flush_queued) {
+	// Deferred flushes run on the main thread, so a peer used from another thread flushes right away.
+	if (!MessageQueue::get_singleton() || !Thread::is_main_thread()) {
+		if (hosts.has(p_host)) {
+			hosts[p_host]->flush();
+		}
 		return;
 	}
-	if (!MessageQueue::get_singleton()) {
-		_flush_pending();
+	pending_flush_hosts.insert(p_host);
+	if (flush_queued) {
 		return;
 	}
 	flush_queued = true;

@@ -180,7 +180,7 @@
 		</member>
 		<member name="physics_rollback" type="bool" setter="set_physics_rollback" getter="is_physics_rollback" default="false">
 			If [code]true[/code] and [member root_path] points to a [RigidBody2D] or [RigidBody3D], the input authority simulates physics while reconciling: after the synchronized state is applied, the body's physics space is stepped by one physics tick after each [signal replay_input], with only this body simulated. Other rigid bodies act as obstacles and keep their state. Synchronize the body's [code]linear_velocity[/code] and [code]angular_velocity[/code] along with its transform so the replay starts from the authoritative state.
-			[b]Note:[/b] Areas report overlaps during replayed steps. Not supported when physics runs on a separate thread.
+			[b]Note:[/b] Areas report overlaps during replayed steps. Not supported when physics runs on a separate thread, or with physics servers from extensions that don't implement [method PhysicsServer2DExtension._space_step] or [method PhysicsServer3DExtension._space_step].
 		</member>
 		<member name="priority_distance" type="float" setter="set_priority_distance" getter="get_priority_distance" default="0.0">
 			When [member SceneMultiplayer.sync_bandwidth_limit] is set, scales [member replication_priority] for each peer by the distance between the [member root_path] node and that peer's view node (see [method SceneMultiplayer.set_peer_view_node]), so closer nodes are sent more often. Priority is halved at this distance, quartered at three times this distance, and never reaches zero. Ignored for peers without a view node of the same kind ([Node2D] or [Node3D]) as the root. [code]0[/code] disables scaling.

@@ -996,7 +996,7 @@
 			<param index="2" name="bodies" type="RID[]" default="[]" />
 			<description>
 				Advances the simulation of [param space] by [param delta] seconds, then calls the state callbacks of the moved bodies and reports area overlaps, as the regular physics step does. Other spaces are not affected. Used by [member MultiplayerSynchronizer.physics_rollback] to replay predicted inputs.
-				If [param bodies] is not empty, only those bodies are simulated. Every other rigid body in the space collides with them as usual but keeps its transform, velocities and sleeping state, and its callbacks are not called.
+				If [param bodies] is not empty, only those bodies are simulated. Every other rigid or kinematic body in the space collides with them as usual but keeps its transform, velocities, pending forces, pending kinematic motion and sleeping state, and its callbacks are not called. Areas still report overlaps caused by the step, and contact lists of other bodies show the step's contacts until the next regular step.
 				[b]Note:[/b] Can't be used while physics runs on a separate thread, during a physics step, or while queries are being flushed.
 			</description>
 		</method>

@@ -301,7 +301,7 @@ TEST_CASE("[Network][ENet][SceneTree] Sending to peers that disconnected in the 
 	w.server->connect("peer_disconnected", callable_mp_static(&_send_to_remaining));
 	w.clients[0]->close();
 	w.clients[1]->close();
-	OS::get_singleton()->delay_usec(50000);
+	OS::get_singleton()->delay_usec(200000);
 	{
 		ErrorDetector ed;
 		w.server->poll();
@@ -338,7 +338,7 @@ TEST_CASE("[Network][ENet][SceneTree] One poll drains a backlog of more than 256
 		REQUIRE(to_server->send(1, packet) == 0); // Unreliable system channel.
 		w.clients[0]->get_host()->flush();
 	}
-	OS::get_singleton()->delay_usec(50000);
+	OS::get_singleton()->delay_usec(200000);
 	w.server->poll();
 	CHECK(w.server->get_available_packet_count() == count);
 	w.stop();
