@@ -288,7 +288,7 @@ Array MCPTools::get_tool_definitions() {
 		props["node_type"] = MCPSchemaBuilder::make_string_property("Type for 'add' or 'create'");
 		props["node_name"] = MCPSchemaBuilder::make_string_property("Name for node");
 		props["property"] = MCPSchemaBuilder::make_string_property("Property name");
-		props["value"] = MCPSchemaBuilder::make_object_property("Value (supports numbers, strings, and objects like {x:0, y:0})");
+		props["value"] = MCPSchemaBuilder::make_any_property("Value (supports numbers, strings, and objects like {x:0, y:0})");
 		props["signal"] = MCPSchemaBuilder::make_string_property("Signal name");
 		props["target_node"] = MCPSchemaBuilder::make_string_property("Target node path for connect/reparent");
 		props["method"] = MCPSchemaBuilder::make_string_property("Valid GDScript method identifier for connect");
@@ -313,7 +313,7 @@ Array MCPTools::get_tool_definitions() {
 		props["path"] = MCPSchemaBuilder::make_string_property("Path to resource (.tres) or asset");
 		props["type"] = MCPSchemaBuilder::make_string_property("Type for 'create'");
 		props["property"] = MCPSchemaBuilder::make_string_property("Property name");
-		props["value"] = MCPSchemaBuilder::make_object_property("Value");
+		props["value"] = MCPSchemaBuilder::make_any_property("Value");
 		props["new_path"] = MCPSchemaBuilder::make_string_property("Path for 'duplicate'");
 
 		Array required;
@@ -351,7 +351,7 @@ Array MCPTools::get_tool_definitions() {
 		Dictionary props;
 		props["action"] = MCPSchemaBuilder::make_string_property("Action: 'get_info', 'set_setting', 'add_input', 'add_autoload', 'run', 'stop', 'output', 'list_files', 'read_file_res', 'create_file_res', 'open_editor'");
 		props["setting"] = MCPSchemaBuilder::make_string_property("Used by 'set_setting' (key), 'add_input' (action name), 'add_autoload' (autoload name)");
-		props["value"] = MCPSchemaBuilder::make_object_property("Used by 'set_setting' (arbitrary value), 'add_input' ({keycode: int|str, deadzone: float}). NOT used by add_autoload.");
+		props["value"] = MCPSchemaBuilder::make_any_property("Used by 'set_setting' (arbitrary value), 'add_input' ({keycode: int|str, deadzone: float}). NOT used by add_autoload.");
 		props["path"] = MCPSchemaBuilder::make_string_property("Used by 'add_autoload' (script path res://), 'list_files', 'read_file_res', 'create_file_res'");
 		props["content"] = MCPSchemaBuilder::make_string_property("Content for 'create_file_res'");
 		props["background"] = MCPSchemaBuilder::make_boolean_property("Used by 'run'. Default true: the game runs muted in an unfocused, off-screen window (screenshots and input still work). Set false to show a normal window with audio. On Wayland the window can't be moved off-screen and stays visible.");
@@ -371,15 +371,15 @@ Array MCPTools::get_tool_definitions() {
 	{
 		Dictionary props;
 		props["action"] = MCPSchemaBuilder::make_string_property("Action: 'capture', 'click', 'type', 'trigger_action', 'inspect_live', 'wait'");
-		props["scale"] = MCPSchemaBuilder::make_object_property("Scale for screenshot (0.1 to 1.0)");
+		props["scale"] = MCPSchemaBuilder::make_number_property("Scale for screenshot (0.1 to 1.0)");
 		props["node_path"] = MCPSchemaBuilder::make_string_property("Node path for click/inspect");
 		props["text"] = MCPSchemaBuilder::make_string_property("Text for 'type'");
 		props["action_name"] = MCPSchemaBuilder::make_string_property("Action name for 'trigger_action' (e.g. ui_cancel)");
-		props["x"] = MCPSchemaBuilder::make_object_property("X coord for click");
-		props["y"] = MCPSchemaBuilder::make_object_property("Y coord for click");
+		props["x"] = MCPSchemaBuilder::make_number_property("X coord for click");
+		props["y"] = MCPSchemaBuilder::make_number_property("Y coord for click");
 		props["seconds"] = MCPSchemaBuilder::make_number_property("Duration for 'wait', or how long 'trigger_action' holds the action (default 0.1)");
 		props["recursive"] = MCPSchemaBuilder::make_boolean_property("Recursive tree dump (for inspect_live)");
-		props["depth"] = MCPSchemaBuilder::make_object_property("Max depth for recursive dump");
+		props["depth"] = MCPSchemaBuilder::make_number_property("Max depth for recursive dump");
 
 		Array required;
 		required.push_back("action");
