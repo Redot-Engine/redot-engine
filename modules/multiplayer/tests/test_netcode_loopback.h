@@ -2068,6 +2068,32 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Replays reproduce what the recordin
 	replay_mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
 }
 
+TEST_CASE("[Multiplayer][Netcode] Seeking a paused replay to its end delivers the last packet") {
+	Ref<MultiplayerReplayPeer> replay;
+	replay.instantiate();
+	PackedByteArray data;
+	data.resize(9);
+	encode_uint32(MultiplayerReplayPeer::FORMAT_MAGIC, data.ptrw());
+	data.write[4] = MultiplayerReplayPeer::FORMAT_VERSION;
+	encode_uint32(1001, &data.write[5]);
+	// 249 us after start: its length in seconds converts back to slightly less than 249 us.
+	const uint8_t entry[] = { 0xF9, 0x01, 1, 0, 0, 0, 0, 2, 1, SceneMultiplayer::NETWORK_COMMAND_RAW };
+	for (uint8_t b : entry) {
+		data.push_back(b);
+	}
+	REQUIRE(replay->load(data) == OK);
+	replay->poll();
+	replay->set_paused(true);
+	replay->seek(replay->get_length());
+	replay->poll();
+	REQUIRE(replay->get_available_packet_count() == 1);
+	const uint8_t *buf = nullptr;
+	int len = 0;
+	REQUIRE(replay->get_packet(&buf, len) == OK);
+	replay->poll();
+	CHECK(replay->is_finished());
+}
+
 TEST_CASE("[Multiplayer][Netcode] Replay peer follows speed and pause") {
 	Ref<MultiplayerReplayPeer> replay;
 	replay.instantiate();

@@ -111,7 +111,8 @@ void MultiplayerReplayPeer::_anchor(uint64_t p_now) {
 void MultiplayerReplayPeer::seek(double p_time) {
 	ERR_FAIL_COND_MSG(status == CONNECTION_DISCONNECTED, "No replay loaded.");
 	ERR_FAIL_COND_MSG(Math::is_nan(p_time), "Seek time must be a number.");
-	const double target = CLAMP(p_time, 0.0, get_length()) * 1000000.0;
+	// Seeking to the end lands exactly on the last entry, converting the length back can round below it.
+	const double target = p_time >= get_length() ? (entries.is_empty() ? 0.0 : double(entries[entries.size() - 1].usec)) : MAX(p_time, 0.0) * 1000000.0;
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	_advance(now);
 	seek_pending = true;
