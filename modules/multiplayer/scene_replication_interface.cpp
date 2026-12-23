@@ -658,7 +658,9 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 	const real_t cell = relevancy_grid.cell;
 	const RelevancyGrid::Layer &grid = relevancy_grid.layers[layer];
 	HashSet<int> &relevant = p_sync->get_fast_relevant_peers();
-	relevancy_desired.clear();
+	relevancy_desired_list.clear();
+	const real_t radius_sq = radius * radius;
+	const real_t reach_sq = reach * reach;
 	const real_t reach_z = layer ? reach : 0;
 	const Vector3i lo(Math::floor((pos.x - reach) / cell), Math::floor((pos.y - reach) / cell), Math::floor((pos.z - reach_z) / cell));
 	const Vector3i hi(Math::floor((pos.x + reach) / cell), Math::floor((pos.y + reach) / cell), Math::floor((pos.z + reach_z) / cell));
@@ -670,9 +672,9 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 					continue;
 				}
 				for (const RelevancyGrid::Entry &e : *bucket) {
-					const real_t r = relevant.has(e.peer) ? reach : radius;
-					if (pos.distance_squared_to(e.position) <= r * r) {
-						relevancy_desired.insert(e.peer);
+					const real_t d_sq = pos.distance_squared_to(e.position);
+					if (d_sq <= radius_sq || (d_sq <= reach_sq && relevant.has(e.peer))) {
+						relevancy_desired_list.push_back(e.peer);
 					}
 				}
 			}
@@ -682,49 +684,59 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 	const ObjectID sid = p_sync->get_instance_id();
 	const ObjectID oid = root->get_instance_id();
 	relevancy_changed.clear();
-	if (!p_sync->is_fast_relevancy_synced()) {
-		relevant = relevancy_desired;
-		// Only peers that will see it or already know about it can change.
-		for (const KeyValue<int, PeerInfo> &E : peers_info) {
-			if (relevancy_desired.has(E.key) || E.value.sync_nodes.has(sid) || E.value.spawn_nodes.has(oid)) {
-				relevancy_changed.push_back(E.key);
+	HashSet<int> &dirty = p_sync->get_fast_relevancy_dirty();
+	bool unchanged = p_sync->is_fast_relevancy_synced() && dirty.is_empty() && relevancy_desired_list.size() == relevant.size();
+	for (uint32_t i = 0; unchanged && i < relevancy_desired_list.size(); i++) {
+		unchanged = relevant.has(relevancy_desired_list[i]);
+	}
+	if (!unchanged) {
+		relevancy_desired.clear();
+		for (const int p : relevancy_desired_list) {
+			relevancy_desired.insert(p);
+		}
+		if (!p_sync->is_fast_relevancy_synced()) {
+			relevant = relevancy_desired;
+			// Only peers that will see it or already know about it can change.
+			for (const KeyValue<int, PeerInfo> &E : peers_info) {
+				if (relevancy_desired.has(E.key) || E.value.sync_nodes.has(sid) || E.value.spawn_nodes.has(oid)) {
+					relevancy_changed.push_back(E.key);
+				}
 			}
 		}
-	}
-	for (const int p : relevant) {
-		if (!relevancy_desired.has(p)) {
-			relevancy_changed.push_back(p);
+		for (const int p : relevant) {
+			if (!relevancy_desired.has(p)) {
+				relevancy_changed.push_back(p);
+			}
 		}
-	}
-	for (const int p : relevancy_changed) {
-		relevant.erase(p);
-	}
-	for (const int p : relevancy_desired) {
-		if (!relevant.has(p)) {
-			relevant.insert(p);
-			relevancy_changed.push_back(p);
-		}
-	}
-	// Peers whose visibility was updated elsewhere since the last pass.
-	HashSet<int> &dirty = p_sync->get_fast_relevancy_dirty();
-	for (const int p : dirty) {
-		if (relevancy_desired.has(p)) {
-			relevant.insert(p);
-		} else {
+		for (const int p : relevancy_changed) {
 			relevant.erase(p);
 		}
-		if (relevancy_changed.find(p) < 0) {
-			relevancy_changed.push_back(p);
+		for (const int p : relevancy_desired) {
+			if (!relevant.has(p)) {
+				relevant.insert(p);
+				relevancy_changed.push_back(p);
+			}
 		}
-	}
-	dirty.clear();
+		// Peers whose visibility was updated elsewhere since the last pass.
+		for (const int p : dirty) {
+			if (relevancy_desired.has(p)) {
+				relevant.insert(p);
+			} else {
+				relevant.erase(p);
+			}
+			if (relevancy_changed.find(p) < 0) {
+				relevancy_changed.push_back(p);
+			}
+		}
+		dirty.clear();
 
-	HashSet<int> &live = p_sync->get_relevant_peers();
-	for (const int p : relevancy_changed) {
-		if (relevant.has(p)) {
-			live.insert(p);
-		} else {
-			live.erase(p);
+		HashSet<int> &live = p_sync->get_relevant_peers();
+		for (const int p : relevancy_changed) {
+			if (relevant.has(p)) {
+				live.insert(p);
+			} else {
+				live.erase(p);
+			}
 		}
 	}
 

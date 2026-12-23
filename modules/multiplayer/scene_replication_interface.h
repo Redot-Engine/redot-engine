@@ -178,6 +178,7 @@ private:
 	};
 	RelevancyGrid relevancy_grid;
 	HashSet<int> relevancy_desired;
+	LocalVector<int> relevancy_desired_list;
 	LocalVector<int> relevancy_changed;
 
 	void _rebuild_relevancy_grid();
