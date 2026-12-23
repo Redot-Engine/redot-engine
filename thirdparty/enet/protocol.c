@@ -220,23 +220,14 @@ enet_protocol_find_sent_reliable_command (ENetList * list, enet_uint16 reliableS
 static ENetProtocolCommand
 enet_protocol_remove_sent_reliable_command (ENetPeer * peer, enet_uint16 reliableSequenceNumber, enet_uint8 channelID)
 {
-    ENetOutgoingCommand * outgoingCommand = NULL;
-    ENetListIterator currentCommand;
+    ENetOutgoingCommand * outgoingCommand;
     ENetProtocolCommand commandNumber;
     int wasSent = 1;
 
-    for (currentCommand = enet_list_begin (& peer -> sentReliableCommands);
-         currentCommand != enet_list_end (& peer -> sentReliableCommands);
-         currentCommand = enet_list_next (currentCommand))
-    {
-       outgoingCommand = (ENetOutgoingCommand *) currentCommand;
-        
-       if (outgoingCommand -> reliableSequenceNumber == reliableSequenceNumber &&
-           outgoingCommand -> command.header.channelID == channelID)
-         break;
-    }
-
-    if (currentCommand == enet_list_end (& peer -> sentReliableCommands))
+    outgoingCommand = enet_peer_find_sent_reliable_command (peer, reliableSequenceNumber, channelID);
+    if (outgoingCommand != NULL)
+      enet_peer_unindex_sent_reliable_command (peer, outgoingCommand);
+    else
     {
        outgoingCommand = enet_protocol_find_sent_reliable_command (& peer -> outgoingCommands, reliableSequenceNumber, channelID);
        if (outgoingCommand == NULL)
@@ -1384,6 +1375,8 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
 
        outgoingCommand -> roundTripTimeout *= 2;
 
+       enet_peer_unindex_sent_reliable_command (peer, outgoingCommand);
+
        if (outgoingCommand -> packet != NULL)
        {
          peer -> reliableDataInTransit -= outgoingCommand -> fragmentLength;
@@ -1509,6 +1502,8 @@ enet_protocol_check_outgoing_commands (ENetHost * host, ENetPeer * peer, ENetLis
 
           enet_list_insert (enet_list_end (& peer -> sentReliableCommands),
                             enet_list_remove (& outgoingCommand -> outgoingCommandList));
+
+          enet_peer_index_sent_reliable_command (peer, outgoingCommand);
 
           outgoingCommand -> sentTime = host -> serviceTime;
 

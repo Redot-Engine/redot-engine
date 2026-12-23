@@ -328,6 +328,11 @@ enet_peer_reset_queues (ENetPeer * peer)
       enet_free (enet_list_remove (enet_list_begin (& peer -> acknowledgements)));
 
     enet_peer_reset_outgoing_commands (& peer -> sentReliableCommands);
+    enet_free (peer -> sentReliableIndex);
+    peer -> sentReliableIndex = NULL;
+    peer -> sentReliableIndexMask = 0;
+    peer -> sentReliableIndexCount = 0;
+    peer -> sentReliableIndexDisabled = 0;
     enet_peer_reset_outgoing_commands (& peer -> outgoingCommands);
     enet_peer_reset_outgoing_commands (& peer -> outgoingSendReliableCommands);
     enet_peer_reset_incoming_commands (& peer -> dispatchedCommands);
@@ -347,6 +352,165 @@ enet_peer_reset_queues (ENetPeer * peer)
 
     peer -> channels = NULL;
     peer -> channelCount = 0;
+}
+
+/* Hash index over sentReliableCommands keyed by channel and reliable sequence number, so acknowledgements
+   do not scan the list. Falls back to scanning until the list drains if a key repeats or allocation fails. */
+
+static size_t
+enet_peer_sent_reliable_slot (enet_uint8 channelID, enet_uint16 reliableSequenceNumber, size_t mask)
+{
+    enet_uint32 hash = (((enet_uint32) channelID << 16) | reliableSequenceNumber) * 0x9E3779B1u;
+    return (hash ^ (hash >> 16)) & mask;
+}
+
+static void
+enet_peer_disable_sent_reliable_index (ENetPeer * peer)
+{
+    enet_free (peer -> sentReliableIndex);
+    peer -> sentReliableIndex = NULL;
+    peer -> sentReliableIndexMask = 0;
+    peer -> sentReliableIndexCount = 0;
+    peer -> sentReliableIndexDisabled = 1;
+}
+
+static int
+enet_peer_insert_sent_reliable_slot (ENetOutgoingCommand ** table, size_t mask, ENetOutgoingCommand * outgoingCommand)
+{
+    size_t slot = enet_peer_sent_reliable_slot (outgoingCommand -> command.header.channelID, outgoingCommand -> reliableSequenceNumber, mask);
+
+    while (table [slot] != NULL)
+    {
+       if (table [slot] -> reliableSequenceNumber == outgoingCommand -> reliableSequenceNumber &&
+           table [slot] -> command.header.channelID == outgoingCommand -> command.header.channelID)
+         return -1;
+
+       slot = (slot + 1) & mask;
+    }
+
+    table [slot] = outgoingCommand;
+    return 0;
+}
+
+void
+enet_peer_index_sent_reliable_command (ENetPeer * peer, ENetOutgoingCommand * outgoingCommand)
+{
+    if (peer -> sentReliableIndexDisabled)
+    {
+       if (enet_list_front (& peer -> sentReliableCommands) != outgoingCommand)
+         return;
+
+       peer -> sentReliableIndexDisabled = 0;
+    }
+
+    if ((peer -> sentReliableIndexCount + 1) * 2 > peer -> sentReliableIndexMask + 1)
+    {
+       size_t capacity = peer -> sentReliableIndex != NULL ? (peer -> sentReliableIndexMask + 1) * 2 : 64;
+       ENetOutgoingCommand ** table = (ENetOutgoingCommand **) enet_malloc (capacity * sizeof (ENetOutgoingCommand *));
+       size_t slot;
+
+       if (table == NULL)
+       {
+          enet_peer_disable_sent_reliable_index (peer);
+          return;
+       }
+
+       memset (table, 0, capacity * sizeof (ENetOutgoingCommand *));
+
+       if (peer -> sentReliableIndex != NULL)
+       {
+          for (slot = 0; slot <= peer -> sentReliableIndexMask; ++ slot)
+            if (peer -> sentReliableIndex [slot] != NULL)
+              enet_peer_insert_sent_reliable_slot (table, capacity - 1, peer -> sentReliableIndex [slot]);
+
+          enet_free (peer -> sentReliableIndex);
+       }
+
+       peer -> sentReliableIndex = table;
+       peer -> sentReliableIndexMask = capacity - 1;
+    }
+
+    if (enet_peer_insert_sent_reliable_slot (peer -> sentReliableIndex, peer -> sentReliableIndexMask, outgoingCommand) < 0)
+    {
+       enet_peer_disable_sent_reliable_index (peer);
+       return;
+    }
+
+    ++ peer -> sentReliableIndexCount;
+}
+
+void
+enet_peer_unindex_sent_reliable_command (ENetPeer * peer, ENetOutgoingCommand * outgoingCommand)
+{
+    ENetOutgoingCommand ** table = peer -> sentReliableIndex;
+    size_t mask = peer -> sentReliableIndexMask, slot, next, home;
+
+    if (table == NULL)
+      return;
+
+    slot = enet_peer_sent_reliable_slot (outgoingCommand -> command.header.channelID, outgoingCommand -> reliableSequenceNumber, mask);
+
+    while (table [slot] != outgoingCommand)
+    {
+       if (table [slot] == NULL)
+         return;
+
+       slot = (slot + 1) & mask;
+    }
+
+    table [slot] = NULL;
+    -- peer -> sentReliableIndexCount;
+
+    for (next = (slot + 1) & mask; table [next] != NULL; next = (next + 1) & mask)
+    {
+       home = enet_peer_sent_reliable_slot (table [next] -> command.header.channelID, table [next] -> reliableSequenceNumber, mask);
+
+       if (slot <= next ? (slot < home && home <= next) : (slot < home || home <= next))
+         continue;
+
+       table [slot] = table [next];
+       table [next] = NULL;
+       slot = next;
+    }
+}
+
+ENetOutgoingCommand *
+enet_peer_find_sent_reliable_command (ENetPeer * peer, enet_uint16 reliableSequenceNumber, enet_uint8 channelID)
+{
+    ENetListIterator currentCommand;
+    size_t slot;
+
+    if (peer -> sentReliableIndexDisabled)
+    {
+       for (currentCommand = enet_list_begin (& peer -> sentReliableCommands);
+            currentCommand != enet_list_end (& peer -> sentReliableCommands);
+            currentCommand = enet_list_next (currentCommand))
+       {
+          ENetOutgoingCommand * outgoingCommand = (ENetOutgoingCommand *) currentCommand;
+
+          if (outgoingCommand -> reliableSequenceNumber == reliableSequenceNumber &&
+              outgoingCommand -> command.header.channelID == channelID)
+            return outgoingCommand;
+       }
+
+       return NULL;
+    }
+
+    if (peer -> sentReliableIndex == NULL)
+      return NULL;
+
+    for (slot = enet_peer_sent_reliable_slot (channelID, reliableSequenceNumber, peer -> sentReliableIndexMask);
+         peer -> sentReliableIndex [slot] != NULL;
+         slot = (slot + 1) & peer -> sentReliableIndexMask)
+    {
+       ENetOutgoingCommand * outgoingCommand = peer -> sentReliableIndex [slot];
+
+       if (outgoingCommand -> reliableSequenceNumber == reliableSequenceNumber &&
+           outgoingCommand -> command.header.channelID == channelID)
+         return outgoingCommand;
+    }
+
+    return NULL;
 }
 
 void
