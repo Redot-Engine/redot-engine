@@ -409,10 +409,8 @@ void JoltBody3D::save_step_snapshot(StepSnapshot &r_snapshot) const {
 	r_snapshot.kinematic_transform = kinematic_transform;
 	r_snapshot.linear_velocity = jolt_body->GetLinearVelocity();
 	r_snapshot.angular_velocity = jolt_body->GetAngularVelocity();
-	if (jolt_body->IsDynamic()) {
-		r_snapshot.force = jolt_body->GetAccumulatedForce();
-		r_snapshot.torque = jolt_body->GetAccumulatedTorque();
-	}
+	r_snapshot.force = jolt_body->IsDynamic() ? jolt_body->GetAccumulatedForce() : JPH::Vec3::sZero();
+	r_snapshot.torque = jolt_body->IsDynamic() ? jolt_body->GetAccumulatedTorque() : JPH::Vec3::sZero();
 	r_snapshot.sleeping = !jolt_body->IsActive();
 	r_snapshot.query_pending = call_queries_element.in_list();
 }

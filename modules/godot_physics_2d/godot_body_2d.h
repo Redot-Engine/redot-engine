@@ -175,6 +175,7 @@ public:
 		real_t angular_velocity = real_t();
 		Vector2 applied_force;
 		real_t applied_torque = real_t();
+		real_t still_time = 0.0;
 		bool active = false;
 		bool query_pending = false;
 	};

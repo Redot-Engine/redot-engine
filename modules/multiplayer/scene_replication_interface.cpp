@@ -123,6 +123,23 @@ static bool _is_finite_value(const Variant &p_value, int p_depth = 0) {
 			}
 			return true;
 		}
+		case Variant::PACKED_COLOR_ARRAY: {
+			for (const Color &col : PackedColorArray(p_value)) {
+				if (!Math::is_finite(col.r) || !Math::is_finite(col.g) || !Math::is_finite(col.b) || !Math::is_finite(col.a)) {
+					return false;
+				}
+			}
+			return true;
+		}
+		case Variant::PROJECTION: {
+			const Projection pr = p_value;
+			for (int i = 0; i < 4; i++) {
+				if (!pr.columns[i].is_finite()) {
+					return false;
+				}
+			}
+			return true;
+		}
 		case Variant::PACKED_VECTOR4_ARRAY: {
 			for (const Vector4 &v : PackedVector4Array(p_value)) {
 				if (!v.is_finite()) {
@@ -768,7 +785,8 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 	HashSet<int> &dirty = p_sync->get_fast_relevancy_dirty();
 	const uint32_t seen = p_sync->get_fast_relevancy_epoch();
 	if (seen != relevancy_grid.epoch) {
-		if (seen < relevancy_grid.moved_base) {
+		// A pass that is not synced yet checks every peer anyway.
+		if (!p_sync->is_fast_relevancy_synced() || seen < relevancy_grid.moved_base) {
 			p_sync->set_fast_relevancy_synced(false);
 		} else {
 			for (uint32_t e = seen; e < relevancy_grid.epoch; e++) {
@@ -1900,6 +1918,9 @@ void SceneReplicationInterface::_clear_sync_pending(PeerInfo &p_info, uint32_t p
 
 void SceneReplicationInterface::_forget_sync_baseline(PeerInfo &p_info, uint32_t p_slot) {
 	// Sized up so the epoch bump also invalidates acks for full states sent before any baseline existed.
+	if (p_slot == UINT32_MAX) {
+		return; // Never assigned a slot.
+	}
 	if (p_slot >= p_info.baselines.size()) {
 		p_info.baselines.resize(p_slot + 1);
 	}

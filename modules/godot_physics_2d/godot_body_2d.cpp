@@ -697,6 +697,7 @@ void GodotBody2D::save_step_snapshot(StepSnapshot &r_snapshot) const {
 	r_snapshot.angular_velocity = angular_velocity;
 	r_snapshot.applied_force = applied_force;
 	r_snapshot.applied_torque = applied_torque;
+	r_snapshot.still_time = still_time;
 	r_snapshot.active = active;
 	r_snapshot.query_pending = direct_state_query_list.in_list();
 }
@@ -712,6 +713,7 @@ void GodotBody2D::restore_step_snapshot(const StepSnapshot &p_snapshot) {
 	angular_velocity = p_snapshot.angular_velocity;
 	applied_force = p_snapshot.applied_force;
 	applied_torque = p_snapshot.applied_torque;
+	still_time = p_snapshot.still_time;
 	set_active(p_snapshot.active);
 	if (!p_snapshot.query_pending) {
 		cancel_state_query();

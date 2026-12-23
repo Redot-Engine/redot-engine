@@ -169,6 +169,7 @@ public:
 		Vector3 angular_velocity = Vector3();
 		Vector3 applied_force;
 		Vector3 applied_torque = Vector3();
+		real_t still_time = 0.0;
 		bool active = false;
 		bool query_pending = false;
 	};

@@ -160,6 +160,7 @@ private:
 		double bytes_rate[2] = {};
 		double packets_rate[2] = {};
 		LocalVector<uint64_t> pings;
+		LocalVector<uint64_t> expired_pings; ///< Counted as lost, but a late pong still measures the round trip.
 		double loss = 0;
 		bool has_loss = false;
 	};

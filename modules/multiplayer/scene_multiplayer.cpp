@@ -625,6 +625,10 @@ void SceneMultiplayer::_send_pings(uint64_t p_usec) {
 		uint32_t expired = 0;
 		while (expired < ps.pings.size() && (p_usec - ps.pings[expired] > timeout || ps.pings.size() - expired >= MAX_OUTSTANDING_PINGS)) {
 			_ping_outcome(ps, true);
+			if (ps.expired_pings.size() >= MAX_OUTSTANDING_PINGS) {
+				ps.expired_pings.remove_at(0);
+			}
+			ps.expired_pings.push_back(ps.pings[expired]);
 			expired++;
 		}
 		if (expired) {
@@ -664,12 +668,21 @@ void SceneMultiplayer::_on_pong(int p_from, uint64_t p_sent_usec, uint64_t p_rem
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	ERR_FAIL_COND(p_sent_usec > now || now - p_sent_usec > 60000000);
 	PeerStats *ps = peer_stats.getptr(p_from);
-	const int64_t idx = ps ? ps->pings.find(p_sent_usec) : -1;
-	if (idx < 0) {
-		return; // Only answers to our own pings count, so a peer can't forge its round trip time.
+	if (!ps) {
+		return;
 	}
-	ps->pings.remove_at(idx);
-	_ping_outcome(*ps, false);
+	// Only answers to our own pings count, so a peer can't forge its round trip time.
+	const int64_t idx = ps->pings.find(p_sent_usec);
+	if (idx >= 0) {
+		ps->pings.remove_at(idx);
+		_ping_outcome(*ps, false);
+	} else {
+		const int64_t late = ps->expired_pings.find(p_sent_usec);
+		if (late < 0) {
+			return;
+		}
+		ps->expired_pings.remove_at(late);
+	}
 	const double rtt = double(now - p_sent_usec);
 	PeerClock &pc = peer_clocks[p_from];
 	if (!pc.has_rtt) {
