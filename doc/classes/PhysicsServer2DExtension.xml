@@ -1088,6 +1088,15 @@
 				Overridable version of [method PhysicsServer2D.space_set_param].
 			</description>
 		</method>
+		<method name="_space_step" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="space" type="RID" />
+			<param index="1" name="delta" type="float" />
+			<param index="2" name="bodies" type="RID[]" />
+			<description>
+				Overridable version of [method PhysicsServer2D.space_step].
+			</description>
+		</method>
 		<method name="_step" qualifiers="virtual required">
 			<return type="void" />
 			<param index="0" name="step" type="float" />

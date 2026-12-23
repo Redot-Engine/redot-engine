@@ -158,6 +158,8 @@ class GodotBody3D : public GodotCollisionObject3D {
 	friend class GodotPhysicsDirectBodyState3D; /// I give up, too many functions to expose
 
 public:
+	_FORCE_INLINE_ bool is_state_query_pending() const { return direct_state_query_list.in_list(); }
+	void cancel_state_query();
 	void set_state_sync_callback(const Callable &p_callable);
 	void set_force_integration_callback(const Callable &p_callable, const Variant &p_udata = Variant());
 

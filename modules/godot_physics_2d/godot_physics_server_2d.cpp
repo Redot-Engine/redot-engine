@@ -45,6 +45,7 @@
 #include "core/config/project_settings.h"
 #include "core/debugger/engine_debugger.h"
 #include "core/os/os.h"
+#include "core/variant/typed_array.h"
 
 #define FLUSH_QUERY_CHECK(m_object) \
 	ERR_FAIL_COND_MSG(m_object->get_space() && flushing_queries, "Can't change this state while flushing queries. Use call_deferred() or set_deferred() to change monitoring state instead.");
@@ -1311,6 +1312,68 @@ void GodotPhysicsServer2D::step(real_t p_step) {
 		active_objects += E->get_active_objects();
 		collision_pairs += E->get_collision_pairs();
 	}
+}
+
+void GodotPhysicsServer2D::space_step(RID p_space, real_t p_delta, const TypedArray<RID> &p_bodies) {
+	GodotSpace2D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND(p_delta <= 0);
+	ERR_FAIL_COND_MSG(space->is_locked() || flushing_queries, "Can't step a space while it is being stepped or its queries are being flushed.");
+	if (!active) {
+		return;
+	}
+
+	HashSet<const GodotBody2D *> simulated;
+	for (int i = 0; i < p_bodies.size(); i++) {
+		const GodotBody2D *body = body_owner.get_or_null(p_bodies[i]);
+		ERR_CONTINUE_MSG(!body || body->get_space() != space, "Bodies to simulate must belong to the stepped space.");
+		simulated.insert(body);
+	}
+
+	struct SavedBody {
+		GodotBody2D *body = nullptr;
+		Transform2D transform;
+		Vector2 linear_velocity;
+		real_t angular_velocity = real_t();
+		bool active = false;
+		bool query_pending = false;
+	};
+	LocalVector<SavedBody> saved;
+	if (!simulated.is_empty()) {
+		for (GodotCollisionObject2D *E : space->get_objects()) {
+			if (E->get_type() != GodotCollisionObject2D::TYPE_BODY) {
+				continue;
+			}
+			GodotBody2D *body = static_cast<GodotBody2D *>(E);
+			if (body->get_mode() < PhysicsServer2D::BODY_MODE_RIGID || simulated.has(body)) {
+				continue;
+			}
+			saved.push_back({ body, body->get_transform(), body->get_linear_velocity(), body->get_angular_velocity(), body->is_active(), body->is_state_query_pending() });
+		}
+	}
+
+	_update_shapes();
+	stepper->step(space, p_delta);
+
+	// Bodies that were not simulated only acted as obstacles.
+	for (const SavedBody &E : saved) {
+		if (!E.active && !E.body->is_active()) {
+			continue;
+		}
+		E.body->set_state(PhysicsServer2D::BODY_STATE_TRANSFORM, E.transform);
+		E.body->set_linear_velocity(E.linear_velocity);
+		E.body->set_angular_velocity(E.angular_velocity);
+		if (!E.active) {
+			E.body->set_active(false);
+		}
+		if (!E.query_pending) {
+			E.body->cancel_state_query();
+		}
+	}
+
+	flushing_queries = true;
+	space->call_queries();
+	flushing_queries = false;
 }
 
 void GodotPhysicsServer2D::sync() {

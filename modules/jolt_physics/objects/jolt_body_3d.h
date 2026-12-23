@@ -162,6 +162,8 @@ private:
 	void _sleep_allowed_changed();
 
 public:
+	bool is_call_queries_pending() const { return call_queries_element.in_list(); }
+	void cancel_call_queries() { _dequeue_call_queries(); }
 	JoltBody3D();
 	virtual ~JoltBody3D() override;
 

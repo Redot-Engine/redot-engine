@@ -43,12 +43,23 @@
 #include "core/io/marshalls.h"
 #include "core/math/math_funcs.h"
 #include "core/os/os.h"
+#include "core/variant/typed_array.h"
 #include "scene/main/multiplayer_api.h"
 #include "scene_multiplayer.h"
 
 #include "scene/2d/node_2d.h"
+#ifndef PHYSICS_2D_DISABLED
+#include "scene/2d/physics/area_2d.h"
+#include "scene/2d/physics/rigid_body_2d.h"
+#include "servers/physics_2d/physics_server_2d.h"
+#endif
 #ifndef _3D_DISABLED
 #include "scene/3d/node_3d.h"
+#ifndef PHYSICS_3D_DISABLED
+#include "scene/3d/physics/area_3d.h"
+#include "scene/3d/physics/rigid_body_3d.h"
+#include "servers/physics_3d/physics_server_3d.h"
+#endif
 #endif
 
 static int _half_float_component_count(Variant::Type p_type) {
@@ -511,13 +522,33 @@ void MultiplayerSynchronizer::clear_lag_history() {
 	lag_history.clear();
 }
 
+// Transform notifications are skipped for nodes whose global transform is already dirty,
+// so collision objects are moved on the physics server directly.
 static void _flush_transforms(Node *p_node, int p_depth = 0) {
 	if (CanvasItem *ci = Object::cast_to<CanvasItem>(p_node)) {
 		ci->force_update_transform();
+#ifndef PHYSICS_2D_DISABLED
+		if (CollisionObject2D *co = Object::cast_to<CollisionObject2D>(ci)) {
+			if (Object::cast_to<Area2D>(co)) {
+				PhysicsServer2D::get_singleton()->area_set_transform(co->get_rid(), co->get_global_transform());
+			} else {
+				PhysicsServer2D::get_singleton()->body_set_state(co->get_rid(), PhysicsServer2D::BODY_STATE_TRANSFORM, co->get_global_transform());
+			}
+		}
+#endif
 	}
 #ifndef _3D_DISABLED
 	else if (Node3D *n3 = Object::cast_to<Node3D>(p_node)) {
 		n3->force_update_transform();
+#ifndef PHYSICS_3D_DISABLED
+		if (CollisionObject3D *co = Object::cast_to<CollisionObject3D>(n3)) {
+			if (Object::cast_to<Area3D>(co)) {
+				PhysicsServer3D::get_singleton()->area_set_transform(co->get_rid(), co->get_global_transform());
+			} else {
+				PhysicsServer3D::get_singleton()->body_set_state(co->get_rid(), PhysicsServer3D::BODY_STATE_TRANSFORM, co->get_global_transform());
+			}
+		}
+#endif
 	}
 #endif
 	if (p_depth < 8) {
@@ -732,6 +763,43 @@ void MultiplayerSynchronizer::queue_input(uint32_t p_seq, const Variant &p_input
 	input_queue.push_back({ p_seq, p_input });
 }
 
+struct RollbackBody {
+	RID space;
+	TypedArray<RID> bodies;
+	bool is_3d = false;
+};
+
+static bool _get_rollback_body(Node *p_root, RollbackBody &r_body) {
+#ifndef PHYSICS_2D_DISABLED
+	if (RigidBody2D *body = Object::cast_to<RigidBody2D>(p_root)) {
+		r_body.space = PhysicsServer2D::get_singleton()->body_get_space(body->get_rid());
+		r_body.bodies.push_back(body->get_rid());
+		return r_body.space.is_valid();
+	}
+#endif
+#if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
+	if (RigidBody3D *body = Object::cast_to<RigidBody3D>(p_root)) {
+		r_body.space = PhysicsServer3D::get_singleton()->body_get_space(body->get_rid());
+		r_body.bodies.push_back(body->get_rid());
+		r_body.is_3d = true;
+		return r_body.space.is_valid();
+	}
+#endif
+	return false;
+}
+
+static void _step_rollback(const RollbackBody &p_body, real_t p_delta) {
+#if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
+	if (p_body.is_3d) {
+		PhysicsServer3D::get_singleton()->space_step(p_body.space, p_delta, p_body.bodies);
+		return;
+	}
+#endif
+#ifndef PHYSICS_2D_DISABLED
+	PhysicsServer2D::get_singleton()->space_step(p_body.space, p_delta, p_body.bodies);
+#endif
+}
+
 Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, uint32_t p_ack, uint64_t p_usec) {
 	Node *visual = correction_smoothing > 0 ? _get_correction_node() : nullptr;
 	const ObjectID visual_id = visual ? visual->get_instance_id() : ObjectID();
@@ -774,8 +842,18 @@ Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Obj
 		}
 		pending_inputs.resize(pending_inputs.size() - drop);
 	}
+	RollbackBody rollback;
+	const bool rolling_back = physics_rollback && !pending_inputs.is_empty() && _get_rollback_body(get_root_node(), rollback);
+	if (rolling_back) {
+		// The authoritative transform must reach the physics server before stepping.
+		_flush_transforms(get_root_node());
+	}
+	const real_t rollback_delta = 1.0 / MAX(1, Engine::get_singleton()->get_physics_ticks_per_second());
 	for (uint32_t i = 0; i < pending_inputs.size(); i++) {
 		emit_signal(SNAME("replay_input"), pending_inputs[i].input);
+		if (rolling_back) {
+			_step_rollback(rollback, rollback_delta);
+		}
 	}
 #ifdef DEBUG_ENABLED
 	if (profiling && predicted.size()) {
@@ -1348,6 +1426,8 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_pending_input_count"), &MultiplayerSynchronizer::get_pending_input_count);
 	ClassDB::bind_method(D_METHOD("set_adaptive_input_buffer", "enabled"), &MultiplayerSynchronizer::set_adaptive_input_buffer);
 	ClassDB::bind_method(D_METHOD("is_adaptive_input_buffer"), &MultiplayerSynchronizer::is_adaptive_input_buffer);
+	ClassDB::bind_method(D_METHOD("set_physics_rollback", "enabled"), &MultiplayerSynchronizer::set_physics_rollback);
+	ClassDB::bind_method(D_METHOD("is_physics_rollback"), &MultiplayerSynchronizer::is_physics_rollback);
 	ClassDB::bind_method(D_METHOD("get_input_buffer_target"), &MultiplayerSynchronizer::get_input_buffer_target);
 	ClassDB::bind_method(D_METHOD("get_input_buffer_offset"), &MultiplayerSynchronizer::get_input_buffer_offset);
 	ClassDB::bind_method(D_METHOD("get_input_time_scale"), &MultiplayerSynchronizer::get_input_time_scale);
@@ -1379,6 +1459,7 @@ void MultiplayerSynchronizer::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "relevancy_radius", PROPERTY_HINT_RANGE, "0,10000,0.1,or_greater"), "set_relevancy_radius", "get_relevancy_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "input_authority", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_input_authority", "get_input_authority");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "adaptive_input_buffer"), "set_adaptive_input_buffer", "is_adaptive_input_buffer");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "physics_rollback"), "set_physics_rollback", "is_physics_rollback");
 	ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "correction_node", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "Node2D,Node3D"), "set_correction_node", "get_correction_node");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "correction_smoothing", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater,suffix:s"), "set_correction_smoothing", "get_correction_smoothing");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "correction_snap_distance", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater"), "set_correction_snap_distance", "get_correction_snap_distance");

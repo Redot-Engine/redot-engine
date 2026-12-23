@@ -192,6 +192,8 @@
 #include "tests/scene/test_physics_material.h"
 #endif // PHYSICS_3D_DISABLED
 
+#include "tests/servers/test_physics_space_step.h"
+
 #ifdef MODULE_NAVIGATION_2D_ENABLED
 #include "tests/scene/test_navigation_agent_2d.h"
 #include "tests/scene/test_navigation_obstacle_2d.h"

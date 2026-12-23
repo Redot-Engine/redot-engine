@@ -767,6 +767,12 @@ void GodotBody3D::wakeup_neighbours() {
 	}
 }
 
+void GodotBody3D::cancel_state_query() {
+	if (direct_state_query_list.in_list() && get_space()) {
+		get_space()->body_remove_from_state_query_list(&direct_state_query_list);
+	}
+}
+
 void GodotBody3D::call_queries() {
 	Variant direct_state_variant = get_direct_state();
 

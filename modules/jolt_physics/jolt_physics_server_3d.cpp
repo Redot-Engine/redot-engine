@@ -61,6 +61,8 @@
 #include "spaces/jolt_physics_direct_space_state_3d.h"
 #include "spaces/jolt_space_3d.h"
 
+#include "core/variant/typed_array.h"
+
 JoltPhysicsServer3D::JoltPhysicsServer3D(bool p_on_separate_thread) :
 		on_separate_thread(p_on_separate_thread) {
 	singleton = this;
@@ -1633,6 +1635,68 @@ void JoltPhysicsServer3D::step(real_t p_step) {
 
 		job_system->post_step();
 	}
+}
+
+void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArray<RID> &p_bodies) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND(p_delta <= 0);
+	ERR_FAIL_COND_MSG(space->is_stepping() || flushing_queries, "Can't step a space while it is being stepped or its queries are being flushed.");
+	if (!active) {
+		return;
+	}
+
+	HashSet<const JoltBody3D *> simulated;
+	for (int i = 0; i < p_bodies.size(); i++) {
+		const JoltBody3D *body = body_owner.get_or_null(p_bodies[i]);
+		ERR_CONTINUE_MSG(!body || body->get_space() != space, "Bodies to simulate must belong to the stepped space.");
+		simulated.insert(body);
+	}
+
+	struct SavedBody {
+		JoltBody3D *body = nullptr;
+		Variant transform;
+		Vector3 linear_velocity;
+		Vector3 angular_velocity;
+		bool sleeping = false;
+		bool query_pending = false;
+	};
+	LocalVector<SavedBody> saved;
+	if (!simulated.is_empty()) {
+		JPH::BodyIDVector ids;
+		space->get_physics_system().GetBodies(ids);
+		for (const JPH::BodyID &id : ids) {
+			JoltBody3D *body = space->try_get_body(id);
+			if (body == nullptr || !body->is_rigid() || simulated.has(body)) {
+				continue;
+			}
+			saved.push_back({ body, body->get_state(BODY_STATE_TRANSFORM), body->get_linear_velocity(), body->get_angular_velocity(), body->is_sleeping(), body->is_call_queries_pending() });
+		}
+	}
+
+	job_system->pre_step();
+	space->step((float)p_delta);
+	job_system->post_step();
+
+	// Bodies that were not simulated only acted as obstacles.
+	for (const SavedBody &E : saved) {
+		if (E.sleeping && E.body->is_sleeping()) {
+			continue;
+		}
+		E.body->set_state(BODY_STATE_TRANSFORM, E.transform);
+		E.body->set_linear_velocity(E.linear_velocity);
+		E.body->set_angular_velocity(E.angular_velocity);
+		if (E.sleeping) {
+			E.body->set_is_sleeping(true);
+		}
+		if (!E.query_pending) {
+			E.body->cancel_call_queries();
+		}
+	}
+
+	flushing_queries = true;
+	space->call_queries();
+	flushing_queries = false;
 }
 
 void JoltPhysicsServer3D::sync() {

@@ -1310,6 +1310,15 @@
 			<description>
 			</description>
 		</method>
+		<method name="_space_step" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="space" type="RID" />
+			<param index="1" name="delta" type="float" />
+			<param index="2" name="bodies" type="RID[]" />
+			<description>
+				Overridable version of [method PhysicsServer3D.space_step].
+			</description>
+		</method>
 		<method name="_sphere_shape_create" qualifiers="virtual required">
 			<return type="RID" />
 			<description>

@@ -109,6 +109,7 @@ private:
 	uint32_t last_received_input = 0;
 	uint32_t last_processed_input = 0;
 	bool adaptive_input_buffer = false;
+	bool physics_rollback = false;
 	int input_buffer_target = 1;
 	bool input_refilling = true;
 	int input_window_pops = 0;
@@ -201,6 +202,8 @@ public:
 	int get_pending_input_count() const { return input_queue.size(); }
 	void set_adaptive_input_buffer(bool p_enabled);
 	bool is_adaptive_input_buffer() const { return adaptive_input_buffer; }
+	void set_physics_rollback(bool p_enabled) { physics_rollback = p_enabled; }
+	bool is_physics_rollback() const { return physics_rollback; }
 	int get_input_buffer_target() const { return input_buffer_target; }
 	int8_t take_input_buffer_report();
 	void receive_input_buffer_report(int8_t p_report);

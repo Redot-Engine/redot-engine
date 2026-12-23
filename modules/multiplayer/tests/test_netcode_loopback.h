@@ -40,6 +40,7 @@
 #include "../scene_multiplayer.h"
 #include "../scene_replication_config.h"
 
+#include "core/config/engine.h"
 #include "core/io/marshalls.h"
 #include "core/math/random_pcg.h"
 #include "core/os/os.h"
@@ -50,6 +51,11 @@
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/test_tools.h"
+
+#ifndef PHYSICS_2D_DISABLED
+#include "scene/2d/physics/rigid_body_2d.h"
+#include "servers/physics_2d/physics_server_2d.h"
+#endif
 
 #include "modules/modules_enabled.gen.h"
 #ifdef MODULE_ENET_ENABLED
@@ -834,6 +840,107 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Client prediction reconciles with s
 	CHECK(client_sync->get_unacknowledged_input_count() == 0);
 	CHECK(harness.replays > 0);
 }
+
+#ifndef PHYSICS_2D_DISABLED
+struct RigidReplayHarness : public Object {
+	RigidBody2D *body = nullptr;
+	int replays = 0;
+	void replay(const Variant &p_input) {
+		body->apply_central_impulse(Vector2(p_input, 0));
+		replays++;
+	}
+};
+
+static RigidBody2D *_make_rigid_2d(Node *p_parent, const String &p_name, const Ref<SceneReplicationConfig> &p_config) {
+	RigidBody2D *body = memnew(RigidBody2D);
+	body->set_name(p_name);
+	body->set_gravity_scale(0);
+	body->set_linear_damp_mode(RigidBody2D::DAMP_MODE_REPLACE);
+	body->set_linear_damp(0);
+	body->set_can_sleep(false);
+	body->set_collision_layer(0);
+	body->set_collision_mask(0);
+	p_parent->add_child(body);
+	if (p_config.is_valid()) {
+		MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+		sync->set_name("Sync");
+		sync->set_replication_config(p_config);
+		body->add_child(sync);
+	}
+	return body;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Physics rollback replays rigid body inputs") {
+	bool rollback = true;
+	SUBCASE("Rollback") {}
+	SUBCASE("Without rollback") {
+		rollback = false;
+	}
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	for (const NodePath &path : { NodePath(".:position"), NodePath(".:linear_velocity") }) {
+		cfg->add_property(path);
+		cfg->property_set_replication_mode(path, SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	}
+	const int client_id = world.endpoints[1].peer->id;
+	RigidBody2D *server = _make_rigid_2d(world.endpoints[0].root, "Ball", cfg);
+	RigidBody2D *client = _make_rigid_2d(world.endpoints[1].root, "Ball", cfg);
+	Node *root = SceneTree::get_singleton()->get_root();
+	RigidBody2D *reference = _make_rigid_2d(root, "Reference", Ref<SceneReplicationConfig>());
+	RigidBody2D *bystander = _make_rigid_2d(root, "Bystander", Ref<SceneReplicationConfig>());
+	bystander->set_linear_velocity(Vector2(0, 30));
+	MultiplayerSynchronizer *server_sync = Object::cast_to<MultiplayerSynchronizer>(server->get_node(NodePath("Sync")));
+	MultiplayerSynchronizer *client_sync = Object::cast_to<MultiplayerSynchronizer>(client->get_node(NodePath("Sync")));
+	server_sync->set_input_authority(client_id);
+	client_sync->set_input_authority(client_id);
+	client_sync->set_physics_rollback(rollback);
+	RigidReplayHarness harness;
+	harness.body = client;
+	client_sync->connect("replay_input", callable_mp(&harness, &RigidReplayHarness::replay));
+
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	const real_t dt = 1.0 / Engine::get_singleton()->get_physics_ticks_per_second();
+	int steps = 0;
+	auto physics_tick = [&]() {
+		ps->step(dt);
+		ps->flush_queries();
+		steps++;
+	};
+	world.poll();
+	physics_tick();
+
+	real_t worst = 0;
+	for (int t = 0; t < 120; t++) {
+		client_sync->submit_input(1.0);
+		client->apply_central_impulse(Vector2(1, 0));
+		reference->apply_central_impulse(Vector2(1, 0));
+		const Variant input = server_sync->pop_input();
+		if (input.get_type() != Variant::NIL) {
+			server->apply_central_impulse(Vector2(input, 0));
+		}
+		physics_tick();
+		world.endpoints[0].mp->poll();
+		// The client only hears from the server every few ticks, so several inputs are replayed at once.
+		if (t % 4 == 3) {
+			world.endpoints[1].mp->poll();
+			worst = MAX(worst, client->get_position().distance_to(reference->get_position()));
+		}
+	}
+
+	CHECK(harness.replays > 100);
+	if (rollback) {
+		CHECK_MESSAGE(worst < 0.01, vformat("Replayed physics must rebuild the prediction, off by %f.", worst));
+		CHECK(client->get_linear_velocity().is_equal_approx(reference->get_linear_velocity()));
+	} else {
+		CHECK_MESSAGE(worst > 1, "Without stepping, replayed impulses must not move the body.");
+	}
+	CHECK_MESSAGE(bystander->get_position().is_equal_approx(Vector2(0, 30 * dt * steps)), "Replays must not advance other bodies.");
+	CHECK(bystander->get_linear_velocity() == Vector2(0, 30));
+	memdelete(reference);
+	memdelete(bystander);
+}
+#endif // PHYSICS_2D_DISABLED
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Repeated inputs are sent compactly and arrive intact") {
 	LoopbackWorld world(1);

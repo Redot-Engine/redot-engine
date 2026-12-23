@@ -1,0 +1,191 @@
+/**************************************************************************/
+/*  test_physics_space_step.h                                             */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             REDOT ENGINE                               */
+/*                        https://redotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2024-present Redot Engine contributors                   */
+/*                                          (see REDOT_AUTHORS.md)        */
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/variant/typed_array.h"
+#include "tests/test_macros.h"
+
+#ifndef PHYSICS_2D_DISABLED
+#include "servers/physics_2d/physics_server_2d.h"
+#endif
+#ifndef PHYSICS_3D_DISABLED
+#include "servers/physics_3d/physics_server_3d.h"
+#endif
+
+namespace TestPhysicsSpaceStep {
+
+class StateCounter : public Object {
+	GDCLASS(StateCounter, Object);
+
+public:
+	int calls = 0;
+	void on_state(Object *p_state) { calls++; }
+};
+
+#ifndef PHYSICS_2D_DISABLED
+TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	const RID space = ps->space_create();
+	ps->space_set_active(space, true);
+	const RID shape = ps->circle_shape_create();
+	ps->shape_set_data(shape, 1.0);
+
+	auto make_body = [&](const Vector2 &p_pos, const Vector2 &p_velocity) {
+		const RID body = ps->body_create();
+		ps->body_set_mode(body, PhysicsServer2D::BODY_MODE_RIGID);
+		ps->body_add_shape(body, shape);
+		ps->body_set_param(body, PhysicsServer2D::BODY_PARAM_GRAVITY_SCALE, 0.0);
+		ps->body_set_param(body, PhysicsServer2D::BODY_PARAM_LINEAR_DAMP_MODE, PhysicsServer2D::BODY_DAMP_MODE_REPLACE);
+		ps->body_set_param(body, PhysicsServer2D::BODY_PARAM_LINEAR_DAMP, 0.0);
+		ps->body_set_space(body, space);
+		ps->body_set_state(body, PhysicsServer2D::BODY_STATE_TRANSFORM, Transform2D(0, p_pos));
+		ps->body_set_state(body, PhysicsServer2D::BODY_STATE_LINEAR_VELOCITY, p_velocity);
+		return body;
+	};
+	auto pos = [&](RID p_body) { return Transform2D(ps->body_get_state(p_body, PhysicsServer2D::BODY_STATE_TRANSFORM)).get_origin(); };
+
+	StateCounter counter_a;
+	StateCounter counter_b;
+
+	SUBCASE("Only listed bodies move") {
+		const RID a = make_body(Vector2(0, 0), Vector2(10, 0));
+		const RID b = make_body(Vector2(0, 100), Vector2(0, 10));
+		ps->body_set_state_sync_callback(a, callable_mp(&counter_a, &StateCounter::on_state));
+		ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+
+		ps->space_step(space, 0.1, only_a);
+		CHECK(pos(a).is_equal_approx(Vector2(1, 0)));
+		CHECK(pos(b) == Vector2(0, 100));
+		CHECK(Vector2(ps->body_get_state(b, PhysicsServer2D::BODY_STATE_LINEAR_VELOCITY)) == Vector2(0, 10));
+		CHECK(counter_a.calls == 1);
+		CHECK_MESSAGE(counter_b.calls == 0, "Bodies that were not simulated must not be reported.");
+
+		ps->space_step(space, 0.1, TypedArray<RID>());
+		CHECK(pos(a).is_equal_approx(Vector2(2, 0)));
+		CHECK(pos(b).is_equal_approx(Vector2(0, 101)));
+		CHECK(counter_b.calls == 1);
+		ps->free(a);
+		ps->free(b);
+	}
+
+	SUBCASE("Other bodies are obstacles that keep their state") {
+		const RID a = make_body(Vector2(0, 0), Vector2(20, 0));
+		const RID b = make_body(Vector2(2.5, 0), Vector2());
+		ps->body_set_state(b, PhysicsServer2D::BODY_STATE_SLEEPING, true);
+		ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+		for (int i = 0; i < 30; i++) {
+			ps->space_step(space, 1.0 / 60.0, only_a);
+		}
+		CHECK_MESSAGE(pos(a).x < 1.0, "The listed body must collide with the others.");
+		CHECK(pos(b) == Vector2(2.5, 0));
+		CHECK(bool(ps->body_get_state(b, PhysicsServer2D::BODY_STATE_SLEEPING)));
+		CHECK(counter_b.calls == 0);
+		ps->free(a);
+		ps->free(b);
+	}
+
+	ps->free(shape);
+	ps->free(space);
+}
+#endif // PHYSICS_2D_DISABLED
+
+#ifndef PHYSICS_3D_DISABLED
+TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	const RID space = ps->space_create();
+	ps->space_set_active(space, true);
+	const RID shape = ps->sphere_shape_create();
+	ps->shape_set_data(shape, 1.0);
+
+	auto make_body = [&](const Vector3 &p_pos, const Vector3 &p_velocity) {
+		const RID body = ps->body_create();
+		ps->body_set_mode(body, PhysicsServer3D::BODY_MODE_RIGID);
+		ps->body_add_shape(body, shape);
+		ps->body_set_param(body, PhysicsServer3D::BODY_PARAM_GRAVITY_SCALE, 0.0);
+		ps->body_set_param(body, PhysicsServer3D::BODY_PARAM_LINEAR_DAMP_MODE, PhysicsServer3D::BODY_DAMP_MODE_REPLACE);
+		ps->body_set_param(body, PhysicsServer3D::BODY_PARAM_LINEAR_DAMP, 0.0);
+		ps->body_set_space(body, space);
+		ps->body_set_state(body, PhysicsServer3D::BODY_STATE_TRANSFORM, Transform3D(Basis(), p_pos));
+		ps->body_set_state(body, PhysicsServer3D::BODY_STATE_LINEAR_VELOCITY, p_velocity);
+		return body;
+	};
+	auto pos = [&](RID p_body) { return Transform3D(ps->body_get_state(p_body, PhysicsServer3D::BODY_STATE_TRANSFORM)).get_origin(); };
+
+	StateCounter counter_b;
+
+	SUBCASE("Only listed bodies move") {
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(10, 0, 0));
+		const RID b = make_body(Vector3(0, 100, 0), Vector3(0, 10, 0));
+		ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+
+		ps->space_step(space, 0.1, only_a);
+		CHECK(pos(a).is_equal_approx(Vector3(1, 0, 0)));
+		CHECK(pos(b).is_equal_approx(Vector3(0, 100, 0)));
+		CHECK(Vector3(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_LINEAR_VELOCITY)).is_equal_approx(Vector3(0, 10, 0)));
+		CHECK(counter_b.calls == 0);
+
+		ps->space_step(space, 0.1, TypedArray<RID>());
+		CHECK(pos(a).is_equal_approx(Vector3(2, 0, 0)));
+		CHECK(pos(b).is_equal_approx(Vector3(0, 101, 0)));
+		ps->free(a);
+		ps->free(b);
+	}
+
+	SUBCASE("Other bodies are obstacles that keep their state") {
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(20, 0, 0));
+		const RID b = make_body(Vector3(2.5, 0, 0), Vector3());
+		ps->body_set_state(b, PhysicsServer3D::BODY_STATE_SLEEPING, true);
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+		for (int i = 0; i < 30; i++) {
+			ps->space_step(space, 1.0 / 60.0, only_a);
+		}
+		CHECK(pos(a).x < 1.0);
+		CHECK(pos(b).is_equal_approx(Vector3(2.5, 0, 0)));
+		CHECK(bool(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_SLEEPING)));
+		ps->free(a);
+		ps->free(b);
+	}
+
+	ps->free(shape);
+	ps->free(space);
+}
+#endif // PHYSICS_3D_DISABLED
+
+} // namespace TestPhysicsSpaceStep
