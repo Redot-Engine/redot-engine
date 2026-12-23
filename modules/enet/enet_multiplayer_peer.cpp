@@ -252,6 +252,8 @@ void ENetMultiplayerPeer::poll() {
 					break; // Socket drained.
 				}
 			}
+			// Peers replaced by a new connection from the same address are reset while servicing.
+			_disconnect_inactive_peers();
 		} break;
 		case MODE_MESH: {
 			HashSet<int> to_drop;

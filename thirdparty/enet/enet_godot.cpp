@@ -432,7 +432,12 @@ void enet_deinitialize(void) {
 }
 
 enet_uint32 enet_host_random_seed(void) {
-	return (enet_uint32)OS::get_singleton()->get_unix_time();
+	// Connect IDs come from this seed, they must differ between hosts created close together.
+	enet_uint32 seed = 0;
+	if (OS::get_singleton()->get_entropy((uint8_t *)&seed, sizeof(seed)) != OK) {
+		seed = (enet_uint32)OS::get_singleton()->get_unix_time() ^ (enet_uint32)OS::get_singleton()->get_ticks_usec();
+	}
+	return seed;
 }
 
 enet_uint32 enet_time_get(void) {

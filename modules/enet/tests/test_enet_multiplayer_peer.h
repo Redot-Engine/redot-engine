@@ -385,6 +385,104 @@ TEST_CASE("[Network][ENet][SceneTree][Benchmark] Server send cost per frame" * d
 	w.stop();
 }
 
+static bool _has_peer(Ref<ENetMultiplayerPeer> p_server, int p_id) {
+	ERR_PRINT_OFF;
+	const bool has = p_server->get_peer(p_id).is_valid();
+	ERR_PRINT_ON;
+	return has;
+}
+
+static bool _wait_connected(Ref<ENetMultiplayerPeer> p_server, Ref<ENetMultiplayerPeer> p_client) {
+	for (int i = 0; i < 3000; i++) {
+		p_server->poll();
+		p_client->poll();
+		if (MessageQueue::get_singleton()) {
+			MessageQueue::get_singleton()->flush();
+		}
+		if (p_client->get_connection_status() == MultiplayerPeer::CONNECTION_CONNECTED && _has_peer(p_server, p_client->get_unique_id())) {
+			return true;
+		}
+		OS::get_singleton()->delay_usec(1000);
+	}
+	return false;
+}
+
+TEST_CASE("[Network][ENet][SceneTree] A client reusing a stale peer's port never receives its traffic") {
+	Ref<ENetMultiplayerPeer> server;
+	const int port = _start_server(server, 0);
+	REQUIRE(port != 0);
+	int local_port = 0;
+	int leaked = 0;
+	int delivered = 0;
+	for (int round = 0; round < 12; round++) {
+		Ref<ENetMultiplayerPeer> old_client;
+		old_client.instantiate();
+		if (local_port == 0) {
+			for (int i = 0; i < 20 && local_port == 0; i++) {
+				const int candidate = 20000 + (int)(OS::get_singleton()->get_ticks_usec() % 9000) + i;
+				if (old_client->create_client("127.0.0.1", port, 0, 0, 0, candidate) == OK) {
+					local_port = candidate;
+				}
+			}
+			REQUIRE(local_port != 0);
+		} else {
+			REQUIRE(old_client->create_client("127.0.0.1", port, 0, 0, 0, local_port) == OK);
+		}
+		REQUIRE(_wait_connected(server, old_client));
+		const int old_id = old_client->get_unique_id();
+		server->set_target_peer(old_id);
+		for (int i = 0; i < 20; i++) {
+			_put(server, _make_packet(0xA0, 8));
+		}
+		server->poll();
+		MessageQueue::get_singleton()->flush();
+
+		// The client times out on its own side and closes without telling the server.
+		old_client->get_peer(1)->reset();
+		old_client->close();
+
+		Ref<ENetMultiplayerPeer> new_client;
+		new_client.instantiate();
+		REQUIRE(new_client->create_client("127.0.0.1", port, 0, 0, 0, local_port) == OK);
+		REQUIRE(_wait_connected(server, new_client));
+		const int new_id = new_client->get_unique_id();
+		for (int i = 0; i < 40; i++) {
+			if (_has_peer(server, old_id)) {
+				server->set_target_peer(old_id);
+				_put(server, _make_packet(0xA0, 8));
+			}
+			server->set_target_peer(new_id);
+			_put(server, _make_packet(0xB0, 8));
+			server->poll();
+			new_client->poll();
+			MessageQueue::get_singleton()->flush();
+			while (new_client->get_available_packet_count() > 0) {
+				const uint8_t *buf = nullptr;
+				int len = 0;
+				new_client->get_packet(&buf, len);
+				if (len > 0 && buf[0] == 0xA0) {
+					leaked++;
+				} else if (len > 0 && buf[0] == 0xB0) {
+					delivered++;
+				}
+			}
+			OS::get_singleton()->delay_usec(1000);
+		}
+		new_client->close();
+		CHECK_FALSE_MESSAGE(_has_peer(server, old_id), "The stale peer must be dropped when its address reconnects.");
+		if (_has_peer(server, old_id)) {
+			server->disconnect_peer(old_id, true);
+		}
+		for (int i = 0; i < 20; i++) {
+			server->poll();
+			OS::get_singleton()->delay_usec(500);
+		}
+	}
+	server->close();
+	CHECK_MESSAGE(leaked == 0, vformat("%d packets for the stale peer reached the new connection.", leaked));
+	CHECK(delivered > 12 * 30);
+}
+
 static void _fuzz_enet_server(int p_datagrams, uint32_t p_seed) {
 	ENetTestWorld w;
 	REQUIRE(w.start(1));

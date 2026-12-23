@@ -90,6 +90,7 @@ private:
 	List<Ref<ENetPacketPeer>> peers;
 
 	EventType _parse_event(const ENetEvent &p_event, Event &r_event);
+	static int _intercept(ENetHost *p_host, ENetEvent *p_event);
 	Error _create(ENetAddress *p_address, int p_max_peers, int p_max_channels, int p_in_bandwidth, int p_out_bandwidth);
 	Array _service(int p_timeout = 0);
 	Array _check_events();
