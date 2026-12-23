@@ -511,6 +511,22 @@ void MultiplayerSynchronizer::clear_lag_history() {
 	lag_history.clear();
 }
 
+static void _flush_transforms(Node *p_node, int p_depth = 0) {
+	if (CanvasItem *ci = Object::cast_to<CanvasItem>(p_node)) {
+		ci->force_update_transform();
+	}
+#ifndef _3D_DISABLED
+	else if (Node3D *n3 = Object::cast_to<Node3D>(p_node)) {
+		n3->force_update_transform();
+	}
+#endif
+	if (p_depth < 8) {
+		for (int i = 0; i < p_node->get_child_count(); i++) {
+			_flush_transforms(p_node->get_child(i), p_depth + 1);
+		}
+	}
+}
+
 bool MultiplayerSynchronizer::rewind(double p_time) {
 	ERR_FAIL_COND_V(!Math::is_finite(p_time), false);
 	Node *node = get_root_node();
@@ -552,6 +568,7 @@ bool MultiplayerSynchronizer::rewind(double p_time) {
 		}
 		k++;
 	}
+	_flush_transforms(node);
 	return true;
 }
 
@@ -563,6 +580,7 @@ void MultiplayerSynchronizer::restore() {
 	Node *node = get_root_node();
 	if (node && replication_config.is_valid() && rewind_saved.size() == replication_config->get_sync_properties().size()) {
 		set_state(replication_config->get_sync_properties(), node, rewind_saved);
+		_flush_transforms(node);
 	}
 	rewind_saved.clear();
 }
@@ -1398,6 +1416,14 @@ void MultiplayerSynchronizer::_notification(int p_what) {
 
 		case NOTIFICATION_INTERNAL_PROCESS:
 		case NOTIFICATION_INTERNAL_PHYSICS_PROCESS: {
+			// Relevancy alone cannot change faster than state is sent.
+			if (sync_interval_usec > 0 && relevancy_radius > 0 && visibility_filters.is_empty() && fast_relevancy_synced && fast_relevancy_dirty.is_empty()) {
+				const uint64_t now = OS::get_singleton()->get_ticks_usec();
+				if (now < last_relevancy_usec + sync_interval_usec) {
+					break;
+				}
+				last_relevancy_usec = now;
+			}
 			update_visibility(0);
 		} break;
 	}

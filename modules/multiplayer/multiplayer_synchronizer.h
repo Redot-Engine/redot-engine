@@ -142,6 +142,7 @@ private:
 	HashSet<int> fast_relevant_peers;
 	HashSet<int> fast_relevancy_dirty;
 	bool fast_relevancy_synced = false;
+	uint64_t last_relevancy_usec = 0;
 	bool relevancy_frozen = false;
 
 	bool _is_relevant_to(int p_peer);

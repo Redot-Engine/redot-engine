@@ -42,6 +42,7 @@
 
 #include "core/debugger/engine_debugger.h"
 #include "core/io/marshalls.h"
+#include "core/object/worker_thread_pool.h"
 #include "scene/2d/node_2d.h"
 #include "scene/main/node.h"
 #ifndef _3D_DISABLED
@@ -286,23 +287,108 @@ void SceneReplicationInterface::on_network_process() {
 			correcting_syncs.erase(sid);
 		}
 	}
+	const bool limited = sync_bandwidth_limit > 0;
+	send_usec = usec;
+#ifdef DEBUG_ENABLED
+	send_profiling = EngineDebugger::is_profiling(SNAME("multiplayer:replication"));
+#endif
+	// Sized up front: send states keep pointers into the state caches.
+	if (send_states.size() < sync_slot_count) {
+		send_states.resize(sync_slot_count);
+	}
+	if (sync_state_cache.size() < sync_slot_count) {
+		sync_state_cache.resize(sync_slot_count);
+	}
+	if (sync_state_cache_owner.size() < sync_slot_count) {
+		sync_state_cache_owner.resize(sync_slot_count);
+	}
+	uint32_t job_count = 0;
 	for (KeyValue<int, PeerInfo> &E : peers_info) {
 		if (E.value.sync_nodes.is_empty()) {
 			continue; // Nothing to sync
 		}
+		if (job_count == send_jobs.size()) {
+			send_jobs.resize(job_count + 1);
+		}
+		SyncSendJob &job = send_jobs[job_count++];
+		job.peer = E.key;
+		job.info = &E.value;
+		job.syncs.clear();
+		job.slots.clear();
 		// Snapshot: property getters may change visibility while sending.
-		sync_scratch.clear();
 		for (const ObjectID &oid : E.value.sync_nodes) {
 			MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(oid);
 			ERR_CONTINUE(!sync || !sync->get_replication_config_ptr() || !_has_authority(sync));
 			uint32_t net_id;
-			if (_verify_synchronizer(E.key, sync, net_id)) {
-				sync_scratch.push_back(oid);
+			if (!_verify_synchronizer(E.key, sync, net_id)) {
+				continue;
+			}
+			const uint32_t slot = sync->get_replication_slot();
+			ERR_CONTINUE(slot == UINT32_MAX || slot >= send_states.size());
+			job.syncs.push_back(oid);
+			job.slots.push_back(slot);
+			SyncSendState &st = send_states[slot];
+			if (st.tick != network_tick) {
+				st.tick = network_tick;
+				st.oid = oid;
+				st.needed = false;
+				st.states[0] = st.states[1] = nullptr;
+				st.due = sync->update_outbound_sync_time(usec);
+			}
+			st.needed |= st.due || (limited && slot < E.value.sync_pending.size() && E.value.sync_pending[slot] >= 0);
+		}
+		job.sync_net_time = ++E.value.last_sent_sync;
+		job.viewer_layer = -1;
+		if (limited) {
+			Node *viewer = multiplayer->get_peer_view_node(E.key);
+			if (const Node2D *v2 = Object::cast_to<Node2D>(viewer)) {
+				const Vector2 p = v2->get_global_position();
+				job.viewer_position = Vector3(p.x, p.y, 0);
+				job.viewer_layer = 0;
+			}
+#ifndef _3D_DISABLED
+			else if (const Node3D *v3 = Object::cast_to<Node3D>(viewer)) {
+				job.viewer_position = v3->get_global_position();
+				job.viewer_layer = 1;
+			}
+#endif
+		}
+	}
+	for (uint32_t i = 0; i < job_count; i++) {
+		for (const uint32_t slot : send_jobs[i].slots) {
+			SyncSendState &st = send_states[slot];
+			if (st.needed) {
+				st.needed = false;
+				MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(st.oid);
+				if (sync) {
+					_prepare_send_state(sync, st);
+				}
 			}
 		}
-		uint16_t sync_net_time = ++E.value.last_sent_sync;
-		_send_sync(E.key, sync_scratch, sync_net_time, usec);
-		_send_delta(E.key, sync_scratch, usec);
+	}
+
+	if (job_count >= THREADED_SYNC_MIN_PEERS) {
+		WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_template_group_task(this, &SceneReplicationInterface::_build_sync_packets, (void *)nullptr, job_count, -1, true, "Multiplayer sync");
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
+	} else {
+		for (uint32_t i = 0; i < job_count; i++) {
+			_build_sync_packets(i, nullptr);
+		}
+	}
+
+	for (uint32_t i = 0; i < job_count; i++) {
+		SyncSendJob &job = send_jobs[i];
+		int ofs = 0;
+		for (const int size : job.out_sizes) {
+			_send_raw(job.out.ptr() + ofs, size, job.peer, false);
+			ofs += size;
+		}
+#ifdef DEBUG_ENABLED
+		for (const Pair<ObjectID, int> &E : job.profile) {
+			_profile_node_data("sync_out", E.first, E.second);
+		}
+#endif
+		_send_delta(job.peer, job.syncs, usec);
 	}
 	_send_inputs();
 	_send_sync_acks();
@@ -476,7 +562,7 @@ Error SceneReplicationInterface::on_replication_stop(Object *p_obj, Variant p_co
 	}
 	for (KeyValue<int, PeerInfo> &E : peers_info) {
 		E.value.sync_nodes.erase(sid);
-		E.value.last_watch_usecs.erase(sid);
+		_forget_watch_usec(E.value, slot);
 		_clear_sync_pending(E.value, slot);
 		_forget_sync_baseline(E.value, slot);
 		const ObjectID *recv_sid = sync->get_net_id() ? E.value.recv_sync_ids.getptr(sync->get_net_id()) : nullptr;
@@ -593,11 +679,16 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 		}
 	}
 
+	const ObjectID sid = p_sync->get_instance_id();
+	const ObjectID oid = root->get_instance_id();
 	relevancy_changed.clear();
 	if (!p_sync->is_fast_relevancy_synced()) {
 		relevant = relevancy_desired;
+		// Only peers that will see it or already know about it can change.
 		for (const KeyValue<int, PeerInfo> &E : peers_info) {
-			relevancy_changed.push_back(E.key);
+			if (relevancy_desired.has(E.key) || E.value.sync_nodes.has(sid) || E.value.spawn_nodes.has(oid)) {
+				relevancy_changed.push_back(E.key);
+			}
 		}
 	}
 	for (const int p : relevant) {
@@ -637,10 +728,10 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 		}
 	}
 
-	const ObjectID sid = p_sync->get_instance_id();
-	const ObjectID oid = root->get_instance_id();
 	const bool spawned = spawned_nodes.has(oid);
 	p_sync->set_relevancy_frozen(true);
+	spawn_batch_oid = oid;
+	spawn_batch_packet.clear();
 	for (const int p : relevancy_changed) {
 		if (!peers_info.has(p)) {
 			continue;
@@ -660,6 +751,7 @@ bool SceneReplicationInterface::_update_relevancy_fast(MultiplayerSynchronizer *
 		}
 		_update_sync_visibility(p, p_sync);
 	}
+	spawn_batch_oid = ObjectID();
 	p_sync->set_relevancy_frozen(false);
 	p_sync->set_fast_relevancy_synced(true);
 	return true;
@@ -726,7 +818,7 @@ Error SceneReplicationInterface::_update_sync_visibility(int p_peer, Multiplayer
 				E.value.sync_nodes.insert(sid);
 			} else {
 				E.value.sync_nodes.erase(sid);
-				E.value.last_watch_usecs.erase(sid);
+				_forget_watch_usec(E.value, p_sync->get_replication_slot());
 				_clear_sync_pending(E.value, p_sync->get_replication_slot());
 				_forget_sync_baseline(E.value, p_sync->get_replication_slot());
 			}
@@ -741,7 +833,7 @@ Error SceneReplicationInterface::_update_sync_visibility(int p_peer, Multiplayer
 			peers_info[p_peer].sync_nodes.insert(sid);
 		} else {
 			peers_info[p_peer].sync_nodes.erase(sid);
-			peers_info[p_peer].last_watch_usecs.erase(sid);
+			_forget_watch_usec(peers_info[p_peer], p_sync->get_replication_slot());
 			_clear_sync_pending(peers_info[p_peer], p_sync->get_replication_slot());
 			_forget_sync_baseline(peers_info[p_peer], p_sync->get_replication_slot());
 		}
@@ -777,18 +869,24 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 		is_visible = false;
 	}
 	// Spawn (and despawn) when needed.
-	HashSet<int> to_spawn;
-	HashSet<int> to_despawn;
+	const int *spawn_peers = nullptr;
+	uint32_t spawn_count = 0;
+	LocalVector<int> all_peers;
 	if (p_peer) {
-		ERR_FAIL_COND_V(!peers_info.has(p_peer), ERR_INVALID_PARAMETER);
-		if (is_visible == peers_info[p_peer].spawn_nodes.has(p_oid)) {
+		PeerInfo *pinfo = peers_info.getptr(p_peer);
+		ERR_FAIL_NULL_V(pinfo, ERR_INVALID_PARAMETER);
+		if (is_visible == pinfo->spawn_nodes.has(p_oid)) {
 			return OK;
 		}
-		if (is_visible) {
-			to_spawn.insert(p_peer);
-		} else {
-			to_despawn.insert(p_peer);
+		if (!is_visible) {
+			int len = 0;
+			_make_despawn_packet(node, len);
+			pinfo->spawn_nodes.erase(p_oid);
+			_send_raw(packet_cache.ptr(), len, p_peer, true);
+			return OK;
 		}
+		spawn_peers = &p_peer;
+		spawn_count = 1;
 	} else {
 		// Check visibility for each peers.
 		for (const KeyValue<int, PeerInfo> &E : peers_info) {
@@ -798,43 +896,45 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 					// Already spawned.
 					continue;
 				}
-				to_spawn.insert(E.key);
+				all_peers.push_back(E.key);
 			} else {
 				// Need to check visibility for each peer.
 				_update_spawn_visibility(E.key, p_oid);
 			}
 		}
+		spawn_peers = all_peers.ptr();
+		spawn_count = all_peers.size();
 	}
-	if (to_spawn.size()) {
+	if (spawn_count) {
 		int predicted_peer = 0;
 		uint32_t prediction_key = 0;
 		const bool predicted = spawner->get_spawn_prediction(p_oid, predicted_peer, prediction_key);
-		const bool per_peer = predicted || _has_conditional_spawn_state(p_oid);
-		int len = 0;
-		if (!per_peer) {
-			_make_spawn_packet(node, spawner, len, 0);
+		const bool conditional = _has_conditional_spawn_state(p_oid);
+		if (spawn_batch_oid != p_oid || spawn_batch_packet.is_empty()) {
+			int len = 0;
+			ERR_FAIL_COND_V(_make_spawn_packet(node, spawner, len, 0) != OK, ERR_BUG);
+			spawn_batch_packet.resize(len);
+			memcpy(spawn_batch_packet.ptrw(), packet_cache.ptr(), len);
 		}
-		for (int pid : to_spawn) {
+		// Kept locally, building a per-peer packet may run property getters.
+		const PackedByteArray generic = spawn_batch_packet;
+		for (uint32_t i = 0; i < spawn_count; i++) {
+			const int pid = spawn_peers[i];
 			ERR_CONTINUE(!peers_info.has(pid));
 			int path_id;
 			multiplayer_cache->send_object_cache(spawner, pid, path_id);
-			if (per_peer) {
+			// Only the predicting peer and owner audiences get their own packet.
+			if ((predicted && pid == predicted_peer) || (conditional && _is_spawn_owner(p_oid, pid))) {
+				int len = 0;
 				_make_spawn_packet(node, spawner, len, pid);
+				_send_raw(packet_cache.ptr(), len, pid, true);
+			} else {
+				_send_raw(generic.ptr(), generic.size(), pid, true);
 			}
-			_send_raw(packet_cache.ptr(), len, pid, true);
 			if (predicted && pid == predicted_peer) {
 				spawner->clear_spawn_prediction(p_oid);
 			}
 			peers_info[pid].spawn_nodes.insert(p_oid);
-		}
-	}
-	if (to_despawn.size()) {
-		int len = 0;
-		_make_despawn_packet(node, len);
-		for (int pid : to_despawn) {
-			ERR_CONTINUE(!peers_info.has(pid));
-			peers_info[pid].spawn_nodes.erase(p_oid);
-			_send_raw(packet_cache.ptr(), len, pid, true);
 		}
 	}
 	return OK;
@@ -858,6 +958,20 @@ bool SceneReplicationInterface::_has_conditional_spawn_state(const ObjectID &p_o
 	for (const ObjectID &sid : tnode->synchronizers) {
 		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(sid);
 		if (sync && sync->get_replication_config_ptr() && sync->get_replication_config_ptr()->has_conditions()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SceneReplicationInterface::_is_spawn_owner(const ObjectID &p_oid, int p_peer) {
+	const TrackedNode *tnode = tracked_nodes.getptr(p_oid);
+	if (!tnode) {
+		return false;
+	}
+	for (const ObjectID &sid : tnode->synchronizers) {
+		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(sid);
+		if (sync && _has_authority(sync) && sync->get_replication_config_ptr() && sync->get_replication_config_ptr()->has_conditions() && sync->get_owner_peer() == p_peer) {
 			return true;
 		}
 	}
@@ -1247,8 +1361,16 @@ void SceneReplicationInterface::_send_delta(int p_peer, const LocalVector<Object
 	for (const ObjectID &oid : p_synchronizers) {
 		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(oid);
 		ERR_CONTINUE(!sync || !sync->get_replication_config_ptr() || !_has_authority(sync));
-		const uint64_t *last_usec_ptr = info->last_watch_usecs.getptr(oid);
-		uint64_t last_usec = last_usec_ptr ? *last_usec_ptr : 0;
+		const uint32_t slot = sync->get_replication_slot();
+		ERR_CONTINUE(slot == UINT32_MAX);
+		if (slot >= info->last_watch_usecs.size()) {
+			const uint32_t old_size = info->last_watch_usecs.size();
+			info->last_watch_usecs.resize(slot + 1);
+			for (uint32_t i = old_size; i <= slot; i++) {
+				info->last_watch_usecs[i] = 0;
+			}
+		}
+		uint64_t &last_usec = info->last_watch_usecs[slot];
 		uint64_t indexes = sync->get_delta_indexes(p_usec, last_usec);
 		if (!indexes) {
 			continue; // Nothing to update.
@@ -1257,7 +1379,7 @@ void SceneReplicationInterface::_send_delta(int p_peer, const LocalVector<Object
 		if (cfg->has_conditions()) {
 			indexes &= cfg->get_watch_mask(sync->get_audience_for(p_peer));
 			if (!indexes) {
-				info->last_watch_usecs[oid] = p_usec;
+				last_usec = p_usec;
 				continue;
 			}
 		}
@@ -1284,7 +1406,7 @@ void SceneReplicationInterface::_send_delta(int p_peer, const LocalVector<Object
 #ifdef DEBUG_ENABLED
 		_profile_node_data("delta_out", oid, size);
 #endif
-		info->last_watch_usecs[oid] = p_usec;
+		last_usec = p_usec;
 	}
 	if (ofs > 1) {
 		// Got some left over to send.
@@ -1394,86 +1516,107 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_s
 	return &es;
 }
 
-void SceneReplicationInterface::_prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec) {
-	const double cap = MAX(sync_bandwidth_limit * 0.1, (double)sync_mtu);
-	if (p_info.sync_budget_usec != 0 && p_usec > p_info.sync_budget_usec) {
-		p_info.sync_tokens = MIN(p_info.sync_tokens + sync_bandwidth_limit * (p_usec - p_info.sync_budget_usec) / 1000000.0, cap);
+void SceneReplicationInterface::_prepare_send_state(MultiplayerSynchronizer *p_sync, SyncSendState &r_state) {
+	Node *node = p_sync->get_root_node();
+	ERR_FAIL_NULL(node);
+	SceneReplicationConfig *cfg = p_sync->get_replication_config_ptr();
+	r_state.net_id = p_sync->get_net_id();
+	r_state.input_authority = p_sync->get_input_authority();
+	if (r_state.input_authority) {
+		r_state.last_input = p_sync->get_last_processed_input();
+		r_state.input_report = p_sync->take_input_buffer_report();
 	}
-	p_info.sync_budget_usec = p_usec;
-
-	Node *viewer = multiplayer->get_peer_view_node(p_peer);
-	const Node2D *viewer_2d = Object::cast_to<Node2D>(viewer);
-	const Vector2 viewer_pos_2d = viewer_2d ? viewer_2d->get_global_position() : Vector2();
+	r_state.priority = p_sync->get_replication_priority();
+	r_state.falloff = p_sync->get_priority_distance();
+	r_state.layer = -1;
+	if (sync_bandwidth_limit > 0 && r_state.falloff > 0) {
+		if (const Node2D *n2 = Object::cast_to<Node2D>(node)) {
+			const Vector2 p = n2->get_global_position();
+			r_state.position = Vector3(p.x, p.y, 0);
+			r_state.layer = 0;
+		}
 #ifndef _3D_DISABLED
-	const Node3D *viewer_3d = Object::cast_to<Node3D>(viewer);
-	const Vector3 viewer_pos_3d = viewer_3d ? viewer_3d->get_global_position() : Vector3();
+		else if (const Node3D *n3 = Object::cast_to<Node3D>(node)) {
+			r_state.position = n3->get_global_position();
+			r_state.layer = 1;
+		}
 #endif
-
-	ranked_scratch.clear();
-	for (const ObjectID &oid : p_synchronizers) {
-		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(oid);
-		if (!sync || !sync->get_replication_config_ptr() || !_has_authority(sync)) {
-			continue;
-		}
-		const uint32_t slot = sync->get_replication_slot();
-		if (slot == UINT32_MAX) {
-			continue;
-		}
-		if (slot >= p_info.sync_pending.size()) {
-			const uint32_t old_size = p_info.sync_pending.size();
-			p_info.sync_pending.resize(slot + 1);
-			for (uint32_t i = old_size; i <= slot; i++) {
-				p_info.sync_pending[i] = -1;
+	}
+	r_state.owner = cfg->has_conditions() ? p_sync->get_owner_peer() : 0;
+	for (int i = 0; i < 2; i++) {
+		if (i == 1) {
+			const PeerInfo *owner = r_state.owner ? peers_info.getptr(r_state.owner) : nullptr;
+			if (!owner || !owner->sync_nodes.has(r_state.oid)) {
+				break;
 			}
 		}
-		float &pending = p_info.sync_pending[slot];
-		if (sync->update_outbound_sync_time(p_usec)) {
-			float priority = sync->get_replication_priority();
-			const real_t falloff = sync->get_priority_distance();
-			if (falloff > 0 && viewer) {
-				Node *root = sync->get_root_node();
-				real_t dist = -1;
-				const Node2D *root_2d = Object::cast_to<Node2D>(root);
-				if (root_2d && viewer_2d) {
-					dist = root_2d->get_global_position().distance_to(viewer_pos_2d);
-				}
-#ifndef _3D_DISABLED
-				const Node3D *root_3d = Object::cast_to<Node3D>(root);
-				if (root_3d && viewer_3d) {
-					dist = root_3d->get_global_position().distance_to(viewer_pos_3d);
-				}
-#endif
-				if (dist >= 0) {
-					priority *= falloff / (falloff + dist);
-				}
+		const EncodedState *es = _get_sync_state(p_sync, node, i ? SceneReplicationConfig::AUDIENCE_OWNER : SceneReplicationConfig::AUDIENCE_OTHERS);
+		if (es && es->data.size() > sync_mtu) {
+			/// @todo Handle single state above MTU.
+			ERR_PRINT(vformat("Node states bigger than MTU will not be sent (%d > %d): %s", es->data.size(), sync_mtu, node->get_path()));
+			es = nullptr;
+		}
+		r_state.states[i] = es;
+	}
+}
+
+void SceneReplicationInterface::_prioritize_syncs(SyncSendJob &p_job) {
+	PeerInfo &info = *p_job.info;
+	const double cap = MAX(sync_bandwidth_limit * 0.1, (double)sync_mtu);
+	if (info.sync_budget_usec != 0 && send_usec > info.sync_budget_usec) {
+		info.sync_tokens = MIN(info.sync_tokens + sync_bandwidth_limit * (send_usec - info.sync_budget_usec) / 1000000.0, cap);
+	}
+	info.sync_budget_usec = send_usec;
+
+	p_job.ranked.clear();
+	for (const uint32_t slot : p_job.slots) {
+		const SyncSendState &st = send_states[slot];
+		if (slot >= info.sync_pending.size()) {
+			const uint32_t old_size = info.sync_pending.size();
+			info.sync_pending.resize(slot + 1);
+			for (uint32_t i = old_size; i <= slot; i++) {
+				info.sync_pending[i] = -1;
+			}
+		}
+		float &pending = info.sync_pending[slot];
+		if (st.due) {
+			float priority = st.priority;
+			if (st.falloff > 0 && st.layer >= 0 && st.layer == p_job.viewer_layer) {
+				const real_t dist = st.position.distance_to(p_job.viewer_position);
+				priority *= st.falloff / (st.falloff + dist);
 			}
 			pending = pending < 0 ? priority : pending + priority;
 		}
 		if (pending >= 0) {
-			ranked_scratch.push_back({ pending, oid });
+			p_job.ranked.push_back({ pending, slot });
 		}
 	}
 	// Heap with the highest priority on top, popped only while the budget lasts.
-	SortArray<RankedSync, RankedSyncLower>().make_heap(0, ranked_scratch.size(), ranked_scratch.ptr());
+	SortArray<RankedSync, RankedSyncLower>().make_heap(0, p_job.ranked.size(), p_job.ranked.ptr());
 }
 
-void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint16_t p_sync_net_time, uint64_t p_usec) {
-	PeerInfo *info = peers_info.getptr(p_peer);
-	ERR_FAIL_NULL(info);
+void SceneReplicationInterface::_build_sync_packets(uint32_t p_index, void *p_unused) {
+	SyncSendJob &job = send_jobs[p_index];
+	PeerInfo *info = job.info;
+	job.out.clear();
+	job.out_sizes.clear();
+#ifdef DEBUG_ENABLED
+	job.profile.clear();
+#endif
 	const bool limited = sync_bandwidth_limit > 0;
 	int64_t heap_end = 0;
 	if (limited) {
-		_prioritize_syncs(p_peer, *info, p_synchronizers, p_usec);
-		heap_end = ranked_scratch.size();
+		_prioritize_syncs(job);
+		heap_end = job.ranked.size();
 	}
 	const bool use_delta = sync_delta_compression;
 	const uint32_t tick = uint32_t(network_tick);
-	MAKE_ROOM(/* header */ 13 + /* element */ 4 + 4 + 6 + sync_mtu);
-	uint8_t *ptr = packet_cache.ptrw();
+	job.packet.resize(/* header */ 13 + /* element */ 4 + 4 + 6 + sync_mtu);
+	uint8_t *ptr = job.packet.ptr();
 	ptr[0] = SceneMultiplayer::NETWORK_COMMAND_SYNC | (1 << SceneMultiplayer::CMD_FLAG_1_SHIFT);
 	int ofs = 1;
-	ofs += encode_uint16(p_sync_net_time, &ptr[ofs]);
-	ofs += encode_uint32(uint32_t(p_usec / 1000), &ptr[ofs]);
+	ofs += encode_uint16(job.sync_net_time, &ptr[ofs]);
+	ofs += encode_uint32(uint32_t(send_usec / 1000), &ptr[ofs]);
 	const int seq_ofs = ofs;
 	SentRecord *record = nullptr;
 	if (use_delta) {
@@ -1483,41 +1626,38 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 		ofs += encode_uint32(tick, &ptr[ofs]);
 	}
 	const int header_size = ofs;
-	// Can only send updates for already notified nodes.
-	// This is a lazy implementation, we could optimize much more here with by grouping by replication config.
+	auto flush = [&]() {
+		const uint32_t at = job.out.size();
+		job.out.resize(at + ofs);
+		memcpy(job.out.ptr() + at, ptr, ofs);
+		job.out_sizes.push_back(ofs);
+	};
 	for (uint32_t next = 0;; next++) {
-		ObjectID oid;
+		uint32_t slot;
 		if (limited) {
 			if (heap_end == 0 || info->sync_tokens <= 0) {
 				break;
 			}
-			SortArray<RankedSync, RankedSyncLower>().pop_heap(0, heap_end, ranked_scratch.ptr());
-			oid = ranked_scratch[--heap_end].oid;
+			SortArray<RankedSync, RankedSyncLower>().pop_heap(0, heap_end, job.ranked.ptr());
+			slot = job.ranked[--heap_end].slot;
 		} else {
-			if (next >= p_synchronizers.size()) {
+			if (next >= job.slots.size()) {
 				break;
 			}
-			oid = p_synchronizers[next];
+			slot = job.slots[next];
+			if (!send_states[slot].due) {
+				continue; // nothing to sync.
+			}
 		}
-		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(oid);
-		ERR_CONTINUE(!sync || !sync->get_replication_config_ptr() || !_has_authority(sync));
-		if (!limited && !sync->update_outbound_sync_time(p_usec)) {
-			continue; // nothing to sync.
-		}
-
-		Node *node = sync->get_root_node();
-		ERR_CONTINUE(!node);
-		const SceneReplicationConfig::Audience audience = _send_audience(sync, sync->get_replication_config_ptr(), p_peer);
-		const EncodedState *es = _get_sync_state(sync, node, audience);
+		const SyncSendState &st = send_states[slot];
+		const SceneReplicationConfig::Audience audience = st.owner == job.peer ? SceneReplicationConfig::AUDIENCE_OWNER : SceneReplicationConfig::AUDIENCE_OTHERS;
+		const EncodedState *es = st.states[audience == SceneReplicationConfig::AUDIENCE_OWNER ? 1 : 0];
 		if (!es) {
 			continue;
 		}
 		const uint8_t *payload = es->data.ptr();
 		int size = es->data.size();
-		/// @todo Handle single state above MTU.
-		ERR_CONTINUE_MSG(size > sync_mtu, vformat("Node states bigger than MTU will not be sent (%d > %d): %s", size, sync_mtu, node->get_path()));
 		bool is_delta_entry = false;
-		const uint32_t slot = sync->get_replication_slot();
 		SyncBaseline *baseline = use_delta && slot < info->baselines.size() ? &info->baselines[slot] : nullptr;
 		if (baseline && baseline->audience != audience) {
 			_forget_sync_baseline(*info, slot);
@@ -1527,18 +1667,18 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 			const StateSnapshot *base = es->history->find(baseline->acked_tick);
 			const uint32_t age = tick - baseline->acked_tick;
 			if (base && age > 0 && age < SYNC_HISTORY && base->offsets.size() == es->offsets.size()) {
-				const int delta_size = _write_sync_delta(*es, *base, uint8_t(age));
+				const int delta_size = _write_sync_delta(*es, *base, uint8_t(age), job.delta);
 				if (delta_size < size) {
-					payload = delta_scratch.ptr();
+					payload = job.delta.ptr();
 					size = delta_size;
 					is_delta_entry = true;
 				}
 			}
 		}
-		const bool with_ack = sync->get_input_authority() == p_peer;
+		const bool with_ack = st.input_authority == job.peer;
 		if (ofs + 4 + 4 + 6 + size > sync_mtu) {
 			// Send what we got, and reset write.
-			_send_raw(packet_cache.ptr(), ofs, p_peer, false);
+			flush();
 			ofs = header_size;
 			if (use_delta) {
 				info->sync_send_seq++;
@@ -1549,16 +1689,16 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 		const int entry_start = ofs;
 		if (size) {
 			if (use_delta) {
-				const uint32_t nid = sync->get_net_id();
+				const uint32_t nid = st.net_id;
 				ofs += _encode_varint(((nid & 0x7FFFFFFF) << 1) | (nid >> 31), &ptr[ofs]);
 				ofs += _encode_varint((uint32_t(size) << 2) | (with_ack ? 2 : 0) | (is_delta_entry ? 1 : 0), &ptr[ofs]);
 			} else {
-				ofs += encode_uint32(sync->get_net_id(), &ptr[ofs]);
+				ofs += encode_uint32(st.net_id, &ptr[ofs]);
 				ofs += encode_uint32(uint32_t(size) | (with_ack ? 0x80000000 : 0), &ptr[ofs]);
 			}
 			if (with_ack) {
-				ofs += _encode_varint(sync->get_last_processed_input(), &ptr[ofs]);
-				ptr[ofs++] = uint8_t(sync->take_input_buffer_report());
+				ofs += _encode_varint(st.last_input, &ptr[ofs]);
+				ptr[ofs++] = uint8_t(st.input_report);
 			}
 			memcpy(&ptr[ofs], payload, size);
 			ofs += size;
@@ -1571,12 +1711,14 @@ void SceneReplicationInterface::_send_sync(int p_peer, const LocalVector<ObjectI
 			_clear_sync_pending(*info, slot);
 		}
 #ifdef DEBUG_ENABLED
-		_profile_node_data("sync_out", oid, size);
+		if (send_profiling) {
+			job.profile.push_back({ st.oid, size });
+		}
 #endif
 	}
 	if (ofs > header_size) {
 		// Got some left over to send.
-		_send_raw(packet_cache.ptr(), ofs, p_peer, false);
+		flush();
 		if (use_delta) {
 			info->sync_send_seq++;
 		}
@@ -1615,11 +1757,11 @@ SceneReplicationInterface::SentRecord &SceneReplicationInterface::_begin_sent_re
 	return r;
 }
 
-int SceneReplicationInterface::_write_sync_delta(const EncodedState &p_state, const StateSnapshot &p_base, uint8_t p_age) {
+int SceneReplicationInterface::_write_sync_delta(const EncodedState &p_state, const StateSnapshot &p_base, uint8_t p_age, LocalVector<uint8_t> &r_out) {
 	const int count = p_state.offsets.size() - 1;
 	const int mask_len = (count + 7) / 8;
-	delta_scratch.resize(1 + mask_len + p_state.data.size());
-	uint8_t *w = delta_scratch.ptr();
+	r_out.resize(1 + mask_len + p_state.data.size());
+	uint8_t *w = r_out.ptr();
 	w[0] = p_age;
 	memset(&w[1], 0, mask_len);
 	int pos = 1 + mask_len;
@@ -1638,6 +1780,12 @@ int SceneReplicationInterface::_write_sync_delta(const EncodedState &p_state, co
 		pos += len;
 	}
 	return pos;
+}
+
+void SceneReplicationInterface::_forget_watch_usec(PeerInfo &p_info, uint32_t p_slot) {
+	if (p_slot < p_info.last_watch_usecs.size()) {
+		p_info.last_watch_usecs[p_slot] = 0;
+	}
 }
 
 void SceneReplicationInterface::_clear_sync_pending(PeerInfo &p_info, uint32_t p_slot) {

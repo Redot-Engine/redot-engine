@@ -109,15 +109,15 @@
 			<param index="0" name="time" type="float" />
 			<param index="1" name="exclude" type="Array" default="[]" />
 			<description>
-				Rewinds every [MultiplayerSynchronizer] this peer has authority over to its recorded state at the given network [param time] (see [method MultiplayerSynchronizer.rewind]), skipping synchronizers or root nodes listed in [param exclude]. Returns the number of synchronizers rewound. Use this for server-side lag compensation:
+				Rewinds every [MultiplayerSynchronizer] this peer has authority over to its recorded state at the given network [param time] (see [method MultiplayerSynchronizer.rewind]), skipping synchronizers or root nodes listed in [param exclude]. Returns the number of synchronizers rewound. Rewound physics bodies are moved immediately, so physics queries made before [method restore] see the rewound positions. Use this for server-side lag compensation:
 				[codeblock]
 				@rpc("any_peer")
 				func fire(view_time: float, origin: Vector3, direction: Vector3):
-				var mp := multiplayer as SceneMultiplayer
-				mp.rewind(view_time, [shooter])
-				var hit = get_world_3d().direct_space_state.intersect_ray(
-				PhysicsRayQueryParameters3D.create(origin, origin + direction * 100.0))
-				mp.restore()
+					var mp := multiplayer as SceneMultiplayer
+					mp.rewind(view_time, [shooter])
+					var hit = get_world_3d().direct_space_state.intersect_ray(
+							PhysicsRayQueryParameters3D.create(origin, origin + direction * 100.0))
+					mp.restore()
 				[/codeblock]
 				The client gets [param view_time] from [method MultiplayerSynchronizer.get_view_time].
 			</description>
@@ -163,8 +163,8 @@
 	</methods>
 	<members>
 		<member name="allow_object_decoding" type="bool" setter="set_allow_object_decoding" getter="is_object_decoding_allowed" default="false">
-			If [code]true[/code], the MultiplayerAPI will allow encoding and decoding of objects and structs during RPCs and synchronization.
-			[b]Warning:[/b] A received struct's field types are chosen by the sender and are not checked against the struct type it claims to be. Deserialized objects can contain code which gets executed. Do not use this option if the serialized object comes from untrusted sources to avoid potential security threat such as remote code execution.
+			If [code]true[/code], the MultiplayerAPI will allow encoding and decoding of objects during RPCs and synchronization. Structs are always allowed.
+			[b]Warning:[/b] Deserialized objects can contain code which gets executed. Do not use this option if the serialized object comes from untrusted sources to avoid potential security threat such as remote code execution.
 		</member>
 		<member name="auth_callback" type="Callable" setter="set_auth_callback" getter="get_auth_callback" default="Callable()">
 			The callback to execute when receiving authentication data sent via [method send_auth]. If the [Callable] is empty (default), peers will be automatically accepted as soon as they connect. A peer that sends a malformed packet or more than 256 packets while authenticating is disconnected.
@@ -173,7 +173,7 @@
 			If set to a value greater than [code]0.0[/code], the maximum duration in seconds peers can stay in the authenticating state, after which the authentication will automatically fail. See the [signal peer_authenticating] and [signal peer_authentication_failed] signals.
 		</member>
 		<member name="lag_compensation_window" type="float" setter="set_lag_compensation_window" getter="get_lag_compensation_window" default="0.0">
-			How far back in time, in seconds, [method rewind] can go. When greater than [code]0[/code], each [MultiplayerSynchronizer] this peer has authority over records its synchronized properties every time they are sent. Requests older than this are clamped, which also limits how far a client can rewind the server. [code]0[/code] disables recording.
+			How far back in time, in seconds, [method rewind] can go. When greater than [code]0[/code], each [MultiplayerSynchronizer] this peer has authority over records the properties it synchronizes with [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] every time they are sent. Requests older than this are clamped, which also limits how far a client can rewind the server. [code]0[/code] disables recording.
 		</member>
 		<member name="max_auth_pending" type="int" setter="set_max_auth_pending" getter="get_max_auth_pending" default="64">
 			The maximum number of peers that can be authenticating at the same time when [member auth_callback] is set. Peers connecting while this many are authenticating are disconnected immediately.

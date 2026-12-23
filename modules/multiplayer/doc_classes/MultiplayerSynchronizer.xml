@@ -41,12 +41,12 @@
 				var input_time := 0.0
 
 				func _physics_process(delta):
-				    input_time += $Sync.get_input_time_scale()
-				    while input_time &gt;= 1.0:
-				        input_time -= 1.0
-				        var input = read_input()
-				        $Sync.submit_input(input)
-				        simulate(input)
+					input_time += $Sync.get_input_time_scale()
+					while input_time &gt;= 1.0:
+						input_time -= 1.0
+						var input = read_input()
+						$Sync.submit_input(input)
+						simulate(input)
 				[/codeblock]
 			</description>
 		</method>
@@ -134,17 +134,17 @@
 				On the [member input_authority], records [param input] for client-side prediction and returns its sequence number. Apply the input locally right after submitting it. Inputs are sent unreliably to the multiplayer authority, with recent unacknowledged inputs repeated so that packet loss does not drop them. When synchronized state arrives, it is applied immediately (without interpolation), inputs already processed by the authority are discarded and [signal replay_input] is emitted for each remaining one. Does nothing and returns [code]0[/code] if the local peer is also the multiplayer authority.
 				[codeblock]
 				func _physics_process(delta):
-				if $Sync.is_input_authority():
-				var input = Input.get_vector("left", "right", "up", "down")
-				$Sync.submit_input(input)
-				simulate(input)
-				elif is_multiplayer_authority():
-				var input = $Sync.pop_input()
-				if input != null:
-				simulate(input)
+					if $Sync.is_input_authority():
+						var input = Input.get_vector("left", "right", "up", "down")
+						$Sync.submit_input(input)
+						simulate(input)
+					elif is_multiplayer_authority():
+						var input = $Sync.pop_input()
+						if input != null:
+							simulate(input)
 
 				func _on_sync_replay_input(input):
-				simulate(input)
+					simulate(input)
 				[/codeblock]
 			</description>
 		</method>
@@ -185,7 +185,7 @@
 			Whether synchronization should be visible to all peers by default. See [method set_visibility_for] and [method add_visibility_filter] for ways of configuring fine-grained visibility options.
 		</member>
 		<member name="relevancy_radius" type="float" setter="set_relevancy_radius" getter="get_relevancy_radius" default="0.0">
-			If greater than [code]0[/code], this synchronizer is only visible to peers whose view node (see [method SceneMultiplayer.set_peer_view_node]) is within this distance of the root node. Works with [Node2D] and [Node3D] roots. A peer stays relevant until it moves 10% beyond the radius to avoid flickering spawns. Peers without a view node are always relevant. Combined with [member public_visibility], [method set_visibility_for] and visibility filters using AND. Evaluated every [member visibility_update_mode] frame on the authority.
+			If greater than [code]0[/code], this synchronizer is only visible to peers whose view node (see [method SceneMultiplayer.set_peer_view_node]) is within this distance of the root node. Works with [Node2D] and [Node3D] roots. A peer stays relevant until it moves 10% beyond the radius to avoid flickering spawns. Peers without a view node are always relevant. Combined with [member public_visibility], [method set_visibility_for] and visibility filters using AND. Evaluated on the authority in the frames selected by [member visibility_update_mode], at most once per [member replication_interval] when it is set and no visibility filters are used.
 		</member>
 		<member name="replication_config" type="SceneReplicationConfig" setter="set_replication_config" getter="get_replication_config">
 			Resource containing which properties to synchronize.

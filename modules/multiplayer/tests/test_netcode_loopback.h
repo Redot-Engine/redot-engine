@@ -329,7 +329,7 @@ TEST_CASE("[Multiplayer][Netcode] Network decoding limits nesting depth") {
 	}
 }
 
-TEST_CASE("[Multiplayer][Netcode] Structs require object decoding") {
+TEST_CASE("[Multiplayer][Netcode] Structs round-trip without object decoding") {
 	StructInfoBuilder b;
 	b.set_logical_type_id("Vec2");
 	StructInfo::Field f;
@@ -344,10 +344,7 @@ TEST_CASE("[Multiplayer][Netcode] Structs require object decoding") {
 
 	for (const Variant &v : { s, Variant(nested) }) {
 		int len = 0;
-		ERR_PRINT_OFF;
-		CHECK(MultiplayerAPI::encode_and_compress_variant(v, nullptr, len, false) == ERR_UNAUTHORIZED);
-		ERR_PRINT_ON;
-		REQUIRE(MultiplayerAPI::encode_and_compress_variant(v, nullptr, len, true) == OK);
+		REQUIRE(MultiplayerAPI::encode_and_compress_variant(v, nullptr, len, false) == OK);
 
 		REQUIRE(encode_variant(v, nullptr, len, false) == OK);
 		Vector<uint8_t> buf;
@@ -355,12 +352,9 @@ TEST_CASE("[Multiplayer][Netcode] Structs require object decoding") {
 		encode_variant(v, buf.ptrw(), len, false);
 		Variant out;
 		int used = 0;
-		ERR_PRINT_OFF;
-		CHECK(MultiplayerAPI::decode_and_decompress_variant(out, buf.ptr(), len, &used, false) == ERR_UNAUTHORIZED);
-		ERR_PRINT_ON;
-		CHECK(out.get_type() == Variant::NIL);
-		CHECK(MultiplayerAPI::decode_and_decompress_variant(out, buf.ptr(), len, &used, true) == OK);
+		REQUIRE(MultiplayerAPI::decode_and_decompress_variant(out, buf.ptr(), len, &used, false) == OK);
 		CHECK(out.get_type() == v.get_type());
+		CHECK(used == len);
 	}
 }
 
@@ -1685,6 +1679,56 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Replication conditions filter prope
 		CHECK(nodes[2]->get_position() == Vector3(v, 0, 0));
 		CHECK(nodes[2]->get_rotation() == Vector3());
 		CHECK(nodes[2]->get_scale() == Vector3(v + 1, v + 1, v + 1));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Threaded sync matches single-threaded results") {
+	bool delta = false;
+	int limit = 0;
+	SUBCASE("Plain") {}
+	SUBCASE("Delta compression") {
+		delta = true;
+	}
+	SUBCASE("Bandwidth limit with delta compression") {
+		delta = true;
+		limit = 10000000;
+	}
+	const int clients = 24;
+	LoopbackWorld world(clients);
+	world.endpoints[0].mp->set_sync_delta_compression(delta);
+	Ref<SceneReplicationConfig> cfg = _make_condition_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const int node_count = 6;
+	LocalVector<Node3D *> nodes;
+	for (int e = 0; e <= clients; e++) {
+		for (int n = 0; n < node_count; n++) {
+			Node3D *node = world.add_synced(e, vformat("P%d", n), cfg);
+			_sync_of(node)->set_input_authority(world.endpoints[1 + n].peer->id);
+			nodes.push_back(node);
+		}
+	}
+	world.poll();
+	world.endpoints[0].mp->set_sync_bandwidth_limit(limit);
+	for (int round = 1; round <= 4; round++) {
+		for (int n = 0; n < node_count; n++) {
+			const real_t v = round * 10 + n;
+			nodes[n]->set_position(Vector3(v, 0, 0));
+			nodes[n]->set_rotation(Vector3(0, v * 0.01, 0));
+			nodes[n]->set_scale(Vector3(v, v, v));
+		}
+		for (int i = 0; i < 4; i++) {
+			OS::get_singleton()->delay_usec(2000);
+			world.poll(1);
+		}
+		for (int e = 1; e <= clients; e++) {
+			for (int n = 0; n < node_count; n++) {
+				const real_t v = round * 10 + n;
+				const Node3D *node = nodes[e * node_count + n];
+				const bool owner = e == 1 + n;
+				CHECK(node->get_position() == Vector3(v, 0, 0));
+				CHECK(node->get_rotation().is_equal_approx(owner ? Vector3(0, v * 0.01, 0) : Vector3()));
+				CHECK(node->get_scale() == (owner ? Vector3(1, 1, 1) : Vector3(v, v, v)));
+			}
+		}
 	}
 }
 

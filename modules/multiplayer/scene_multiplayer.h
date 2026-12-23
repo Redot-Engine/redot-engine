@@ -211,6 +211,7 @@ private:
 	double simulated_jitter = 0;
 	float simulated_packet_loss = 0;
 	LocalVector<SimulatedPacket> simulated_packets;
+	uint32_t simulated_head = 0;
 	HashMap<uint64_t, uint64_t> simulated_ordered_release;
 	RandomPCG simulated_rng;
 

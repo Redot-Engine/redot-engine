@@ -884,8 +884,32 @@ void GDScriptByteCodeGenerator::write_set_named(const Address &p_target, const S
 
 void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const StringName &p_name, const Address &p_source) {
 	if (HAS_BUILTIN_TYPE(p_source) && p_source.type.builtin_type == Variant::STRUCT) {
-		// Struct fields are reached by name through the validated keyed getter.
-		write_get(p_target, get_name_constant_address(p_name), p_source);
+		// Struct fields are reached by index when the struct has the compiled layout,
+		// otherwise by name through the validated keyed getter.
+		const Ref<StructInfo> &info = p_source.type.struct_info;
+		const int field = info.is_valid() ? info->index_of(p_name) : -1;
+		int skip_pos = -1;
+		if (field >= 0) {
+			append_opcode(GDScriptFunction::OPCODE_GET_STRUCT_FIELD);
+			append(p_source);
+			append(p_target);
+			append(get_constant_pos(Variant(Struct(info))) | (GDScriptFunction::ADDR_TYPE_CONSTANT << GDScriptFunction::ADDR_BITS));
+			append(field);
+			skip_pos = opcodes.size();
+			append(0);
+		}
+		if (!p_target.type.has_type) {
+			write_get(p_target, get_name_constant_address(p_name), p_source);
+		} else {
+			// A struct from decoded data may not match its static layout, so check the field's type.
+			Address raw(Address::TEMPORARY, add_temporary(GDScriptDataType()));
+			write_get(raw, get_name_constant_address(p_name), p_source);
+			write_assign_with_conversion(p_target, raw);
+			pop_temporary();
+		}
+		if (skip_pos >= 0) {
+			patch_jump(skip_pos);
+		}
 		return;
 	}
 	if (HAS_BUILTIN_TYPE(p_source) && Variant::get_member_validated_getter(p_source.type.builtin_type, p_name)) {

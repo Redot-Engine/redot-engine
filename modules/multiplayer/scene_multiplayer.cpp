@@ -152,20 +152,23 @@ Error SceneMultiplayer::poll() {
 			return OK;
 		}
 	}
-	if (simulated_packets.size()) {
+	if (simulated_head < simulated_packets.size()) {
 		const uint64_t now = OS::get_singleton()->get_ticks_usec();
-		uint32_t released = 0;
-		while (released < simulated_packets.size() && simulated_packets[released].release_usec <= now) {
-			released++;
-		}
 		LocalVector<SimulatedPacket> due;
-		for (uint32_t i = 0; i < released; i++) {
-			due.push_back(simulated_packets[i]);
+		while (simulated_head < simulated_packets.size() && simulated_packets[simulated_head].release_usec <= now) {
+			due.push_back(std::move(simulated_packets[simulated_head]));
+			simulated_head++;
 		}
-		for (uint32_t i = released; i < simulated_packets.size(); i++) {
-			simulated_packets[i - released] = simulated_packets[i];
+		if (simulated_head == simulated_packets.size()) {
+			simulated_packets.clear();
+			simulated_head = 0;
+		} else if (simulated_head > 64 && simulated_head * 2 > simulated_packets.size()) {
+			for (uint32_t i = simulated_head; i < simulated_packets.size(); i++) {
+				simulated_packets[i - simulated_head] = std::move(simulated_packets[i]);
+			}
+			simulated_packets.resize(simulated_packets.size() - simulated_head);
+			simulated_head = 0;
 		}
-		simulated_packets.resize(simulated_packets.size() - released);
 		for (const SimulatedPacket &sp : due) {
 			if (!connected_peers.has(sp.sender)) {
 				continue;
@@ -298,10 +301,10 @@ void SceneMultiplayer::_simulate_packet(int p_sender, const uint8_t *p_packet, i
 		memcpy(sp.data.ptrw(), p_packet, p_len);
 	}
 	uint32_t pos = simulated_packets.size();
-	while (pos > 0 && simulated_packets[pos - 1].release_usec > sp.release_usec) {
+	while (pos > simulated_head && simulated_packets[pos - 1].release_usec > sp.release_usec) {
 		pos--;
 	}
-	simulated_packets.insert(pos, sp);
+	simulated_packets.insert(pos, std::move(sp));
 }
 
 void SceneMultiplayer::set_simulated_latency(double p_seconds) {
@@ -337,6 +340,7 @@ void SceneMultiplayer::clear() {
 	relay_buffer->clear();
 	relay_budgets.clear();
 	simulated_packets.clear();
+	simulated_head = 0;
 	simulated_ordered_release.clear();
 }
 

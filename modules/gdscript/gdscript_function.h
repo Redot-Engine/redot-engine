@@ -46,6 +46,7 @@
 #include "core/string/string_name.h"
 #include "core/templates/pair.h"
 #include "core/templates/self_list.h"
+#include "core/variant/struct_info.h"
 #include "core/variant/variant.h"
 
 class GDScriptInstance;
@@ -73,6 +74,7 @@ public:
 	StringName trait_type;
 	Script *script_type = nullptr;
 	Ref<Script> script_type_ref;
+	Ref<StructInfo> struct_info;
 
 	bool is_type(const Variant &p_variant, bool p_allow_implicit_conversion = false) const;
 
@@ -152,6 +154,7 @@ public:
 		trait_type = p_other.trait_type;
 		script_type = p_other.script_type;
 		script_type_ref = p_other.script_type_ref;
+		struct_info = p_other.struct_info;
 		container_element_types = p_other.container_element_types;
 	}
 
@@ -178,6 +181,7 @@ public:
 		OPCODE_SET_INDEXED_VALIDATED,
 		OPCODE_GET_KEYED,
 		OPCODE_GET_KEYED_VALIDATED,
+		OPCODE_GET_STRUCT_FIELD,
 		OPCODE_GET_INDEXED_VALIDATED,
 		OPCODE_SET_NAMED,
 		OPCODE_SET_NAMED_VALIDATED,

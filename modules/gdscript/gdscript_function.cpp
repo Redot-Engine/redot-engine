@@ -75,7 +75,10 @@ bool GDScriptDataType::is_type(const Variant &p_variant, bool p_allow_implicit_c
 				return true;
 			}
 			bool valid = builtin_type == var_type;
-			if (valid && builtin_type == Variant::ARRAY && has_container_element_type(0)) {
+			if (valid && builtin_type == Variant::STRUCT && struct_info.is_valid()) {
+				const Ref<StructInfo> actual = Struct(p_variant).get_info();
+				valid = actual.is_valid() && (actual == struct_info || struct_info->is_same_layout_as(*actual.ptr()));
+			} else if (valid && builtin_type == Variant::ARRAY && has_container_element_type(0)) {
 				Array array = p_variant;
 				if (array.is_typed()) {
 					const GDScriptDataType &elem_type = container_element_types[0];

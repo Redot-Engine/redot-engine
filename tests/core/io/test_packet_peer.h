@@ -149,6 +149,28 @@ TEST_CASE("[PacketPeer][PacketPeerStream] Get packet buffer") {
 	CHECK_EQ(String(reinterpret_cast<const char *>(buffer.ptr())), godot_rules);
 }
 
+TEST_CASE("[PacketPeer][PacketPeerStream] Get packet rejects lengths above INT32_MAX") {
+	for (uint32_t len : { 0x80000000u, 0xFFFFFFFFu, 0x80000010u }) {
+		Ref<StreamPeerBuffer> spb;
+		spb.instantiate();
+		Vector<uint8_t> buffer;
+		buffer.resize_initialized(64);
+		encode_uint32(len, buffer.ptrw());
+		spb->set_data_array(buffer);
+
+		Ref<PacketPeerStream> pps;
+		pps.instantiate();
+		pps->set_stream_peer(spb);
+
+		const uint8_t *data = nullptr;
+		int size = -1;
+		ERR_PRINT_OFF;
+		CHECK_EQ(pps->get_packet(&data, size), Error::ERR_UNAVAILABLE);
+		ERR_PRINT_ON;
+		CHECK_EQ(size, -1);
+	}
+}
+
 TEST_CASE("[PacketPeer][PacketPeerStream] Get packet buffer from an empty peer") {
 	Ref<StreamPeerBuffer> spb;
 	spb.instantiate();

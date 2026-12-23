@@ -63,8 +63,8 @@
 		<member name="inbound_buffer_size" type="int" setter="set_inbound_buffer_size" getter="get_inbound_buffer_size" default="65535">
 			The inbound buffer size for connected peers. See [member WebSocketPeer.inbound_buffer_size] for more details.
 		</member>
-		<member name="max_peers" type="int" setter="set_max_peers" getter="get_max_peers" default="0">
-			The maximum number of peers, including those still connecting, a server accepts. Further connections wait in the operating system's backlog until a slot frees up. [code]0[/code] means unlimited; set a limit on public servers, since every peer reserves [member inbound_buffer_size] and [member outbound_buffer_size] bytes.
+		<member name="max_peers" type="int" setter="set_max_peers" getter="get_max_peers" default="1024">
+			The maximum number of peers, including those still connecting, a server accepts. Further connections wait in the operating system's backlog until a slot frees up. Every peer reserves [member inbound_buffer_size] and [member outbound_buffer_size] bytes. [code]0[/code] means unlimited.
 		</member>
 		<member name="max_pending_handshakes" type="int" setter="set_max_pending_handshakes" getter="get_max_pending_handshakes" default="64">
 			The maximum number of connections a server keeps in the handshake state at once. Further connections wait in the operating system's backlog until a handshake completes or times out (see [member handshake_timeout]).

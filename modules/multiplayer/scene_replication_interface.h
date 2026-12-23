@@ -69,6 +69,7 @@ private:
 
 	static constexpr int SYNC_HISTORY = 64;
 	static constexpr int SYNC_SENT_RECORDS = 256;
+	static constexpr uint32_t THREADED_SYNC_MIN_PEERS = 16;
 
 	struct StateSnapshot {
 		uint32_t tick = 0;
@@ -114,7 +115,7 @@ private:
 	struct PeerInfo {
 		HashSet<ObjectID> sync_nodes;
 		HashSet<ObjectID> spawn_nodes;
-		HashMap<ObjectID, uint64_t> last_watch_usecs;
+		LocalVector<uint64_t> last_watch_usecs; ///< Indexed by replication slot.
 		HashMap<uint32_t, ObjectID> recv_sync_ids;
 		HashMap<uint32_t, ObjectID> recv_nodes;
 		uint16_t last_sent_sync = 0;
@@ -136,7 +137,7 @@ private:
 
 	struct RankedSync {
 		float priority = 0;
-		ObjectID oid;
+		uint32_t slot = 0;
 	};
 	struct RankedSyncLower {
 		bool operator()(const RankedSync &p_a, const RankedSync &p_b) const { return p_a.priority < p_b.priority; }
@@ -185,6 +186,50 @@ private:
 	/// Pending local spawn information (handles spawning nested nodes during ready).
 	HashSet<ObjectID> spawn_queue;
 
+	struct SyncSendState {
+		uint64_t tick = 0;
+		ObjectID oid;
+		uint32_t net_id = 0;
+		int owner = 0; ///< Peer receiving the owner audience, 0 without conditions.
+		int input_authority = 0;
+		uint32_t last_input = 0;
+		int8_t input_report = 0;
+		bool due = false;
+		bool needed = false;
+		int8_t layer = -1;
+		float priority = 0;
+		real_t falloff = 0;
+		Vector3 position;
+		const EncodedState *states[2] = {}; ///< Others, owner.
+	};
+	struct SyncSendJob {
+		int peer = 0;
+		PeerInfo *info = nullptr;
+		uint16_t sync_net_time = 0;
+		int8_t viewer_layer = -1;
+		Vector3 viewer_position;
+		LocalVector<ObjectID> syncs;
+		LocalVector<uint32_t> slots;
+		LocalVector<RankedSync> ranked;
+		LocalVector<uint8_t> delta;
+		LocalVector<uint8_t> packet;
+		LocalVector<uint8_t> out;
+		LocalVector<int> out_sizes;
+#ifdef DEBUG_ENABLED
+		LocalVector<Pair<ObjectID, int>> profile;
+#endif
+	};
+	ObjectID spawn_batch_oid; ///< Node whose generic spawn packet is reused during one relevancy pass.
+	PackedByteArray spawn_batch_packet;
+	LocalVector<SyncSendState> send_states; ///< Indexed by replication slot.
+	LocalVector<SyncSendJob> send_jobs;
+	uint64_t send_usec = 0;
+	bool send_profiling = false;
+
+	void _prepare_send_state(MultiplayerSynchronizer *p_sync, SyncSendState &r_state);
+	void _build_sync_packets(uint32_t p_index, void *p_unused);
+	void _prioritize_syncs(SyncSendJob &p_job);
+
 	/// @name Pending Remote Spawn Information.
 	/// @{
 	ObjectID pending_spawn;
@@ -199,8 +244,6 @@ private:
 	SceneCacheInterface *multiplayer_cache = nullptr;
 	PackedByteArray packet_cache;
 	uint64_t network_tick = 0;
-	LocalVector<ObjectID> sync_scratch;
-	LocalVector<RankedSync> ranked_scratch;
 	int sync_bandwidth_limit = 0;
 	bool sync_delta_compression = true;
 	uint32_t sync_slot_count = 0;
@@ -208,7 +251,6 @@ private:
 	HashMap<ObjectID, StateHistory> sync_history;
 	HashMap<ObjectID, StateHistory> sync_history_owner;
 	HashMap<ObjectID, StateHistory> recv_history;
-	LocalVector<uint8_t> delta_scratch;
 	LocalVector<uint8_t> rebuild_scratch;
 	LocalVector<EncodedState> sync_state_cache; ///< Indexed by replication slot.
 	LocalVector<EncodedState> sync_state_cache_owner; ///< Owner audience, for configs with conditions.
@@ -235,21 +277,21 @@ private:
 	const EncodedState *_get_sync_state(MultiplayerSynchronizer *p_sync, Node *p_node, SceneReplicationConfig::Audience p_audience);
 	static SceneReplicationConfig::Audience _send_audience(MultiplayerSynchronizer *p_sync, SceneReplicationConfig *p_config, int p_peer);
 	const EncodedState *_get_delta_state(MultiplayerSynchronizer *p_sync, uint64_t p_indexes);
-	void _send_sync(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint16_t p_sync_net_time, uint64_t p_usec);
 	void _send_delta(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
 	static int _encode_varint(uint32_t p_value, uint8_t *p_buffer);
 	static int _decode_varint(const uint8_t *p_buffer, int p_len, uint32_t &r_value);
 	SentRecord &_begin_sent_record(PeerInfo &p_info);
 	void _clear_sync_pending(PeerInfo &p_info, uint32_t p_slot);
+	void _forget_watch_usec(PeerInfo &p_info, uint32_t p_slot);
 	void _forget_sync_baseline(PeerInfo &p_info, uint32_t p_slot);
-	int _write_sync_delta(const EncodedState &p_state, const StateSnapshot &p_base, uint8_t p_age);
+	static int _write_sync_delta(const EncodedState &p_state, const StateSnapshot &p_base, uint8_t p_age, LocalVector<uint8_t> &r_out);
 	void _record_received_sync(int p_from, uint16_t p_seq);
 	void _apply_sync_ack(PeerInfo &p_info, uint16_t p_seq);
 	Error _on_sync_ack(int p_from, const uint8_t *p_buffer, int p_buffer_len);
 	void _send_sync_acks();
-	void _prioritize_syncs(int p_peer, PeerInfo &p_info, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
 	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len, int p_peer);
 	bool _has_conditional_spawn_state(const ObjectID &p_oid);
+	bool _is_spawn_owner(const ObjectID &p_oid, int p_peer);
 	Error _adopt_predicted(int p_from, MultiplayerSpawner *p_spawner, Node *p_node, const String &p_name, uint32_t p_net_id, List<uint32_t> &p_sync_ids);
 	Error _make_despawn_packet(Node *p_node, int &r_len);
 	Error _send_raw(const uint8_t *p_buffer, int p_size, int p_peer, bool p_reliable);

@@ -74,7 +74,7 @@ protected:
 	};
 
 	uint64_t handshake_timeout = 3000;
-	int max_peers = 0;
+	int max_peers = 1024;
 	int max_pending_handshakes = 64;
 	Ref<WebSocketPeer> peer_config;
 	HashMap<int, PendingPeer> pending_peers;
