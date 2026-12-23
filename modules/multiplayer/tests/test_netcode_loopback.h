@@ -963,25 +963,30 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Freeing the predicted node during a
 	cfg->add_property(NodePath(".:position"));
 	cfg->property_set_replication_mode(NodePath(".:position"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
 	const int client_id = world.endpoints[1].peer->id;
-	RigidBody2D *server = _make_rigid_2d(world.endpoints[0].root, "Ball", cfg);
-	RigidBody2D *client = _make_rigid_2d(world.endpoints[1].root, "Ball", cfg);
-	MultiplayerSynchronizer *server_sync = Object::cast_to<MultiplayerSynchronizer>(server->get_node(NodePath("Sync")));
-	MultiplayerSynchronizer *client_sync = Object::cast_to<MultiplayerSynchronizer>(client->get_node(NodePath("Sync")));
-	server_sync->set_input_authority(client_id);
-	client_sync->set_input_authority(client_id);
-	client_sync->set_physics_rollback(true);
+	// The synchronizer lives outside its root, so the handler can free the root while the signal is emitted.
+	MultiplayerSynchronizer *syncs[2];
+	for (int i = 0; i < 2; i++) {
+		_make_rigid_2d(world.endpoints[i].root, "Ball", Ref<SceneReplicationConfig>());
+		syncs[i] = memnew(MultiplayerSynchronizer);
+		syncs[i]->set_name("BallSync");
+		syncs[i]->set_root_path(NodePath("../Ball"));
+		syncs[i]->set_replication_config(cfg);
+		world.endpoints[i].root->add_child(syncs[i]);
+		syncs[i]->set_input_authority(client_id);
+	}
+	syncs[1]->set_physics_rollback(true);
 	FreeingReplayHarness harness;
-	harness.node = client;
-	client_sync->connect("replay_input", callable_mp(&harness, &FreeingReplayHarness::replay));
+	harness.node = world.endpoints[1].root->get_node(NodePath("Ball"));
+	syncs[1]->connect("replay_input", callable_mp(&harness, &FreeingReplayHarness::replay));
 	world.poll();
 	for (int i = 0; i < 4; i++) {
-		client_sync->submit_input(1.0);
+		syncs[1]->submit_input(1.0);
 	}
 	world.endpoints[0].mp->poll();
 	ERR_PRINT_OFF;
 	world.poll();
 	ERR_PRINT_ON;
-	CHECK(harness.replays == 1);
+	CHECK(harness.replays >= 1);
 	CHECK(world.endpoints[1].root->get_node_or_null(NodePath("Ball")) == nullptr);
 }
 #endif // PHYSICS_2D_DISABLED

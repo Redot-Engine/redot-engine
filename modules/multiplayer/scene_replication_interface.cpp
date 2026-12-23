@@ -1632,7 +1632,9 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_s
 		es.history = &(owner ? sync_history_owner : sync_history)[p_sync->get_instance_id()];
 		StateSnapshot &snap = es.history->write(uint32_t(network_tick));
 		snap.data.resize(size);
-		memcpy(snap.data.ptr(), es.data.ptr(), size);
+		if (size > 0) {
+			memcpy(snap.data.ptr(), es.data.ptr(), size);
+		}
 		snap.offsets = es.offsets;
 	}
 	return &es;

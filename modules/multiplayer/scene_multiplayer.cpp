@@ -534,6 +534,7 @@ void SceneMultiplayer::_process_sys(int p_from, const uint8_t *p_packet, int p_p
 		} break;
 		case SYS_COMMAND_RELAY: {
 			ERR_FAIL_COND(!server_relay || !multiplayer_peer->is_server_relay_supported());
+			ERR_FAIL_COND_MSG(peer == INT32_MIN, "Invalid relay target.");
 			ERR_FAIL_COND(p_packet_len < SYS_CMD_SIZE + 1);
 			const uint8_t *packet = p_packet + SYS_CMD_SIZE;
 			int len = p_packet_len - SYS_CMD_SIZE;
