@@ -267,6 +267,7 @@ bool SceneReplicationInterface::_has_authority(const Node *p_node) {
 }
 
 void SceneReplicationInterface::on_peer_change(int p_id, bool p_connected) {
+	topology_version++;
 	if (p_connected) {
 		peers_info[p_id] = PeerInfo();
 		for (const ObjectID &oid : spawned_nodes) {
@@ -283,6 +284,7 @@ void SceneReplicationInterface::on_peer_change(int p_id, bool p_connected) {
 }
 
 void SceneReplicationInterface::on_reset() {
+	topology_version++;
 	for (const KeyValue<int, PeerInfo> &E : peers_info) {
 		_free_remotes(E.value);
 	}
@@ -428,6 +430,7 @@ void SceneReplicationInterface::on_network_process() {
 #endif
 		}
 	}
+	const uint64_t prepared_version = topology_version;
 	for (uint32_t i = 0; i < job_count; i++) {
 		for (const uint32_t slot : send_jobs[i].slots) {
 			SyncSendState &st = send_states[slot];
@@ -439,6 +442,29 @@ void SceneReplicationInterface::on_network_process() {
 				}
 			}
 		}
+	}
+	if (topology_version != prepared_version) {
+		// Property getters added or removed peers or synchronizers.
+		uint32_t live = 0;
+		for (uint32_t i = 0; i < job_count; i++) {
+			SyncSendJob &job = send_jobs[i];
+			job.info = peers_info.getptr(job.peer);
+			if (!job.info) {
+				continue;
+			}
+			for (const uint32_t slot : job.slots) {
+				SyncSendState &st = send_states[slot];
+				if (st.tick == network_tick && (st.states[0] || st.states[1]) && !get_id_as<MultiplayerSynchronizer>(st.oid)) {
+					st.states[0] = st.states[1] = nullptr;
+					st.due = false;
+				}
+			}
+			if (live != i) {
+				SWAP(send_jobs[live], send_jobs[i]);
+			}
+			live++;
+		}
+		job_count = live;
 	}
 
 	if (job_count >= THREADED_SYNC_MIN_PEERS) {
@@ -537,6 +563,7 @@ Error SceneReplicationInterface::on_despawn(Object *p_obj, Variant p_config) {
 }
 
 Error SceneReplicationInterface::on_replication_start(Object *p_obj, Variant p_config) {
+	topology_version++;
 	Node *node = Object::cast_to<Node>(p_obj);
 	ERR_FAIL_COND_V(!node || p_config.get_type() != Variant::OBJECT, ERR_INVALID_PARAMETER);
 	MultiplayerSynchronizer *sync = Object::cast_to<MultiplayerSynchronizer>(p_config.get_validated_object());
@@ -595,6 +622,7 @@ Error SceneReplicationInterface::on_replication_start(Object *p_obj, Variant p_c
 }
 
 Error SceneReplicationInterface::on_replication_stop(Object *p_obj, Variant p_config) {
+	topology_version++;
 	Node *node = Object::cast_to<Node>(p_obj);
 	ERR_FAIL_COND_V(!node || p_config.get_type() != Variant::OBJECT, ERR_INVALID_PARAMETER);
 	MultiplayerSynchronizer *sync = Object::cast_to<MultiplayerSynchronizer>(p_config.get_validated_object());

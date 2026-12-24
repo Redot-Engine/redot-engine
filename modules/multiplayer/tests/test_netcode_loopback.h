@@ -2593,4 +2593,91 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree][Benchmark] RPC send and receive cos
 	}
 }
 
+class KickingNode3D : public Node3D {
+	GDCLASS(KickingNode3D, Node3D);
+
+protected:
+	bool _get(const StringName &p_name, Variant &r_ret) const {
+		if (p_name != StringName("kick")) {
+			return false;
+		}
+		if (mp && kick_peer) {
+			const int peer = kick_peer;
+			kick_peer = 0;
+			mp->disconnect_peer(peer);
+			kicks++;
+		}
+		if (free_node) {
+			Node *n = free_node;
+			free_node = nullptr;
+			memdelete(n);
+			kicks++;
+		}
+		r_ret = 0;
+		return true;
+	}
+
+public:
+	SceneMultiplayer *mp = nullptr;
+	mutable int kick_peer = 0;
+	mutable Node *free_node = nullptr;
+	mutable int kicks = 0;
+};
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] A property getter that disconnects a peer during sync is safe") {
+	if (!ClassDB::class_exists("KickingNode3D")) {
+		GDREGISTER_CLASS(KickingNode3D);
+	}
+	for (int clients : { 3, 20 }) {
+		for (const bool free_other : { false, true }) {
+			LoopbackWorld world(clients);
+			Ref<SceneReplicationConfig> cfg;
+			cfg.instantiate();
+			cfg->add_property(NodePath(".:position"));
+			cfg->add_property(NodePath(".:kick"));
+			cfg->property_set_replication_mode(NodePath(".:position"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+			cfg->property_set_replication_mode(NodePath(".:kick"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+			KickingNode3D *server = nullptr;
+			Node *server_other = nullptr;
+			for (uint32_t i = 0; i < world.endpoints.size(); i++) {
+				for (const char *name : { "Other", "Player" }) {
+					KickingNode3D *n = memnew(KickingNode3D);
+					n->set_name(name);
+					world.endpoints[i].root->add_child(n);
+					MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+					sync->set_name("Sync");
+					sync->set_replication_config(cfg);
+					n->add_child(sync);
+					if (i == 0) {
+						if (String(name) == "Player") {
+							server = n;
+						} else {
+							server_other = n;
+						}
+					}
+				}
+			}
+			ERR_PRINT_OFF;
+			world.poll();
+			server->mp = world.endpoints[0].mp.ptr();
+			if (free_other) {
+				server->free_node = server_other;
+			} else {
+				server->kick_peer = world.endpoints[1].peer->id;
+			}
+			for (int i = 0; i < 4; i++) {
+				server->set_position(Vector3(i, 0, 0));
+				world.poll();
+			}
+			ERR_PRINT_ON;
+			CHECK(server->kicks == 1);
+			CHECK(world.endpoints[0].mp->get_peer_ids().has(world.endpoints[1].peer->id) == free_other);
+			for (int c = free_other ? 1 : 2; c <= clients; c++) {
+				Node3D *client = Object::cast_to<Node3D>(world.endpoints[c].root->get_node(NodePath("Player")));
+				CHECK(client->get_position() == Vector3(3, 0, 0));
+			}
+		}
+	}
+}
+
 } // namespace TestNetcodeLoopback

@@ -253,6 +253,7 @@ private:
 	int sync_bandwidth_limit = 0;
 	bool sync_delta_compression = true;
 	uint32_t sync_slot_count = 0;
+	uint64_t topology_version = 0;
 	LocalVector<uint32_t> free_sync_slots;
 	HashMap<ObjectID, StateHistory> sync_history;
 	HashMap<ObjectID, StateHistory> sync_history_owner;
