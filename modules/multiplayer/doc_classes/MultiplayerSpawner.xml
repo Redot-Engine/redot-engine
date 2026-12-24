@@ -98,7 +98,7 @@
 			[b]Note:[/b] The returned node should [b]not[/b] be added to the scene with [method Node.add_child]. This is done automatically.
 		</member>
 		<member name="spawn_limit" type="int" setter="set_spawn_limit" getter="get_spawn_limit" default="0">
-			Maximum number of nodes allowed to be spawned by this spawner. Includes both spawnable scenes and custom spawns.
+			Maximum number of nodes allowed to be spawned by this spawner. Includes both spawnable scenes and custom spawns. Also limits the number of pending [method spawn_predicted] nodes.
 			When set to [code]0[/code] (the default), there is no limit.
 		</member>
 		<member name="spawn_path" type="NodePath" setter="set_spawn_path" getter="get_spawn_path" default="NodePath(&quot;&quot;)">

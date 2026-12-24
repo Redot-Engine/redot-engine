@@ -117,6 +117,7 @@ public:
 
 	virtual void space_step(RID p_space, real_t p_delta, const TypedArray<RID> &p_bodies) override {
 		ERR_FAIL_COND_MSG(create_thread, "Spaces can't be stepped manually while physics runs on a separate thread.");
+		ERR_FAIL_COND(!Thread::is_main_thread());
 		command_queue.flush_if_pending();
 		physics_server_2d->space_step(p_space, p_delta, p_bodies);
 	}

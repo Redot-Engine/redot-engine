@@ -609,6 +609,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				continue;
 			}
 			if (!argument_types[i].is_type(*p_args[i], true)) {
+				for (int j = 0; j < i; j++) {
+					stack[j + FIXED_ADDRESSES_MAX].~Variant();
+				}
 				r_err.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
 				r_err.argument = i;
 				r_err.expected = argument_types[i].builtin_type;
@@ -629,6 +632,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					Variant variant;
 					Variant::construct(argument_types[i].builtin_type, variant, &p_args[i], 1, r_err);
 					if (unlikely(r_err.error)) {
+						for (int j = 0; j < i; j++) {
+							stack[j + FIXED_ADDRESSES_MAX].~Variant();
+						}
 						r_err.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
 						r_err.argument = i;
 						r_err.expected = argument_types[i].builtin_type;

@@ -904,7 +904,10 @@ void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const S
 			// A struct from decoded data may not match its static layout, so check the field's type.
 			Address raw(Address::TEMPORARY, add_temporary(GDScriptDataType()));
 			write_get(raw, get_name_constant_address(p_name), p_source);
-			write_assign_with_conversion(p_target, raw);
+			// Struct fields only store the container's builtin type, as the fast path returns them.
+			Address checked = p_target;
+			checked.type.container_element_types.clear();
+			write_assign_with_conversion(checked, raw);
 			pop_temporary();
 		}
 		if (skip_pos >= 0) {

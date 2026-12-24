@@ -364,6 +364,10 @@ int ENetConnection::_intercept(ENetHost *p_host, ENetEvent *p_event) {
 	if ((connect.header.command & ENET_PROTOCOL_COMMAND_MASK) != ENET_PROTOCOL_COMMAND_CONNECT) {
 		return 0;
 	}
+	const enet_uint32 channel_count = ENET_NET_TO_HOST_32(connect.channelCount);
+	if (channel_count < ENET_PROTOCOL_MINIMUM_CHANNEL_COUNT || channel_count > ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT) {
+		return 0; // ENet rejects it.
+	}
 	for (ENetPeer *peer = p_host->peers; peer < &p_host->peers[p_host->peerCount]; ++peer) {
 		if (peer->state == ENET_PEER_STATE_DISCONNECTED || peer->state == ENET_PEER_STATE_CONNECTING) {
 			continue;

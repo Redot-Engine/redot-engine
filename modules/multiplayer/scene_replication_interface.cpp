@@ -347,11 +347,12 @@ void SceneReplicationInterface::on_network_process() {
 		}
 	}
 
+	const uint64_t sync_clock_usec = multiplayer->get_sync_clock_usec();
 	for (HashSet<ObjectID>::Iterator I = interpolating_syncs.begin(); I;) {
 		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(*I);
 		const ObjectID sid = *I;
 		++I;
-		if (!sync || !sync->process_interpolation(usec)) {
+		if (!sync || !sync->process_interpolation(sync_clock_usec)) {
 			interpolating_syncs.erase(sid);
 		}
 	}
@@ -1076,10 +1077,12 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 			// Only the predicting peer and owner audiences get their own packet.
 			if ((predicted && pid == predicted_peer) || (conditional && _is_spawn_owner(p_oid, pid))) {
 				int len = 0;
-				_make_spawn_packet(node, spawner, len, pid);
-				_send_raw(packet_cache.ptr(), len, pid, true);
-			} else {
-				_send_raw(generic.ptr(), generic.size(), pid, true);
+				ERR_CONTINUE(_make_spawn_packet(node, spawner, len, pid) != OK);
+				if (_send_raw(packet_cache.ptr(), len, pid, true) != OK) {
+					continue;
+				}
+			} else if (_send_raw(generic.ptr(), generic.size(), pid, true) != OK) {
+				continue;
 			}
 			if (predicted && pid == predicted_peer) {
 				spawner->clear_spawn_prediction(p_oid);
@@ -2066,7 +2069,7 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 	}
 	// Only ack packets whose every entry was decoded and stored, so the sender never uses a baseline we lack.
 	bool ackable = true;
-	const uint64_t local_usec = OS::get_singleton()->get_ticks_usec();
+	const uint64_t local_usec = multiplayer->get_sync_clock_usec();
 	while (has_seq ? ofs < p_buffer_len : ofs + 8 < p_buffer_len) {
 		uint32_t net_id;
 		uint32_t size;
@@ -2188,10 +2191,17 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 				// Too large to keep as a baseline, apply without acking.
 				ackable = false;
 			} else {
-				StateSnapshot &snap = recv_history[sync->get_instance_id()].write(tick);
-				snap.data.resize(state_len);
-				memcpy(snap.data.ptr(), state, state_len);
-				snap.offsets = offsets;
+				StateHistory &history = recv_history[sync->get_instance_id()];
+				const StateSnapshot &prev = history.slots[tick % SYNC_HISTORY];
+				if (prev.valid && int32_t(prev.tick - tick) > 0) {
+					// Keep the newer baseline in this slot.
+					ackable = false;
+				} else {
+					StateSnapshot &snap = history.write(tick);
+					snap.data.resize(state_len);
+					memcpy(snap.data.ptr(), state, state_len);
+					snap.offsets = offsets;
+				}
 			}
 			if (!sync->update_inbound_sync_time(time)) {
 				// Stored as a baseline, but too old to apply.

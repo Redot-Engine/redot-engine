@@ -40,6 +40,8 @@
 
 #include "gdscript.h"
 
+#include "core/variant/variant_internal.h"
+
 bool GDScriptDataType::is_type(const Variant &p_variant, bool p_allow_implicit_conversion) const {
 	if (!has_type) {
 		return true; // Can't type check.
@@ -76,8 +78,8 @@ bool GDScriptDataType::is_type(const Variant &p_variant, bool p_allow_implicit_c
 			}
 			bool valid = builtin_type == var_type;
 			if (valid && builtin_type == Variant::STRUCT && struct_info.is_valid()) {
-				const Ref<StructInfo> actual = Struct(p_variant).get_info();
-				valid = actual.is_valid() && (actual == struct_info || struct_info->is_same_layout_as(*actual.ptr()));
+				const StructInfo *actual = VariantInternal::get_struct(&p_variant)->get_info_ptr();
+				valid = actual != nullptr && (actual == struct_info.ptr() || struct_info->is_same_layout_as(*actual));
 			} else if (valid && builtin_type == Variant::ARRAY && has_container_element_type(0)) {
 				Array array = p_variant;
 				if (array.is_typed()) {

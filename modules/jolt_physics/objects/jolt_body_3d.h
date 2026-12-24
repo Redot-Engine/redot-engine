@@ -164,6 +164,7 @@ private:
 public:
 	bool is_call_queries_pending() const { return call_queries_element.in_list(); }
 	void cancel_call_queries() { _dequeue_call_queries(); }
+	void queue_call_queries() { _enqueue_call_queries(); }
 
 	// What a step consumes, so a body can be put back after a step it was not part of.
 	struct StepSnapshot {

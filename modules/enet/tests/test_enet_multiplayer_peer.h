@@ -483,6 +483,40 @@ TEST_CASE("[Network][ENet][SceneTree] A client reusing a stale peer's port never
 	CHECK(delivered > 12 * 30);
 }
 
+TEST_CASE("[Network][ENet][SceneTree] A CONNECT that ENet rejects does not drop the live peer at its address") {
+	ENetTestWorld w;
+	REQUIRE(w.start(1));
+	ENetProtocolConnect connect = {};
+	connect.header.command = int(ENET_PROTOCOL_COMMAND_CONNECT) | int(ENET_PROTOCOL_COMMAND_FLAG_ACKNOWLEDGE);
+	connect.connectID = 0x5A5A5A5A; // channelCount stays 0.
+	PackedByteArray datagram;
+	datagram.resize(2 + sizeof(connect));
+	datagram.write[0] = 0x0F; // Peer ID 0xFFF, no flags.
+	datagram.write[1] = 0xFF;
+	memcpy(datagram.ptrw() + 2, &connect, sizeof(connect));
+	w.clients[0]->get_host()->socket_send("127.0.0.1", w.server->get_host()->get_local_port(), datagram);
+	for (int i = 0; i < 50; i++) {
+		w.poll_all();
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK(_has_peer(w.server, w.client_ids[0]));
+	CHECK(w.clients[0]->get_connection_status() == MultiplayerPeer::CONNECTION_CONNECTED);
+	w.stop();
+}
+
+TEST_CASE("[Network][ENet][SceneTree] Packets sent right before a disconnect are transmitted") {
+	ENetTestWorld w;
+	REQUIRE(w.start(1));
+	w.server->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
+	w.server->set_target_peer(w.client_ids[0]);
+	w.server->get_host()->pop_statistic(ENetConnection::HOST_TOTAL_SENT_PACKETS);
+	CHECK(_put(w.server, _make_packet(1, 40)) == OK);
+	w.server->disconnect_peer(w.client_ids[0]);
+	CHECK(w.server->get_host()->pop_statistic(ENetConnection::HOST_TOTAL_SENT_PACKETS) == 2);
+	MessageQueue::get_singleton()->flush();
+	w.stop();
+}
+
 static void _fuzz_enet_server(int p_datagrams, uint32_t p_seed) {
 	ENetTestWorld w;
 	REQUIRE(w.start(1));

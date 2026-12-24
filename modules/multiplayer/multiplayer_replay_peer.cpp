@@ -53,7 +53,10 @@ static bool _read_varint(const uint8_t *p_data, int p_size, int &r_ofs, uint64_t
 }
 
 Error MultiplayerReplayPeer::load(const PackedByteArray &p_data) {
+	// The multiplayer never sees this peer disconnect, so it must reset the previous replay's state.
+	const bool restart = started || restart_requested;
 	close();
+	restart_requested = restart;
 	const int size = p_data.size();
 	const uint8_t *ptr = p_data.ptr();
 	ERR_FAIL_COND_V_MSG(size < 9 || decode_uint32(ptr) != FORMAT_MAGIC, ERR_FILE_UNRECOGNIZED, "Not a multiplayer replay.");
@@ -104,7 +107,7 @@ void MultiplayerReplayPeer::_advance(uint64_t p_now) {
 }
 
 void MultiplayerReplayPeer::_anchor(uint64_t p_now) {
-	anchor_local_ms = p_now / 1000.0;
+	anchor_local_ms = get_clock_usec(p_now) / 1000.0;
 	anchor_replay_ms = position_usec / 1000.0;
 }
 
@@ -149,6 +152,11 @@ void MultiplayerReplayPeer::set_paused(bool p_paused) {
 	}
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	_advance(now);
+	if (p_paused) {
+		paused_since_usec = now;
+	} else {
+		paused_total_usec += now - paused_since_usec;
+	}
 	paused = p_paused;
 	_anchor(now);
 }

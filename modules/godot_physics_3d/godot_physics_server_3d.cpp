@@ -1742,15 +1742,26 @@ void GodotPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedAr
 	stepper->step(space, p_delta);
 
 	// Bodies that were not simulated only acted as obstacles.
+	// Callbacks they had pending from a regular step are left for the regular flush.
+	LocalVector<RID> pending_queries;
 	for (const SavedBody &E : saved) {
-		if (E.snapshot.active || E.body->is_active()) {
-			E.body->restore_step_snapshot(E.snapshot);
+		E.body->restore_step_snapshot(E.snapshot);
+		if (E.snapshot.query_pending) {
+			E.body->cancel_state_query();
+			pending_queries.push_back(E.body->get_self());
 		}
 	}
 
 	flushing_queries = true;
 	space->call_queries();
 	flushing_queries = false;
+
+	for (const RID &rid : pending_queries) {
+		GodotBody3D *body = body_owner.get_or_null(rid);
+		if (body && body->get_space() == space) {
+			body->queue_state_query();
+		}
+	}
 }
 
 void GodotPhysicsServer3D::sync() {

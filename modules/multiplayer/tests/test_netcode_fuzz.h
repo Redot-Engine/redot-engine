@@ -36,6 +36,8 @@
 
 #include "core/os/memory.h"
 
+#ifndef _3D_DISABLED
+
 namespace TestNetcodeFuzz {
 
 using namespace TestNetcodeLoopback;
@@ -167,6 +169,18 @@ static Node *_fuzz_spawn(const Variant &p_data) {
 	return node;
 }
 
+static Node *_make_fuzz_rpc_target() {
+	Node *target = memnew(Node);
+	target->set_name("Target");
+	Dictionary rpc_cfg;
+	rpc_cfg["rpc_mode"] = MultiplayerAPI::RPC_MODE_ANY_PEER;
+	Dictionary unreliable_cfg = rpc_cfg.duplicate();
+	unreliable_cfg["transfer_mode"] = MultiplayerPeer::TRANSFER_MODE_UNRELIABLE;
+	target->rpc_config("set_meta", rpc_cfg);
+	target->rpc_config("remove_meta", unreliable_cfg);
+	return target;
+}
+
 struct FuzzWorld {
 	LoopbackWorld world;
 	Ref<SceneReplicationConfig> cfg;
@@ -183,10 +197,6 @@ struct FuzzWorld {
 		world.poll();
 		cfg = _make_fuzz_config();
 		fuzz_input_owner = world.endpoints[1].peer->id;
-		Dictionary rpc_cfg;
-		rpc_cfg["rpc_mode"] = MultiplayerAPI::RPC_MODE_ANY_PEER;
-		Dictionary unreliable_cfg = rpc_cfg.duplicate();
-		unreliable_cfg["transfer_mode"] = MultiplayerPeer::TRANSFER_MODE_UNRELIABLE;
 		for (int i = 0; i < 3; i++) {
 			players[i] = world.add_synced(i, "Player", cfg);
 			MultiplayerSynchronizer *sync = Object::cast_to<MultiplayerSynchronizer>(players[i]->get_node(NodePath("Sync")));
@@ -206,10 +216,7 @@ struct FuzzWorld {
 			spawners[i]->set_spawn_limit(256);
 			containers[i]->add_child(spawners[i]);
 			spawners[i]->set_spawn_path(NodePath(".."));
-			rpc_targets[i] = memnew(Node);
-			rpc_targets[i]->set_name("Target");
-			rpc_targets[i]->rpc_config("set_meta", rpc_cfg);
-			rpc_targets[i]->rpc_config("remove_meta", unreliable_cfg);
+			rpc_targets[i] = _make_fuzz_rpc_target();
 			world.endpoints[i].root->add_child(rpc_targets[i]);
 			world.endpoints[i].peer->tap = &taps[i];
 		}
@@ -532,12 +539,7 @@ static void _build_replay_scene(Node *p_root, const Ref<SceneReplicationConfig> 
 	spawner->set_spawn_limit(256);
 	container->add_child(spawner);
 	spawner->set_spawn_path(NodePath(".."));
-	Node *target = memnew(Node);
-	target->set_name("Target");
-	Dictionary rpc_cfg;
-	rpc_cfg["rpc_mode"] = MultiplayerAPI::RPC_MODE_ANY_PEER;
-	target->rpc_config("set_meta", rpc_cfg);
-	p_root->add_child(target);
+	p_root->add_child(_make_fuzz_rpc_target());
 }
 
 TEST_CASE("[Multiplayer][Netcode][Fuzz][SceneTree] Relay removal notices cannot remove the server or ourselves") {
@@ -856,3 +858,5 @@ TEST_CASE("[Multiplayer][Netcode][Fuzz][SceneTree][Benchmark] Limits: 300 peers 
 }
 
 } // namespace TestNetcodeFuzz
+
+#endif // _3D_DISABLED

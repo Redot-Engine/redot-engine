@@ -67,6 +67,7 @@ void SceneMultiplayer::_profile_peers() {
 	if (now - last_peer_profile_msec < 250) {
 		return;
 	}
+	const uint64_t interval = last_peer_profile_msec ? now - last_peer_profile_msec : 250;
 	last_peer_profile_msec = now;
 	Dictionary peers;
 	for (const KeyValue<int, PeerStats> &E : peer_stats) {
@@ -77,6 +78,7 @@ void SceneMultiplayer::_profile_peers() {
 	snapshot["root"] = String(root_path);
 	snapshot["replaying"] = is_replaying();
 	snapshot["recording"] = recording;
+	snapshot["interval_msec"] = interval;
 	snapshot["peers"] = peers;
 	Array predictions;
 	for (const ObjectID &oid : replicator->get_sync_nodes()) {
@@ -144,13 +146,17 @@ Error SceneMultiplayer::poll() {
 		_profile_bandwidth("in", len);
 #endif
 
-		if (_is_simulating() && connected_peers.has(sender)) {
+		if ((_is_simulating() || simulated_head < simulated_packets.size()) && connected_peers.has(sender)) {
 			_simulate_packet(sender, packet, len, channel, mode);
 			continue;
 		}
 		if (!_handle_packet(sender, packet, len, channel, mode)) {
 			return OK;
 		}
+	}
+	replay = Object::cast_to<MultiplayerReplayPeer>(multiplayer_peer.ptr());
+	if (replay) {
+		replay->end_delivery();
 	}
 	if (simulated_head < simulated_packets.size()) {
 		const uint64_t now = OS::get_singleton()->get_ticks_usec();
@@ -178,22 +184,32 @@ Error SceneMultiplayer::poll() {
 			}
 		}
 	}
-	if (pending_peers.size() && auth_timeout) {
-		HashSet<int> to_drop;
-		uint64_t time = OS::get_singleton()->get_ticks_msec();
+	if (pending_peers.size()) {
+		LocalVector<int> expired;
+		const uint64_t time = OS::get_singleton()->get_ticks_msec();
 		for (const KeyValue<int, PendingPeer> &pending : pending_peers) {
-			if (pending.value.time + auth_timeout <= time) {
-				multiplayer_peer->disconnect_peer(pending.key);
-				to_drop.insert(pending.key);
+			const uint64_t timeout = pending.value.auth || auth_timeout ? auth_timeout : VERSION_TIMEOUT_MSEC;
+			if (timeout && pending.value.time + timeout <= time) {
+				expired.push_back(pending.key);
 			}
 		}
-		for (const int &P : to_drop) {
-			// Each signal might trigger a disconnection.
+		// Disconnecting can erase from pending_peers synchronously, so do it outside the loop.
+		for (const int P : expired) {
+			const PendingPeer *pending = pending_peers.getptr(P);
+			if (!pending) {
+				continue;
+			}
+			const bool auth = pending->auth;
+			if (!pending->version) {
+				WARN_PRINT(vformat("Disconnecting peer %d: it sent no multiplayer protocol version. It is likely running an incompatible engine build.", P));
+			}
 			pending_peers.erase(P);
-			emit_signal(SNAME("peer_authentication_failed"), P);
+			multiplayer_peer->disconnect_peer(P);
+			if (auth) {
+				emit_signal(SNAME("peer_authentication_failed"), P);
+			}
 		}
 	}
-
 	_update_status();
 	if (last_connection_status != MultiplayerPeer::CONNECTION_CONNECTED) { // Signals might have triggered disconnection.
 		return OK;
@@ -217,33 +233,7 @@ Error SceneMultiplayer::poll() {
 
 bool SceneMultiplayer::_handle_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode) {
 	if (pending_peers.has(p_sender)) {
-		if (p_len < 2 || (p_packet[0] & CMD_MASK) != NETWORK_COMMAND_SYS || p_packet[1] != SYS_COMMAND_AUTH || ++pending_peers[p_sender].packets > MAX_AUTH_PACKETS) {
-			print_verbose(vformat("Disconnecting peer %d: invalid or excessive authentication packets.", p_sender));
-			multiplayer_peer->disconnect_peer(p_sender);
-			return true;
-		}
-		// Auth message.
-		PackedByteArray pba;
-		pba.resize(p_len - 2);
-		if (pba.size()) {
-			memcpy(pba.ptrw(), &p_packet[2], p_len - 2);
-			// User callback
-			const Variant sv = p_sender;
-			const Variant pbav = pba;
-			const Variant *argv[2] = { &sv, &pbav };
-			Variant ret;
-			Callable::CallError ce;
-			auth_callback.callp(argv, 2, ret, ce);
-			ERR_FAIL_COND_V_MSG(ce.error != Callable::CallError::CALL_OK, true, "Failed to call authentication callback");
-		} else {
-			// Remote complete notification.
-			pending_peers[p_sender].remote = true;
-			if (pending_peers[p_sender].local) {
-				pending_peers.erase(p_sender);
-				_admit_peer(p_sender);
-			}
-		}
-		return true; // Auth in progress.
+		return _handle_pending_packet(p_sender, p_packet, p_len, p_channel, p_mode);
 	}
 
 	if (!connected_peers.has(p_sender)) {
@@ -262,6 +252,9 @@ bool SceneMultiplayer::_handle_packet(int p_sender, const uint8_t *p_packet, int
 			ERR_FAIL_COND_V(p_len != 2, true);
 			return true;
 		}
+		if (p_len > 1 && p_packet[1] == SYS_COMMAND_VERSION) {
+			return true;
+		}
 
 		_process_sys(p_sender, p_packet, p_len, p_mode, p_channel);
 	} else {
@@ -273,6 +266,109 @@ bool SceneMultiplayer::_handle_packet(int p_sender, const uint8_t *p_packet, int
 	_update_status();
 	// Processing a packet might have resulted in a disconnection.
 	return last_connection_status == MultiplayerPeer::CONNECTION_CONNECTED;
+}
+
+bool SceneMultiplayer::_handle_pending_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode) {
+	PendingPeer &pending = pending_peers[p_sender];
+	const bool sys = p_len >= 2 && (p_packet[0] & CMD_MASK) == NETWORK_COMMAND_SYS;
+	if (++pending.packets > MAX_AUTH_PACKETS) {
+		print_verbose(vformat("Disconnecting peer %d: too many packets before admission.", p_sender));
+		multiplayer_peer->disconnect_peer(p_sender);
+		return true;
+	}
+	if (!pending.version) {
+		if (sys && p_packet[1] == SYS_COMMAND_VERSION) {
+			const uint32_t version = p_len == SYS_CMD_SIZE ? decode_uint32(&p_packet[2]) : 0;
+			if (version != PROTOCOL_VERSION) {
+				ERR_PRINT(vformat("Disconnecting peer %d: it uses multiplayer protocol version %d, this build uses %d. All peers must run compatible engine builds.", p_sender, version, PROTOCOL_VERSION));
+				multiplayer_peer->disconnect_peer(p_sender);
+				return true;
+			}
+			pending.version = true;
+			if (!pending.auth || (pending.local && pending.remote)) {
+				return _admit_pending(p_sender);
+			}
+			return true;
+		}
+		if (sys && p_packet[1] == SYS_COMMAND_AUTH) {
+			ERR_PRINT(vformat("Disconnecting peer %d: it sent no multiplayer protocol version. It is likely running an incompatible engine build.", p_sender));
+			multiplayer_peer->disconnect_peer(p_sender);
+			return true;
+		}
+		// The remote admitted us before its version packet arrived (e.g. it was lost and resent).
+		if (pending.early_bytes + p_len > MAX_EARLY_BYTES) {
+			print_verbose(vformat("Disconnecting peer %d: too much traffic before its protocol version.", p_sender));
+			multiplayer_peer->disconnect_peer(p_sender);
+			return true;
+		}
+		pending.early.push_back(PendingPacket());
+		PendingPacket &early = pending.early[pending.early.size() - 1];
+		early.data.resize(p_len);
+		if (p_len) {
+			memcpy(early.data.ptrw(), p_packet, p_len);
+		}
+		early.channel = p_channel;
+		early.mode = p_mode;
+		pending.early_bytes += p_len;
+		return true;
+	}
+	if (!sys || p_packet[1] != SYS_COMMAND_AUTH) {
+		print_verbose(vformat("Disconnecting peer %d: invalid authentication packets.", p_sender));
+		multiplayer_peer->disconnect_peer(p_sender);
+		return true;
+	}
+	{
+		// Auth message.
+		PackedByteArray pba;
+		pba.resize(p_len - 2);
+		if (pba.size()) {
+			memcpy(pba.ptrw(), &p_packet[2], p_len - 2);
+			// User callback
+			const Variant sv = p_sender;
+			const Variant pbav = pba;
+			const Variant *argv[2] = { &sv, &pbav };
+			Variant ret;
+			Callable::CallError ce;
+			auth_callback.callp(argv, 2, ret, ce);
+			ERR_FAIL_COND_V_MSG(ce.error != Callable::CallError::CALL_OK, true, "Failed to call authentication callback");
+		} else {
+			// Remote complete notification.
+			PendingPeer *pp = pending_peers.getptr(p_sender);
+			if (pp) {
+				pp->remote = true;
+				if (pp->local) {
+					return _admit_pending(p_sender);
+				}
+			}
+		}
+		return true; // Auth in progress.
+	}
+}
+
+bool SceneMultiplayer::_admit_pending(int p_id) {
+	LocalVector<PendingPacket> early = std::move(pending_peers[p_id].early);
+	pending_peers.erase(p_id);
+	_admit_peer(p_id);
+	for (const PendingPacket &packet : early) {
+		if (!connected_peers.has(p_id)) {
+			break;
+		}
+		if (!_handle_packet(p_id, packet.data.ptr(), packet.data.size(), packet.channel, packet.mode)) {
+			return false;
+		}
+	}
+	_update_status();
+	return last_connection_status == MultiplayerPeer::CONNECTION_CONNECTED;
+}
+
+void SceneMultiplayer::_send_version(int p_to) {
+	uint8_t buf[SYS_CMD_SIZE];
+	buf[0] = NETWORK_COMMAND_SYS;
+	buf[1] = SYS_COMMAND_VERSION;
+	encode_uint32(PROTOCOL_VERSION, &buf[2]);
+	multiplayer_peer->set_transfer_channel(0);
+	multiplayer_peer->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
+	_send(p_to, buf, sizeof(buf));
 }
 
 void SceneMultiplayer::_simulate_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode) {
@@ -342,6 +438,10 @@ void SceneMultiplayer::clear() {
 	simulated_packets.clear();
 	simulated_head = 0;
 	simulated_ordered_release.clear();
+	if (recording_id) {
+		// The replay format holds a single connection, stop_recording() still returns it.
+		recording = false;
+	}
 }
 
 void SceneMultiplayer::set_root_path(const NodePath &p_path) {
@@ -784,7 +884,7 @@ void SceneMultiplayer::_record_packet(int p_sender, const uint8_t *p_packet, int
 Error SceneMultiplayer::start_recording() {
 	ERR_FAIL_COND_V_MSG(recording, ERR_ALREADY_IN_USE, "Already recording.");
 	ERR_FAIL_COND_V_MSG(is_replaying(), ERR_UNAVAILABLE, "Cannot record while playing a replay.");
-	ERR_FAIL_COND_V_MSG(!connected_peers.is_empty(), ERR_ALREADY_IN_USE, "Start recording before connecting, so the replay contains the initial state.");
+	ERR_FAIL_COND_V_MSG(!connected_peers.is_empty() || !pending_peers.is_empty(), ERR_ALREADY_IN_USE, "Start recording before connecting, so the replay contains the initial state.");
 	recording = true;
 	recording_id = 0;
 	recording_start_usec = OS::get_singleton()->get_ticks_usec();
@@ -828,6 +928,12 @@ void SceneMultiplayer::_restart_replay() {
 
 bool SceneMultiplayer::is_replaying() const {
 	return Object::cast_to<MultiplayerReplayPeer>(multiplayer_peer.ptr()) != nullptr;
+}
+
+uint64_t SceneMultiplayer::get_sync_clock_usec() const {
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	const MultiplayerReplayPeer *replay = Object::cast_to<MultiplayerReplayPeer>(multiplayer_peer.ptr());
+	return replay ? replay->get_clock_usec(now) : now;
 }
 
 Dictionary SceneMultiplayer::get_peer_stats(int p_peer) const {
@@ -874,18 +980,23 @@ bool SceneMultiplayer::is_network_time_synced() const {
 }
 
 void SceneMultiplayer::_add_peer(int p_id) {
-	if (auth_callback.is_valid() && !is_replaying()) {
-		if (int(pending_peers.size()) >= max_auth_pending) {
-			print_verbose(vformat("Disconnecting peer %d: too many peers authenticating.", p_id));
-			multiplayer_peer->disconnect_peer(p_id);
-			return;
-		}
-		pending_peers[p_id] = PendingPeer();
-		pending_peers[p_id].time = OS::get_singleton()->get_ticks_msec();
-		emit_signal(SNAME("peer_authenticating"), p_id);
-		return;
-	} else {
+	if (is_replaying()) {
 		_admit_peer(p_id);
+		return;
+	}
+	const bool auth = auth_callback.is_valid();
+	if (auth && int(pending_peers.size()) >= max_auth_pending) {
+		print_verbose(vformat("Disconnecting peer %d: too many peers authenticating.", p_id));
+		multiplayer_peer->disconnect_peer(p_id);
+		return;
+	}
+	PendingPeer &pending = pending_peers[p_id];
+	pending = PendingPeer();
+	pending.auth = auth;
+	pending.time = OS::get_singleton()->get_ticks_msec();
+	_send_version(p_id);
+	if (auth) {
+		emit_signal(SNAME("peer_authenticating"), p_id);
 	}
 }
 
@@ -919,8 +1030,11 @@ void SceneMultiplayer::_admit_peer(int p_id) {
 
 void SceneMultiplayer::_del_peer(int p_id) {
 	if (pending_peers.has(p_id)) {
+		const bool auth = pending_peers[p_id].auth;
 		pending_peers.erase(p_id);
-		emit_signal(SNAME("peer_authentication_failed"), p_id);
+		if (auth) {
+			emit_signal(SNAME("peer_authentication_failed"), p_id);
+		}
 		return;
 	} else if (!connected_peers.has(p_id)) {
 		return;
@@ -946,6 +1060,16 @@ void SceneMultiplayer::_del_peer(int p_id) {
 	cache->on_peer_change(p_id, false);
 	connected_peers.erase(p_id);
 	relay_budgets.erase(p_id);
+	uint32_t kept = simulated_head;
+	for (uint32_t i = simulated_head; i < simulated_packets.size(); i++) {
+		if (simulated_packets[i].sender != p_id) {
+			if (kept != i) {
+				simulated_packets[kept] = std::move(simulated_packets[i]);
+			}
+			kept++;
+		}
+	}
+	simulated_packets.resize(kept);
 	for (HashMap<uint64_t, uint64_t>::Iterator I = simulated_ordered_release.begin(); I;) {
 		const uint64_t key = I->key;
 		++I;
@@ -956,6 +1080,9 @@ void SceneMultiplayer::_del_peer(int p_id) {
 	peer_clocks.erase(p_id);
 	peer_stats.erase(p_id);
 	peer_view_nodes.erase(p_id);
+	if (p_id == MultiplayerPeer::TARGET_PEER_SERVER && recording_id) {
+		recording = false;
+	}
 	emit_signal(SNAME("peer_disconnected"), p_id);
 }
 
@@ -1021,9 +1148,8 @@ Error SceneMultiplayer::complete_auth(int p_peer) {
 
 	// The remote peer already reported the authentication as completed, so admit the peer.
 	// May generate new packets, so it must happen after sending confirmation.
-	if (pending_peers[p_peer].remote) {
-		pending_peers.erase(p_peer);
-		_admit_peer(p_peer);
+	if (pending_peers[p_peer].remote && pending_peers[p_peer].version) {
+		_admit_pending(p_peer);
 	}
 	return err;
 }
@@ -1094,10 +1220,10 @@ Vector<int> SceneMultiplayer::get_peer_ids() {
 
 Vector<int> SceneMultiplayer::get_authenticating_peer_ids() {
 	Vector<int> out;
-	out.resize(pending_peers.size());
-	int idx = 0;
 	for (const KeyValue<int, PendingPeer> &E : pending_peers) {
-		out.write[idx++] = E.key;
+		if (E.value.auth) {
+			out.push_back(E.key);
+		}
 	}
 	return out;
 }
@@ -1233,6 +1359,18 @@ void SceneMultiplayer::restore() {
 	replicator->restore();
 }
 
+Variant SceneMultiplayer::rewind_call(double p_time, const Callable &p_callable, const Array &p_exclude) {
+	ERR_FAIL_COND_V_MSG(!p_callable.is_valid(), Variant(), "rewind_call() needs a valid callable.");
+	ERR_FAIL_COND_V_MSG(replicator->has_rewound(), Variant(), "rewind_call() can't be used while synchronizers are rewound. Call restore() first.");
+	rewind(p_time, p_exclude);
+	Variant ret;
+	Callable::CallError ce;
+	p_callable.callp(nullptr, 0, ret, ce);
+	restore();
+	ERR_FAIL_COND_V_MSG(ce.error != Callable::CallError::CALL_OK, Variant(), "Error calling the rewind_call() callable: " + Variant::get_callable_error_text(p_callable, nullptr, 0, ce) + ".");
+	return ret;
+}
+
 void SceneMultiplayer::notify_input_submitted(MultiplayerSynchronizer *p_sync) {
 	replicator->notify_input_submitted(p_sync);
 }
@@ -1289,6 +1427,7 @@ void SceneMultiplayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_lag_compensation_window"), &SceneMultiplayer::get_lag_compensation_window);
 	ClassDB::bind_method(D_METHOD("rewind", "time", "exclude"), &SceneMultiplayer::rewind, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("restore"), &SceneMultiplayer::restore);
+	ClassDB::bind_method(D_METHOD("rewind_call", "time", "callable", "exclude"), &SceneMultiplayer::rewind_call, DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("get_max_delta_packet_size"), &SceneMultiplayer::get_max_delta_packet_size);
 	ClassDB::bind_method(D_METHOD("set_max_delta_packet_size", "size"), &SceneMultiplayer::set_max_delta_packet_size);
 

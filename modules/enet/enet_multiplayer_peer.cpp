@@ -298,6 +298,7 @@ bool ENetMultiplayerPeer::is_server_relay_supported() const {
 
 void ENetMultiplayerPeer::disconnect_peer(int p_peer, bool p_force) {
 	ERR_FAIL_COND(!_is_active() || !peers.has(p_peer));
+	_flush_pending(); // Disconnecting discards packets that were not sent yet.
 	peers[p_peer]->peer_disconnect(0); // Will be removed during next poll.
 	if (active_mode == MODE_CLIENT || active_mode == MODE_SERVER) {
 		hosts[0]->flush();
@@ -323,6 +324,7 @@ void ENetMultiplayerPeer::close() {
 	}
 
 	_pop_current_packet();
+	_flush_pending();
 
 	for (KeyValue<int, Ref<ENetPacketPeer>> &E : peers) {
 		if (E.value.is_valid() && E.value->get_state() == ENetPacketPeer::STATE_CONNECTED) {
@@ -465,7 +467,9 @@ void ENetMultiplayerPeer::_queue_flush(int p_host) {
 		return;
 	}
 	flush_queued = true;
-	callable_mp(this, &ENetMultiplayerPeer::_flush_pending).call_deferred();
+	if (MessageQueue::get_singleton()->push_callable(callable_mp(this, &ENetMultiplayerPeer::_flush_pending)) != OK) {
+		_flush_pending();
+	}
 }
 
 void ENetMultiplayerPeer::_flush_pending() {

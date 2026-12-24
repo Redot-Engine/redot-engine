@@ -150,6 +150,37 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 		ps->free(pushed);
 	}
 
+	SUBCASE("Other bodies that stay asleep keep their velocity") {
+		const RID a = make_body(Vector2(0, 0), Vector2(1, 0));
+		const RID b = make_body(Vector2(1.9, 0), Vector2());
+		ps->body_set_state(b, PhysicsServer2D::BODY_STATE_SLEEPING, true);
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+
+		// Longer than the time before sleep, so the island falls asleep within the step.
+		ps->space_step(space, 1.0, only_a);
+		CHECK(bool(ps->body_get_state(b, PhysicsServer2D::BODY_STATE_SLEEPING)));
+		CHECK(Vector2(ps->body_get_state(b, PhysicsServer2D::BODY_STATE_LINEAR_VELOCITY)) == Vector2());
+		ps->free(a);
+		ps->free(b);
+	}
+
+	SUBCASE("Callbacks pending from a regular step are left for the regular flush") {
+		const RID a = make_body(Vector2(0, 0), Vector2(10, 0));
+		const RID b = make_body(Vector2(0, 100), Vector2(0, 10));
+		ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+
+		ps->step(0.1);
+		ps->space_step(space, 0.1, only_a);
+		CHECK(counter_b.calls == 0);
+		ps->flush_queries();
+		CHECK(counter_b.calls == 1);
+		ps->free(a);
+		ps->free(b);
+	}
+
 	ps->free(shape);
 	ps->free(space);
 }
@@ -243,6 +274,37 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		ps->free(a);
 		ps->free(kinematic);
 		ps->free(pushed);
+	}
+
+	SUBCASE("Other bodies that stay asleep keep their velocity") {
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(0.09, 0, 0));
+		const RID b = make_body(Vector3(1.9, 0, 0), Vector3());
+		ps->body_set_state(b, PhysicsServer3D::BODY_STATE_SLEEPING, true);
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+
+		// Longer than the time before sleep, so the island falls asleep within the step.
+		ps->space_step(space, 1.0, only_a);
+		CHECK(bool(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_SLEEPING)));
+		CHECK(Vector3(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_LINEAR_VELOCITY)) == Vector3());
+		ps->free(a);
+		ps->free(b);
+	}
+
+	SUBCASE("Callbacks pending from a regular step are left for the regular flush") {
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(10, 0, 0));
+		const RID b = make_body(Vector3(0, 100, 0), Vector3(0, 10, 0));
+		ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+
+		ps->step(0.1);
+		ps->space_step(space, 0.1, only_a);
+		CHECK(counter_b.calls == 0);
+		ps->flush_queries();
+		CHECK(counter_b.calls == 1);
+		ps->free(a);
+		ps->free(b);
 	}
 
 	ps->free(shape);

@@ -351,6 +351,7 @@ public:
 	void set_lag_compensation_window(double p_seconds);
 	double get_lag_compensation_window() const;
 	int rewind(double p_time, const HashSet<ObjectID> &p_exclude);
+	bool has_rewound() const { return !rewound_syncs.is_empty(); }
 	void restore();
 	void notify_input_submitted(MultiplayerSynchronizer *p_sync);
 

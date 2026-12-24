@@ -11,6 +11,7 @@
 		multiplayer.multiplayer_peer = replay
 		[/codeblock]
 		The local peer takes the unique ID of the recording client, so properties using [constant SceneReplicationConfig.CONDITION_OWNER_ONLY] are replayed as that client saw them. It is never the input authority, so predicted nodes are shown as the server sent them. Packets sent while replaying are discarded, and [method SceneMultiplayer.is_replaying] returns [code]true[/code].
+		[b]Warning:[/b] Playing a replay is like connecting to the server that recorded it: the file decides which peer sent each packet, so it can call any RPC and spawn or synchronize any node that the live server could. Only play replays from trusted sources, and play them in a scene that does not share nodes with a live session.
 	</description>
 	<tutorials>
 	</tutorials>
@@ -43,7 +44,7 @@
 			<return type="int" enum="Error" />
 			<param index="0" name="data" type="PackedByteArray" />
 			<description>
-				Loads a replay returned by [method SceneMultiplayer.stop_recording]. Playback starts on the first poll after the peer is assigned to a [SceneMultiplayer].
+				Loads a replay returned by [method SceneMultiplayer.stop_recording]. Playback starts on the first poll after the peer is assigned to a [SceneMultiplayer]. Loading into a peer that is already playing resets the replicated state on the next poll, like seeking backward.
 			</description>
 		</method>
 		<method name="seek">

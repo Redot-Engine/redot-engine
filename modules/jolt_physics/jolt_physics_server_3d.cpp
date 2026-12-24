@@ -1662,6 +1662,8 @@ void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArr
 	};
 	LocalVector<SavedBody> saved;
 	if (!simulated.is_empty()) {
+		// Bodies still waiting to be added would be seen as sleeping.
+		space->flush_pending_objects();
 		JPH::BodyIDVector ids;
 		space->get_physics_system().GetBodies(ids);
 		for (const JPH::BodyID &id : ids) {
@@ -1681,15 +1683,28 @@ void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArr
 	job_system->post_step();
 
 	// Bodies that were not simulated only acted as obstacles.
+	// Callbacks they had pending from a regular step are left for the regular flush.
+	LocalVector<RID> pending_queries;
 	for (const SavedBody &E : saved) {
 		if (!E.snapshot.sleeping || !E.body->is_sleeping()) {
 			E.body->restore_step_snapshot(E.snapshot);
+		}
+		if (E.snapshot.query_pending) {
+			E.body->cancel_call_queries();
+			pending_queries.push_back(E.body->get_rid());
 		}
 	}
 
 	flushing_queries = true;
 	space->call_queries();
 	flushing_queries = false;
+
+	for (const RID &rid : pending_queries) {
+		JoltBody3D *body = body_owner.get_or_null(rid);
+		if (body != nullptr && body->get_space() == space) {
+			body->queue_call_queries();
+		}
+	}
 }
 
 void JoltPhysicsServer3D::sync() {

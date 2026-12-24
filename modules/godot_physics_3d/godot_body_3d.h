@@ -160,6 +160,7 @@ class GodotBody3D : public GodotCollisionObject3D {
 public:
 	_FORCE_INLINE_ bool is_state_query_pending() const { return direct_state_query_list.in_list(); }
 	void cancel_state_query();
+	void queue_state_query();
 
 	// What a step consumes, so a body can be put back after a step it was not part of.
 	struct StepSnapshot {

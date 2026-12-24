@@ -304,20 +304,20 @@ void SceneRPCInterface::_process_rpc(Node *p_node, const uint16_t p_rpc_method_i
 	}
 }
 
-void SceneRPCInterface::_send_rpc(Node *p_node, int p_to, uint16_t p_rpc_id, const RPCConfig &p_config, const StringName &p_name, const Variant **p_arg, int p_argcount) {
+Error SceneRPCInterface::_send_rpc(Node *p_node, int p_to, uint16_t p_rpc_id, const RPCConfig &p_config, const StringName &p_name, const Variant **p_arg, int p_argcount) {
 	Ref<MultiplayerPeer> peer = multiplayer->get_multiplayer_peer();
-	ERR_FAIL_COND_MSG(peer.is_null(), "Attempt to call RPC without active multiplayer peer.");
+	ERR_FAIL_COND_V_MSG(peer.is_null(), ERR_UNCONFIGURED, "Attempt to call RPC without active multiplayer peer.");
 
-	ERR_FAIL_COND_MSG(peer->get_connection_status() == MultiplayerPeer::CONNECTION_CONNECTING, "Attempt to call RPC while multiplayer peer is not connected yet.");
+	ERR_FAIL_COND_V_MSG(peer->get_connection_status() == MultiplayerPeer::CONNECTION_CONNECTING, ERR_CONNECTION_ERROR, "Attempt to call RPC while multiplayer peer is not connected yet.");
 
-	ERR_FAIL_COND_MSG(peer->get_connection_status() == MultiplayerPeer::CONNECTION_DISCONNECTED, "Attempt to call RPC while multiplayer peer is disconnected.");
+	ERR_FAIL_COND_V_MSG(peer->get_connection_status() == MultiplayerPeer::CONNECTION_DISCONNECTED, ERR_CONNECTION_ERROR, "Attempt to call RPC while multiplayer peer is disconnected.");
 
-	ERR_FAIL_COND_MSG(p_argcount > 255, "Too many arguments (>255).");
+	ERR_FAIL_COND_V_MSG(p_argcount > 255, ERR_INVALID_PARAMETER, "Too many arguments (>255).");
 
 	if (p_to != 0 && !multiplayer->get_connected_peers().has(Math::abs(p_to))) {
-		ERR_FAIL_COND_MSG(p_to == multiplayer->get_unique_id(), "Attempt to call RPC on yourself! Peer unique ID: " + itos(multiplayer->get_unique_id()) + ".");
+		ERR_FAIL_COND_V_MSG(p_to == multiplayer->get_unique_id(), ERR_INVALID_PARAMETER, "Attempt to call RPC on yourself! Peer unique ID: " + itos(multiplayer->get_unique_id()) + ".");
 
-		ERR_FAIL_MSG("Attempt to call RPC with unknown peer ID: " + itos(p_to) + ".");
+		ERR_FAIL_V_MSG(ERR_INVALID_PARAMETER, "Attempt to call RPC with unknown peer ID: " + itos(p_to) + ".");
 	}
 
 	// See if all peers have cached path (if so, call can be fast) while building the RPC target list.
@@ -326,7 +326,7 @@ void SceneRPCInterface::_send_rpc(Node *p_node, int p_to, uint16_t p_rpc_id, con
 	bool has_all_peers = true;
 	const ObjectID oid = p_node->get_instance_id();
 	if (p_to > 0) {
-		ERR_FAIL_COND_MSG(!multiplayer_replicator->is_rpc_visible(oid, p_to), "Attempt to call an RPC to a peer that cannot see this node. Peer ID: " + itos(p_to));
+		ERR_FAIL_COND_V_MSG(!multiplayer_replicator->is_rpc_visible(oid, p_to), ERR_UNAUTHORIZED, "Attempt to call an RPC to a peer that cannot see this node. Peer ID: " + itos(p_to));
 		targets.insert(p_to);
 		has_all_peers = multiplayer_cache->send_object_cache(p_node, p_to, psc_id);
 	} else {
@@ -344,7 +344,7 @@ void SceneRPCInterface::_send_rpc(Node *p_node, int p_to, uint16_t p_rpc_id, con
 		}
 	}
 	if (targets.is_empty()) {
-		return; // No one in sight.
+		return OK; // No one in sight.
 	}
 
 	// Create base packet, lots of hardcode because it must be tight.
@@ -412,7 +412,7 @@ void SceneRPCInterface::_send_rpc(Node *p_node, int p_to, uint16_t p_rpc_id, con
 
 	int len;
 	Error err = MultiplayerAPI::encode_and_compress_variants(p_arg, p_argcount, nullptr, len, &byte_only_or_no_args, multiplayer->is_object_decoding_allowed());
-	ERR_FAIL_COND_MSG(err != OK, "Unable to encode RPC arguments. THIS IS LIKELY A BUG IN THE ENGINE!");
+	ERR_FAIL_COND_V_MSG(err != OK, err, "Unable to encode RPC arguments. They may be nested too deeply or contain values that can't be sent.");
 	if (byte_only_or_no_args) {
 		MAKE_ROOM(ofs + len);
 	} else {
@@ -425,9 +425,9 @@ void SceneRPCInterface::_send_rpc(Node *p_node, int p_to, uint16_t p_rpc_id, con
 		ofs += len;
 	}
 
-	ERR_FAIL_COND(command_type > 7);
-	ERR_FAIL_COND(node_id_compression > 3);
-	ERR_FAIL_COND(name_id_compression > 1);
+	ERR_FAIL_COND_V(command_type > 7, ERR_BUG);
+	ERR_FAIL_COND_V(node_id_compression > 3, ERR_BUG);
+	ERR_FAIL_COND_V(name_id_compression > 1, ERR_BUG);
 
 #ifdef DEBUG_ENABLED
 	_profile_node_data("rpc_out", p_node->get_instance_id(), ofs);
@@ -470,6 +470,7 @@ void SceneRPCInterface::_send_rpc(Node *p_node, int p_to, uint16_t p_rpc_id, con
 			}
 		}
 	}
+	return OK;
 }
 
 Error SceneRPCInterface::rpcp(Object *p_obj, int p_peer_id, const StringName &p_method, const Variant **p_arg, int p_argcount) {
@@ -498,8 +499,9 @@ Error SceneRPCInterface::rpcp(Object *p_obj, int p_peer_id, const StringName &p_
 		}
 	}
 
+	Error send_err = OK;
 	if (p_peer_id != caller_id) {
-		_send_rpc(node, p_peer_id, rpc_id, config, p_method, p_arg, p_argcount);
+		send_err = _send_rpc(node, p_peer_id, rpc_id, config, p_method, p_arg, p_argcount);
 	}
 
 	if (call_local_native) {
@@ -532,5 +534,5 @@ Error SceneRPCInterface::rpcp(Object *p_obj, int p_peer_id, const StringName &p_
 			return FAILED;
 		}
 	}
-	return OK;
+	return send_err;
 }

@@ -690,6 +690,12 @@ void GodotBody2D::cancel_state_query() {
 	}
 }
 
+void GodotBody2D::queue_state_query() {
+	if (!direct_state_query_list.in_list() && get_space()) {
+		get_space()->body_add_to_state_query_list(&direct_state_query_list);
+	}
+}
+
 void GodotBody2D::save_step_snapshot(StepSnapshot &r_snapshot) const {
 	r_snapshot.transform = get_transform();
 	r_snapshot.new_transform = new_transform;

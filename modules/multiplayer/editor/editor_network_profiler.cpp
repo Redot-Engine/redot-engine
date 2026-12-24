@@ -136,16 +136,16 @@ void NetworkGraph::_notification(int p_what) {
 	const PackedFloat32Array *series[2] = { &in_series, &out_series };
 	const Color colors[2] = { in_color, out_color };
 	for (int s = 0; s < 2; s++) {
-		const PackedFloat32Array &data = *series[s];
-		if (data.size() < 2) {
+		const PackedFloat32Array &values = *series[s];
+		if (values.size() < 2) {
 			continue;
 		}
 		PackedVector2Array points;
-		points.resize(data.size());
+		points.resize(values.size());
 		const real_t step = area.size.x / (NETWORK_HISTORY_SIZE - 1);
-		const real_t start = area.size.x - step * (data.size() - 1);
-		for (int i = 0; i < data.size(); i++) {
-			points.write[i] = area.position + Point2(start + step * i, area.size.y * (1.0 - data[i] / peak));
+		const real_t start = area.size.x - step * (values.size() - 1);
+		for (int i = 0; i < values.size(); i++) {
+			points.write[i] = area.position + Point2(start + step * i, area.size.y * (1.0 - values[i] / peak));
 		}
 		draw_polyline(points, colors[s], Math::round(EDSCALE));
 	}
@@ -220,15 +220,20 @@ void EditorNetworkProfiler::_update_graph() {
 	}
 }
 
+String EditorNetworkProfiler::_connection_key(const Dictionary &p_snapshot, int p_peer) {
+	const String key = vformat("%d > %d", int(p_snapshot.get("id", 0)), p_peer);
+	const String root_path = p_snapshot.get("root", String());
+	return root_path.is_empty() ? key : root_path + ": " + key;
+}
+
 void EditorNetworkProfiler::set_peer_stats(const Array &p_snapshots) {
 	peer_stats = p_snapshots;
 	for (int i = 0; i < peer_stats.size(); i++) {
 		const Dictionary snapshot = peer_stats[i];
-		const int local_id = snapshot.get("id", 0);
 		const Dictionary peers = snapshot.get("peers", Dictionary());
 		for (const KeyValue<Variant, Variant> &E : peers) {
 			const Dictionary st = E.value;
-			peer_history[vformat("%d > %d", local_id, int(E.key))].push(double(st.get("bytes_sent_per_second", 0.0)), double(st.get("bytes_received_per_second", 0.0)));
+			peer_history[_connection_key(snapshot, int(E.key))].push(double(st.get("bytes_sent_per_second", 0.0)), double(st.get("bytes_received_per_second", 0.0)));
 		}
 	}
 	dirty = true;
@@ -241,15 +246,15 @@ void EditorNetworkProfiler::refresh_prediction_data() {
 	for (int i = 0; i < peer_stats.size(); i++) {
 		const Dictionary snapshot = peer_stats[i];
 		const Array predictions = snapshot.get("predictions", Array());
+		const double seconds = MAX(double(snapshot.get("interval_msec", 250)), 1.0) / 1000.0;
 		for (int j = 0; j < predictions.size(); j++) {
 			const Dictionary p = predictions[j];
 			TreeItem *item = prediction_display->create_item(root);
 			const String path = p.get("path", String());
 			item->set_text(0, path.get_file().is_empty() ? path : path.get_base_dir().get_file() + "/" + path.get_file());
 			item->set_tooltip_text(0, path);
-			// Snapshots cover 250 ms.
-			item->set_text(1, itos(int(p.get("reconciles", 0)) * 4));
-			item->set_text(2, itos(int(p.get("corrections", 0)) * 4));
+			item->set_text(1, itos(int64_t(Math::round(int(p.get("reconciles", 0)) / seconds))));
+			item->set_text(2, itos(int64_t(Math::round(int(p.get("corrections", 0)) / seconds))));
 			item->set_text(3, vformat("%.3f", double(p.get("error_avg", 0.0))));
 			item->set_text(4, vformat("%.3f", double(p.get("error_max", 0.0))));
 		}
@@ -282,7 +287,7 @@ void EditorNetworkProfiler::refresh_peer_data() {
 			}
 			TreeItem *item = peers_display->create_item(local);
 			item->set_text(0, vformat(TTR("Peer %d"), int(E.key)));
-			const String key = vformat("%d > %d", int(snapshot.get("id", 0)), int(E.key));
+			const String key = _connection_key(snapshot, int(E.key));
 			item->set_metadata(0, key);
 			if (key == graph_peer) {
 				item->select(0);
@@ -507,8 +512,8 @@ void EditorNetworkProfiler::add_sync_frame_data(const SyncInfo &p_frame) {
 		sync_data[p_frame.synchronizer].incoming_syncs += p_frame.incoming_syncs;
 		sync_data[p_frame.synchronizer].outgoing_syncs += p_frame.outgoing_syncs;
 	}
-	Vector2i &window = sync_window[p_frame.synchronizer];
-	window += Vector2i(p_frame.incoming_size, p_frame.outgoing_size);
+	Vector2i &sync_bytes = sync_window[p_frame.synchronizer];
+	sync_bytes += Vector2i(p_frame.incoming_size, p_frame.outgoing_size);
 	SyncInfo &info = sync_data[p_frame.synchronizer];
 	if (p_frame.incoming_syncs) {
 		info.incoming_size = p_frame.incoming_size / p_frame.incoming_syncs;

@@ -79,10 +79,11 @@ static int _half_float_component_count(Variant::Type p_type) {
 	}
 }
 
-static void _variant_to_floats(const Variant &p_v, Variant::Type p_type, float *r_components) {
+template <typename T>
+static void _variant_to_floats(const Variant &p_v, Variant::Type p_type, T *r_components) {
 	switch (p_type) {
 		case Variant::FLOAT:
-			r_components[0] = (float)(double)p_v;
+			r_components[0] = (T)(double)p_v;
 			break;
 		case Variant::VECTOR2: {
 			Vector2 v = p_v;
@@ -121,7 +122,8 @@ static void _variant_to_floats(const Variant &p_v, Variant::Type p_type, float *
 	}
 }
 
-static Variant _floats_to_variant(Variant::Type p_type, const float *p_components) {
+template <typename T>
+static Variant _floats_to_variant(Variant::Type p_type, const T *p_components) {
 	switch (p_type) {
 		case Variant::FLOAT:
 			return (double)p_components[0];
@@ -203,7 +205,7 @@ static void _encode_ranged(const Variant &p_v, Variant::Type p_type, const Scene
 		}
 		return;
 	}
-	float components[4];
+	double components[4];
 	_variant_to_floats(p_v, p_type, components);
 	const int nc = _half_float_component_count(p_type);
 	for (int i = 0; i < nc; i++) {
@@ -226,7 +228,7 @@ static Variant _decode_ranged(Variant::Type p_type, const SceneReplicationConfig
 		c[largest] = Math::sqrt(MAX((real_t)0, 1 - sum));
 		return Quaternion(c[0], c[1], c[2], c[3]).normalized();
 	}
-	float components[4] = { 0, 0, 0, 0 };
+	double components[4] = { 0, 0, 0, 0 };
 	const int nc = _half_float_component_count(p_type);
 	for (int i = 0; i < nc; i++) {
 		components[i] = _dequantize(_unpack_bits(p_src, bitpos, p_range.bits), p_range.min, p_range.max, p_range.bits);
@@ -254,6 +256,7 @@ void MultiplayerSynchronizer::_stop() {
 		return;
 	}
 #endif
+	restore();
 	root_node_cache = ObjectID();
 	Node *node = is_inside_tree() ? get_node_or_null(root_path) : nullptr;
 	if (node) {
@@ -482,6 +485,21 @@ double MultiplayerSynchronizer::get_view_time() const {
 	return view_time_ms < 0 ? -1 : view_time_ms / 1000.0;
 }
 
+// Arrays and dictionaries are shared by reference, so history keeps its own copies.
+static void _copy_containers(Vector<Variant> &r_values) {
+	for (int i = 0; i < r_values.size(); i++) {
+		const Variant::Type type = r_values[i].get_type();
+		if (type == Variant::ARRAY || type == Variant::DICTIONARY) {
+			r_values.write[i] = r_values[i].duplicate(true);
+		}
+	}
+}
+
+static Variant _copy_container(const Variant &p_value) {
+	const Variant::Type type = p_value.get_type();
+	return type == Variant::ARRAY || type == Variant::DICTIONARY ? p_value.duplicate(true) : p_value;
+}
+
 void MultiplayerSynchronizer::record_lag_history(uint64_t p_usec, double p_window) {
 	Node *node = get_root_node();
 	if (rewound || !node || replication_config.is_null()) {
@@ -513,6 +531,7 @@ void MultiplayerSynchronizer::record_lag_history(uint64_t p_usec, double p_windo
 	s.time_ms = now_ms;
 	Vector<const Variant *> ptrs;
 	if (get_state(props, node, s.values, ptrs) == OK) {
+		_copy_containers(s.values);
 		lag_history.push_back(s);
 	}
 }
@@ -524,7 +543,17 @@ void MultiplayerSynchronizer::clear_lag_history() {
 
 // Transform notifications are skipped for nodes whose global transform is already dirty,
 // so collision objects are moved on the physics server directly.
-static void _flush_transforms(Node *p_node, int p_depth = 0) {
+template <typename T>
+static void _move_body(T *p_server, RID p_body, const Variant &p_transform, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic, ObjectID p_id) {
+	if (r_kinematic && p_server->body_get_mode(p_body) == T::BODY_MODE_KINEMATIC) {
+		// Kinematic moves apply at the next physics step; static moves apply immediately.
+		r_kinematic->push_back({ p_id, p_server->body_get_state(p_body, T::BODY_STATE_TRANSFORM) });
+		p_server->body_set_mode(p_body, T::BODY_MODE_STATIC);
+	}
+	p_server->body_set_state(p_body, T::BODY_STATE_TRANSFORM, p_transform);
+}
+
+static void _flush_transforms(Node *p_node, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic = nullptr, int p_depth = 0) {
 	if (CanvasItem *ci = Object::cast_to<CanvasItem>(p_node)) {
 		ci->force_update_transform();
 #ifndef PHYSICS_2D_DISABLED
@@ -532,7 +561,7 @@ static void _flush_transforms(Node *p_node, int p_depth = 0) {
 			if (Object::cast_to<Area2D>(co)) {
 				PhysicsServer2D::get_singleton()->area_set_transform(co->get_rid(), co->get_global_transform());
 			} else {
-				PhysicsServer2D::get_singleton()->body_set_state(co->get_rid(), PhysicsServer2D::BODY_STATE_TRANSFORM, co->get_global_transform());
+				_move_body(PhysicsServer2D::get_singleton(), co->get_rid(), co->get_global_transform(), r_kinematic, co->get_instance_id());
 			}
 		}
 #endif
@@ -545,7 +574,7 @@ static void _flush_transforms(Node *p_node, int p_depth = 0) {
 			if (Object::cast_to<Area3D>(co)) {
 				PhysicsServer3D::get_singleton()->area_set_transform(co->get_rid(), co->get_global_transform());
 			} else {
-				PhysicsServer3D::get_singleton()->body_set_state(co->get_rid(), PhysicsServer3D::BODY_STATE_TRANSFORM, co->get_global_transform());
+				_move_body(PhysicsServer3D::get_singleton(), co->get_rid(), co->get_global_transform(), r_kinematic, co->get_instance_id());
 			}
 		}
 #endif
@@ -553,9 +582,33 @@ static void _flush_transforms(Node *p_node, int p_depth = 0) {
 #endif
 	if (p_depth < 8) {
 		for (int i = 0; i < p_node->get_child_count(); i++) {
-			_flush_transforms(p_node->get_child(i), p_depth + 1);
+			_flush_transforms(p_node->get_child(i), r_kinematic, p_depth + 1);
 		}
 	}
+}
+
+template <typename T>
+static void _restore_kinematic(T *p_server, RID p_body, const Variant &p_transform) {
+	p_server->body_set_state(p_body, T::BODY_STATE_TRANSFORM, p_transform);
+	p_server->body_set_mode(p_body, T::BODY_MODE_KINEMATIC);
+	p_server->body_set_state(p_body, T::BODY_STATE_TRANSFORM, p_transform);
+}
+
+void MultiplayerSynchronizer::_restore_kinematic_bodies() {
+	for (const RewoundKinematic &k : rewound_kinematic) {
+		Object *obj = ObjectDB::get_instance(k.body);
+#ifndef PHYSICS_2D_DISABLED
+		if (CollisionObject2D *co = Object::cast_to<CollisionObject2D>(obj)) {
+			_restore_kinematic(PhysicsServer2D::get_singleton(), co->get_rid(), k.physics_transform);
+		}
+#endif
+#if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
+		if (CollisionObject3D *co = Object::cast_to<CollisionObject3D>(obj)) {
+			_restore_kinematic(PhysicsServer3D::get_singleton(), co->get_rid(), k.physics_transform);
+		}
+#endif
+	}
+	rewound_kinematic.clear();
 }
 
 bool MultiplayerSynchronizer::rewind(double p_time) {
@@ -599,11 +652,11 @@ bool MultiplayerSynchronizer::rewind(double p_time) {
 		Object *obj = _get_prop_target(node, prop);
 		if (obj) {
 			const bool lerp = b && modes[k] != SceneReplicationConfig::INTERPOLATION_NONE;
-			obj->set_indexed(prop.get_subnames(), lerp ? _interpolate_value(a.values[k], b->values[k], weight, modes[k]) : a.values[k]);
+			obj->set_indexed(prop.get_subnames(), _copy_container(lerp ? _interpolate_value(a.values[k], b->values[k], weight, modes[k]) : a.values[k]));
 		}
 		k++;
 	}
-	_flush_transforms(node);
+	_flush_transforms(node, &rewound_kinematic);
 	return true;
 }
 
@@ -615,8 +668,12 @@ void MultiplayerSynchronizer::restore() {
 	Node *node = get_root_node();
 	if (node && replication_config.is_valid() && rewind_saved.size() == replication_config->get_sync_properties().size()) {
 		set_state(replication_config->get_sync_properties(), node, rewind_saved);
-		_flush_transforms(node);
+		_restore_kinematic_bodies();
+		if (node->is_inside_tree()) {
+			_flush_transforms(node);
+		}
 	}
+	_restore_kinematic_bodies();
 	rewind_saved.clear();
 }
 
@@ -1547,6 +1604,11 @@ double MultiplayerSynchronizer::get_delta_interval() const {
 }
 
 void MultiplayerSynchronizer::set_replication_config(Ref<SceneReplicationConfig> p_config) {
+	if (p_config == replication_config) {
+		return;
+	}
+	reset_interpolation();
+	clear_lag_history();
 	replication_config = p_config;
 }
 

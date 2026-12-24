@@ -376,17 +376,19 @@ int MultiplayerSpawner::spawn_predicted(const Variant &p_data) {
 	ERR_FAIL_COND_V(!is_inside_tree() || !get_multiplayer()->has_multiplayer_peer(), 0);
 	ERR_FAIL_COND_V_MSG(is_multiplayer_authority(), 0, "The authority spawns directly, use 'spawn' instead.");
 	ERR_FAIL_COND_V_MSG(!spawn_function.is_valid(), 0, "Predicted spawns require a valid 'spawn_function'.");
+	ERR_FAIL_COND_V_MSG(spawn_limit && spawn_limit <= predicted_spawns.size(), 0, "Spawn limit reached!");
 	Node *parent = get_spawn_node();
 	ERR_FAIL_NULL_V_MSG(parent, 0, "Cannot find spawn node.");
 	Node *node = instantiate_custom(p_data);
 	ERR_FAIL_NULL_V_MSG(node, 0, "The 'spawn_function' callable must return a valid node.");
 	last_prediction_key = last_prediction_key >= 0x7FFFFFFF ? 1 : last_prediction_key + 1;
-	predicted_spawns[last_prediction_key] = { node->get_instance_id(), OS::get_singleton()->get_ticks_usec() };
+	const uint32_t key = last_prediction_key;
+	predicted_spawns[key] = { node->get_instance_id(), OS::get_singleton()->get_ticks_usec() };
 	set_process_internal(true);
 	// Authority spawns use readable names, so this cannot collide with them.
-	node->set_name("@Predicted@" + itos(last_prediction_key));
+	node->set_name("@Predicted@" + itos(key));
 	parent->add_child(node);
-	return int(last_prediction_key);
+	return int(key);
 }
 
 Node *MultiplayerSpawner::get_predicted_node(int p_key) const {
@@ -418,11 +420,19 @@ void MultiplayerSpawner::_expire_predictions(uint64_t p_usec) {
 		}
 	}
 	for (uint32_t key : expired) {
-		Node *node = ObjectDB::get_instance<Node>(predicted_spawns[key].node);
+		const PredictedSpawn *ps = predicted_spawns.getptr(key);
+		if (!ps) {
+			continue;
+		}
+		const ObjectID node_id = ps->node;
 		predicted_spawns.erase(key);
+		Node *node = ObjectDB::get_instance<Node>(node_id);
 		if (node) {
 			emit_signal(SNAME("predicted_spawn_failed"), node);
-			node->queue_free();
+			node = ObjectDB::get_instance<Node>(node_id);
+			if (node) {
+				node->queue_free();
+			}
 		}
 	}
 	if (predicted_spawns.is_empty()) {

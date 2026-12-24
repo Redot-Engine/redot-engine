@@ -92,7 +92,10 @@ public:
 		SYS_COMMAND_RELAY,
 		SYS_COMMAND_PING,
 		SYS_COMMAND_PONG,
+		SYS_COMMAND_VERSION,
 	};
+
+	static constexpr uint32_t PROTOCOL_VERSION = 1;
 
 	enum {
 		SYS_CMD_SIZE = 6, ///< Command + sys command + peer_id (+ optional payload).
@@ -112,11 +115,21 @@ public:
 	};
 
 private:
+	struct PendingPacket {
+		Vector<uint8_t> data;
+		int channel = 0;
+		MultiplayerPeer::TransferMode mode = MultiplayerPeer::TRANSFER_MODE_RELIABLE;
+	};
+
 	struct PendingPeer {
 		bool local = false;
 		bool remote = false;
+		bool auth = false;
+		bool version = false;
 		uint64_t time = 0;
 		uint32_t packets = 0;
+		int early_bytes = 0;
+		LocalVector<PendingPacket> early; ///< Sent by a peer that admitted us before its version arrived.
 	};
 
 	struct RelayBudget {
@@ -125,6 +138,8 @@ private:
 	};
 
 	static constexpr uint32_t MAX_AUTH_PACKETS = 256;
+	static constexpr int MAX_EARLY_BYTES = 64 * 1024;
+	static constexpr uint64_t VERSION_TIMEOUT_MSEC = 3000;
 	static constexpr int RELAY_PACKET_OVERHEAD = 32;
 
 	Ref<MultiplayerPeer> multiplayer_peer;
@@ -243,6 +258,9 @@ protected:
 
 	void _add_peer(int p_id);
 	void _admit_peer(int p_id);
+	bool _admit_pending(int p_id);
+	bool _handle_pending_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
+	void _send_version(int p_to);
 	void _del_peer(int p_id);
 	void _update_status();
 
@@ -313,6 +331,7 @@ public:
 	void set_lag_compensation_window(double p_seconds);
 	double get_lag_compensation_window() const;
 	int rewind(double p_time, const Array &p_exclude = Array());
+	Variant rewind_call(double p_time, const Callable &p_callable, const Array &p_exclude = Array());
 	void restore();
 	void notify_input_submitted(MultiplayerSynchronizer *p_sync);
 
@@ -332,6 +351,7 @@ public:
 	PackedByteArray stop_recording();
 	bool is_recording() const { return recording; }
 	bool is_replaying() const;
+	uint64_t get_sync_clock_usec() const;
 	double get_network_time() const;
 	bool is_network_time_synced() const;
 

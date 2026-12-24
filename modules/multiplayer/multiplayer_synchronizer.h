@@ -57,6 +57,11 @@ public:
 		Variant input;
 	};
 
+	struct RewoundKinematic {
+		ObjectID body;
+		Variant physics_transform;
+	};
+
 private:
 	struct Snapshot {
 		double time_ms = 0;
@@ -98,6 +103,7 @@ private:
 	LocalVector<Snapshot> lag_history;
 	double lag_window_ms = 0;
 	Vector<Variant> rewind_saved;
+	LocalVector<RewoundKinematic> rewound_kinematic; ///< Made static while rewound so queries see the rewound pose immediately.
 	bool rewound = false;
 
 	int input_authority = 0;
@@ -156,6 +162,7 @@ private:
 	static Object *_get_prop_target(Object *p_obj, const NodePath &p_prop);
 	void _start();
 	void _stop();
+	void _restore_kinematic_bodies();
 	void _update_process();
 	Error _watch_changes(uint64_t p_usec);
 

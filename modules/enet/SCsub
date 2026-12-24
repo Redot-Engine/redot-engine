@@ -26,6 +26,10 @@ if env["builtin_enet"]:
 
     env_enet.Prepend(CPPPATH=[thirdparty_dir])
     env_enet.Append(CPPDEFINES=["GODOT_ENET"])
+    if env["tests"]:
+        # The module tests are compiled into tests/test_main.cpp.
+        env.Prepend(CPPPATH=[thirdparty_dir])
+        env.Append(CPPDEFINES=["GODOT_ENET"])
 
     env_thirdparty = env_enet.Clone()
     env_thirdparty.disable_warnings()

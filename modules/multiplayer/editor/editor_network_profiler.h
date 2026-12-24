@@ -111,6 +111,7 @@ private:
 	void _peer_selected();
 	void _sync_selected();
 	void _update_graph();
+	static String _connection_key(const Dictionary &p_snapshot, int p_peer);
 	void _record_sync_history();
 	void refresh_prediction_data();
 

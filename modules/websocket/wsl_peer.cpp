@@ -955,6 +955,10 @@ WSLPeer::WSLPeer() {
 
 WSLPeer::~WSLPeer() {
 	close(-1);
+	if (wsl_ctx) {
+		wslay_event_context_free(wsl_ctx);
+		wsl_ctx = nullptr;
+	}
 }
 
 #endif // WEB_ENABLED

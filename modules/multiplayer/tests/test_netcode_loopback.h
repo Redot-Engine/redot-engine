@@ -53,7 +53,10 @@
 #include "tests/test_tools.h"
 
 #ifndef PHYSICS_2D_DISABLED
+#include "scene/2d/physics/character_body_2d.h"
+#include "scene/2d/physics/collision_shape_2d.h"
 #include "scene/2d/physics/rigid_body_2d.h"
+#include "scene/resources/2d/circle_shape_2d.h"
 #include "servers/physics_2d/physics_server_2d.h"
 #endif
 
@@ -61,6 +64,8 @@
 #ifdef MODULE_ENET_ENABLED
 #include "modules/enet/enet_multiplayer_peer.h"
 #endif
+
+#ifndef _3D_DISABLED
 
 namespace TestNetcodeLoopback {
 
@@ -309,13 +314,26 @@ static Variant _nested_arrays(int p_depth) {
 }
 
 TEST_CASE("[Multiplayer][Netcode] Network decoding limits nesting depth") {
+	{
+		int len = 0;
+		ERR_PRINT_OFF;
+		CHECK_MESSAGE(MultiplayerAPI::encode_and_compress_variant(_nested_arrays(MultiplayerAPI::MAX_NETWORK_VARIANT_DEPTH + 1), nullptr, len, false) != OK, "Data the receiver would reject must fail to encode.");
+		ERR_PRINT_ON;
+	}
 	for (int depth : { MultiplayerAPI::MAX_NETWORK_VARIANT_DEPTH, 1000 }) {
 		const Variant v = _nested_arrays(depth);
 		int len = 0;
-		REQUIRE(MultiplayerAPI::encode_and_compress_variant(v, nullptr, len, false) == OK);
 		Vector<uint8_t> buf;
-		buf.resize(len);
-		MultiplayerAPI::encode_and_compress_variant(v, buf.ptrw(), len, false);
+		if (depth == MultiplayerAPI::MAX_NETWORK_VARIANT_DEPTH) {
+			REQUIRE(MultiplayerAPI::encode_and_compress_variant(v, nullptr, len, false) == OK);
+			buf.resize(len);
+			MultiplayerAPI::encode_and_compress_variant(v, buf.ptrw(), len, false);
+		} else {
+			// Hand-built payload: the multiplayer encoder refuses this depth.
+			REQUIRE(encode_variant(v, nullptr, len, false) == OK);
+			buf.resize(len);
+			encode_variant(v, buf.ptrw(), len, false);
+		}
 		Variant out;
 		int used = 0;
 		ERR_PRINT_OFF;
@@ -2680,4 +2698,676 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] A property getter that disconnects 
 	}
 }
 
+struct PacketSink : public Object {
+	LocalVector<int> peers;
+	LocalVector<PackedByteArray> packets;
+	void on_packet(int p_id, const PackedByteArray &p_packet) {
+		peers.push_back(p_id);
+		packets.push_back(p_packet);
+	}
+};
+
+static void _send_raw_bytes(LoopbackMultiplayerPeer *p_from, int p_to, const LocalVector<uint8_t> &p_bytes) {
+	p_from->set_target_peer(p_to);
+	p_from->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
+	p_from->set_transfer_channel(0);
+	p_from->put_packet(p_bytes.ptr(), p_bytes.size());
+}
+
+static LocalVector<uint8_t> _version_packet(uint32_t p_version) {
+	LocalVector<uint8_t> b;
+	b.resize(6);
+	b[0] = SceneMultiplayer::NETWORK_COMMAND_SYS;
+	b[1] = SceneMultiplayer::SYS_COMMAND_VERSION;
+	encode_uint32(p_version, &b[2]);
+	return b;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Peers are admitted only with a matching protocol version") {
+	LoopbackWorld world(1);
+	SceneMultiplayer *server = world.endpoints[0].mp.ptr();
+	const int client_id = world.endpoints[1].peer->id;
+	CHECK_FALSE_MESSAGE(server->get_peer_ids().has(client_id), "Peers must wait for the remote protocol version.");
+	CHECK(server->get_authenticating_peer_ids().is_empty());
+	world.poll();
+	CHECK(server->get_peer_ids().has(client_id));
+	CHECK(world.endpoints[1].mp->get_peer_ids().has(1));
+
+	SUBCASE("A different version is rejected") {
+		Ref<LoopbackMultiplayerPeer> rogue;
+		rogue.instantiate();
+		rogue->id = 3000;
+		LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), rogue.ptr());
+		_send_raw_bytes(rogue.ptr(), 1, _version_packet(SceneMultiplayer::PROTOCOL_VERSION + 1));
+		ERR_PRINT_OFF;
+		world.poll();
+		ERR_PRINT_ON;
+		CHECK_FALSE(rogue->links.has(1));
+		CHECK_FALSE(server->get_peer_ids().has(3000));
+		CHECK(server->get_peer_ids().has(client_id));
+	}
+
+	SUBCASE("A peer that sends no version is dropped after the timeout") {
+		server->set_auth_timeout(0.05);
+		Ref<LoopbackMultiplayerPeer> old;
+		old.instantiate();
+		old->id = 3001;
+		LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), old.ptr());
+		_send_raw_bytes(old.ptr(), 1, LocalVector<uint8_t>({ uint8_t(SceneMultiplayer::NETWORK_COMMAND_RAW), 1, 2, 3 }));
+		world.poll();
+		CHECK(old->links.has(1));
+		CHECK_FALSE(server->get_peer_ids().has(3001));
+		OS::get_singleton()->delay_usec(80000);
+		ERR_PRINT_OFF;
+		world.poll();
+		ERR_PRINT_ON;
+		CHECK_FALSE(old->links.has(1));
+		CHECK_FALSE(server->get_peer_ids().has(3001));
+	}
+
+	SUBCASE("Packets that arrive before the version are delivered in order after it") {
+		PacketSink sink;
+		server->connect("peer_packet", callable_mp(&sink, &PacketSink::on_packet));
+		Ref<LoopbackMultiplayerPeer> early;
+		early.instantiate();
+		early->id = 3002;
+		LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), early.ptr());
+		for (uint8_t i = 0; i < 3; i++) {
+			_send_raw_bytes(early.ptr(), 1, LocalVector<uint8_t>({ uint8_t(SceneMultiplayer::NETWORK_COMMAND_RAW), i }));
+		}
+		world.poll();
+		CHECK(sink.packets.is_empty());
+		_send_raw_bytes(early.ptr(), 1, _version_packet(SceneMultiplayer::PROTOCOL_VERSION));
+		world.poll();
+		CHECK(server->get_peer_ids().has(3002));
+		REQUIRE(sink.packets.size() == 3);
+		for (uint8_t i = 0; i < 3; i++) {
+			CHECK(sink.peers[i] == 3002);
+			CHECK(sink.packets[i] == PackedByteArray({ i }));
+		}
+		early->close();
+	}
+
+	SUBCASE("Authentication still runs after the version") {
+		AuthSink auth;
+		server->set_auth_callback(callable_mp(&auth, &AuthSink::on_auth));
+		Ref<LoopbackMultiplayerPeer> late;
+		late.instantiate();
+		late->id = 3003;
+		LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), late.ptr());
+		CHECK(server->get_authenticating_peer_ids().has(3003));
+		_send_raw_bytes(late.ptr(), 1, _version_packet(SceneMultiplayer::PROTOCOL_VERSION));
+		world.poll();
+		CHECK_FALSE_MESSAGE(server->get_peer_ids().has(3003), "A matching version must not skip authentication.");
+		CHECK(server->complete_auth(3003) == OK);
+		_send_raw_bytes(late.ptr(), 1, LocalVector<uint8_t>({ uint8_t(SceneMultiplayer::NETWORK_COMMAND_SYS), uint8_t(SceneMultiplayer::SYS_COMMAND_AUTH) }));
+		world.poll();
+		CHECK(server->get_peer_ids().has(3003));
+		late->close();
+	}
+}
+
+struct RewindProbe : public Object {
+	Node3D *node = nullptr;
+	Vector3 seen;
+	int calls = 0;
+	int look() {
+		calls++;
+		seen = node->get_position();
+		return 42;
+	}
+};
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] rewind_call restores after the callable") {
+	LoopbackWorld world(1);
+	SceneMultiplayer *server_mp = world.endpoints[0].mp.ptr();
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	Node3D *server = world.add_synced(0, "A", cfg);
+	world.add_synced(1, "A", cfg);
+	server_mp->set_lag_compensation_window(1.0);
+	world.poll();
+	OS::get_singleton()->delay_usec(5000);
+	server->set_position(Vector3(1, 0, 0));
+	world.poll(1);
+	OS::get_singleton()->delay_usec(30000);
+	const double past = OS::get_singleton()->get_ticks_usec() / 1000000.0;
+	OS::get_singleton()->delay_usec(30000);
+	server->set_position(Vector3(5, 0, 0));
+	world.poll(1);
+
+	RewindProbe probe;
+	probe.node = server;
+	const Callable look = callable_mp(&probe, &RewindProbe::look);
+	CHECK(int(server_mp->rewind_call(past, look)) == 42);
+	CHECK_MESSAGE(probe.seen == Vector3(1, 0, 0), vformat("Rewound to %s.", probe.seen));
+	CHECK(server->get_position() == Vector3(5, 0, 0));
+
+	Array exclude;
+	exclude.push_back(server);
+	server_mp->rewind_call(past, look, exclude);
+	CHECK(probe.seen == Vector3(5, 0, 0));
+
+	CHECK(server_mp->rewind(past) == 1);
+	ERR_PRINT_OFF;
+	CHECK(server_mp->rewind_call(past, look) == Variant());
+	ERR_PRINT_ON;
+	CHECK_MESSAGE(probe.calls == 2, "rewind_call must not run while already rewound.");
+	server_mp->restore();
+	CHECK(server->get_position() == Vector3(5, 0, 0));
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Disabling network simulation keeps queued packets in order") {
+	LoopbackWorld world(1);
+	world.poll();
+	SceneMultiplayer *client = world.endpoints[1].mp.ptr();
+	const int client_id = world.endpoints[1].peer->id;
+	PacketSink sink;
+	client->connect("peer_packet", callable_mp(&sink, &PacketSink::on_packet));
+	client->set_simulated_latency(0.05);
+	world.endpoints[0].mp->send_bytes(PackedByteArray({ 1 }), client_id);
+	world.poll();
+	CHECK(sink.packets.is_empty());
+	client->set_simulated_latency(0);
+	world.endpoints[0].mp->send_bytes(PackedByteArray({ 2 }), client_id);
+	world.poll();
+	OS::get_singleton()->delay_usec(60000);
+	world.poll();
+	REQUIRE(sink.packets.size() == 2);
+	CHECK(sink.packets[0] == PackedByteArray({ 1 }));
+	CHECK(sink.packets[1] == PackedByteArray({ 2 }));
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Simulated packets are dropped when their connection ends") {
+	LoopbackWorld world(1);
+	world.poll();
+	SceneMultiplayer *client = world.endpoints[1].mp.ptr();
+	const int client_id = world.endpoints[1].peer->id;
+	PacketSink sink;
+	client->connect("peer_packet", callable_mp(&sink, &PacketSink::on_packet));
+	client->set_simulated_latency(0.05);
+	world.endpoints[0].mp->send_bytes(PackedByteArray({ 1 }), client_id);
+	world.poll();
+	world.endpoints[0].peer->disconnect_peer(client_id);
+	world.poll();
+	LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), world.endpoints[1].peer.ptr());
+	world.poll();
+	REQUIRE(client->get_peer_ids().has(1));
+	OS::get_singleton()->delay_usec(60000);
+	world.poll();
+	CHECK(sink.packets.is_empty());
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Recording ends with its connection") {
+	LoopbackWorld world(0);
+	LoopbackWorld::Endpoint client;
+	client.root = memnew(Node);
+	client.root->set_name("Net1");
+	SceneTree::get_singleton()->get_root()->add_child(client.root);
+	client.mp.instantiate();
+	client.peer.instantiate();
+	client.peer->id = 1001;
+	client.mp->set_multiplayer_peer(client.peer);
+	SceneTree::get_singleton()->set_multiplayer(client.mp, client.root->get_path());
+	world.endpoints.push_back(client);
+
+	REQUIRE(client.mp->start_recording() == OK);
+	LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), client.peer.ptr());
+	world.poll();
+	world.endpoints[0].mp->send_bytes(PackedByteArray({ 1 }), 1001);
+	world.poll();
+	CHECK(client.mp->is_recording());
+	world.endpoints[0].peer->disconnect_peer(1001);
+	world.poll();
+	CHECK_FALSE(client.mp->is_recording());
+	LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), client.peer.ptr());
+	world.poll();
+	world.endpoints[0].mp->send_bytes(PackedByteArray({ 2 }), 1001);
+	world.poll();
+
+	const PackedByteArray data = client.mp->stop_recording();
+	Ref<MultiplayerReplayPeer> replay;
+	replay.instantiate();
+	REQUIRE(replay->load(data) == OK);
+	replay->seek(replay->get_length());
+	replay->poll();
+	bool first = false;
+	bool second = false;
+	while (replay->get_available_packet_count()) {
+		const uint8_t *buf = nullptr;
+		int len = 0;
+		REQUIRE(replay->get_packet(&buf, len) == OK);
+		if (len == 2 && (buf[0] & SceneMultiplayer::CMD_MASK) == SceneMultiplayer::NETWORK_COMMAND_RAW) {
+			first = first || buf[1] == 1;
+			second = second || buf[1] == 2;
+		}
+	}
+	CHECK(first);
+	CHECK_FALSE(second);
+}
+
+static PackedByteArray _one_packet_replay() {
+	PackedByteArray data;
+	data.resize(9);
+	encode_uint32(MultiplayerReplayPeer::FORMAT_MAGIC, data.ptrw());
+	data.write[4] = MultiplayerReplayPeer::FORMAT_VERSION;
+	encode_uint32(1001, &data.write[5]);
+	// 249 us after start, a reliable raw packet from peer 1.
+	const uint8_t entry[] = { 0xF9, 0x01, 1, 0, 0, 0, 0, 2, 2, SceneMultiplayer::NETWORK_COMMAND_RAW, 7 };
+	for (uint8_t b : entry) {
+		data.push_back(b);
+	}
+	return data;
+}
+
+struct ReplayProbe : public Object {
+	MultiplayerReplayPeer *replay = nullptr;
+	int packets = 0;
+	int disconnected = 0;
+	bool seeking = false;
+	void on_packet(int p_id, const PackedByteArray &p_packet) {
+		packets++;
+		seeking = replay->is_seeking();
+	}
+	void on_disconnected(int p_id) { disconnected++; }
+};
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Replay seek status and reloading through the multiplayer") {
+	Node *root = memnew(Node);
+	root->set_name("ReplayProbe");
+	SceneTree::get_singleton()->get_root()->add_child(root);
+	Ref<SceneMultiplayer> mp;
+	mp.instantiate();
+	Ref<MultiplayerReplayPeer> replay;
+	replay.instantiate();
+	REQUIRE(replay->load(_one_packet_replay()) == OK);
+	CHECK_FALSE(replay->consume_restart());
+	replay->set_paused(true);
+	mp->set_multiplayer_peer(replay);
+	SceneTree::get_singleton()->set_multiplayer(mp, root->get_path());
+	ReplayProbe probe;
+	probe.replay = replay.ptr();
+	mp->connect("peer_packet", callable_mp(&probe, &ReplayProbe::on_packet));
+	mp->connect("peer_disconnected", callable_mp(&probe, &ReplayProbe::on_disconnected));
+	mp->poll();
+	REQUIRE(mp->get_peer_ids().has(1));
+	CHECK(probe.packets == 0);
+
+	replay->seek(replay->get_length());
+	mp->poll();
+	CHECK(probe.packets == 1);
+	CHECK_MESSAGE(probe.seeking, "The last packet of a seek must still report seeking.");
+	CHECK_FALSE(replay->is_seeking());
+
+	REQUIRE(replay->load(_one_packet_replay()) == OK);
+	mp->poll();
+	CHECK(probe.disconnected == 1);
+	CHECK(mp->get_peer_ids().has(1));
+
+	const NodePath path = root->get_path();
+	memdelete(root);
+	SceneTree::get_singleton()->set_multiplayer(Ref<MultiplayerAPI>(), path);
+	mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
+}
+
+TEST_CASE("[Multiplayer][Netcode] Replay sync clock stops while paused") {
+	Ref<MultiplayerReplayPeer> replay;
+	replay.instantiate();
+	REQUIRE(replay->load(_one_packet_replay()) == OK);
+	replay->poll();
+	replay->set_paused(true);
+	const uint64_t frozen = replay->get_clock_usec(OS::get_singleton()->get_ticks_usec());
+	OS::get_singleton()->delay_usec(30000);
+	CHECK(replay->get_clock_usec(OS::get_singleton()->get_ticks_usec()) == frozen);
+	replay->set_paused(false);
+	const uint64_t resumed = replay->get_clock_usec(OS::get_singleton()->get_ticks_usec());
+	CHECK(resumed >= frozen);
+	CHECK(resumed - frozen < 20000);
+}
+
+TEST_CASE("[Multiplayer][Netcode] Ranged precision keeps double scalars within half a step") {
+	SceneReplicationConfig::QuantizeRange range;
+	range.min = 0;
+	range.max = 1;
+	range.bits = 30;
+	const int precision = SceneReplicationConfig::PRECISION_RANGED;
+	const Variant value = 0.1;
+	const Variant *vp = &value;
+	uint8_t buf[16] = {};
+	int len = 0;
+	REQUIRE(MultiplayerSynchronizer::encode_state_quantized(&vp, &precision, 1, buf, len, false, nullptr, &range) == OK);
+	Vector<Variant> out;
+	out.resize(1);
+	int consumed = 0;
+	REQUIRE(MultiplayerSynchronizer::decode_state_quantized(out, &precision, buf, len, consumed, false, nullptr, &range) == OK);
+	CHECK(consumed == len);
+	CHECK(Math::abs(double(out[0]) - 0.1) <= 0.5 / double((1u << 30) - 1) + 1e-15);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Changing the replication config drops buffered snapshots") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> pos_cfg;
+	pos_cfg.instantiate();
+	pos_cfg->add_property(NodePath(".:position"));
+	pos_cfg->property_set_interpolation(NodePath(".:position"), SceneReplicationConfig::INTERPOLATION_LINEAR);
+	Ref<SceneReplicationConfig> scale_cfg;
+	scale_cfg.instantiate();
+	scale_cfg->add_property(NodePath(".:scale"));
+	scale_cfg->property_set_interpolation(NodePath(".:scale"), SceneReplicationConfig::INTERPOLATION_LINEAR);
+	Node3D *node = world.add_synced(1, "Thing", pos_cfg);
+	MultiplayerSynchronizer *sync = _sync_of(node);
+	sync->set_interpolation_delay(0.1);
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	Vector<Variant> state;
+	state.push_back(Vector3(5, 0, 0));
+	REQUIRE(sync->apply_sync_state(pos_cfg->get_sync_properties(), node, state, true, 1000, now) == OK);
+	state.write[0] = Vector3(7, 0, 0);
+	REQUIRE(sync->apply_sync_state(pos_cfg->get_sync_properties(), node, state, true, 1100, now) == OK);
+	sync->set_replication_config(scale_cfg);
+	CHECK_FALSE(sync->process_interpolation(now + 200000));
+	CHECK(node->get_scale() == Vector3(1, 1, 1));
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Lag history keeps its own copy of containers") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	cfg->add_property(NodePath(".:metadata/items"));
+	Node3D *node = world.add_synced(0, "Thing", cfg);
+	MultiplayerSynchronizer *sync = _sync_of(node);
+	Array items;
+	items.push_back(1);
+	node->set_meta("items", items);
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	const uint64_t then = now - 100000;
+	sync->record_lag_history(then, 1.0);
+	items[0] = 2;
+	sync->record_lag_history(now, 1.0);
+	const double at = double(then / 1000) / 1000.0;
+
+	REQUIRE(sync->rewind(at));
+	Array rewound = node->get_meta("items");
+	CHECK(int(rewound[0]) == 1);
+	rewound[0] = 5;
+	sync->restore();
+	Array live = node->get_meta("items");
+	CHECK(int(live[0]) == 2);
+
+	REQUIRE(sync->rewind(at));
+	rewound = node->get_meta("items");
+	CHECK(int(rewound[0]) == 1);
+	sync->restore();
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Changing authority while rewound restores the old root") {
+	LoopbackWorld world(1);
+	Node3D *node = world.add_synced(0, "Thing", _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS));
+	MultiplayerSynchronizer *sync = _sync_of(node);
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	const uint64_t then = now - 100000;
+	node->set_position(Vector3(1, 0, 0));
+	sync->record_lag_history(then, 1.0);
+	node->set_position(Vector3(9, 0, 0));
+	sync->record_lag_history(now, 1.0);
+	REQUIRE(sync->rewind(double(then / 1000) / 1000.0));
+	CHECK(node->get_position() == Vector3(1, 0, 0));
+	sync->set_multiplayer_authority(world.endpoints[1].peer->id);
+	CHECK(node->get_position() == Vector3(9, 0, 0));
+}
+
+struct NestedPrediction : public Object {
+	GDSOFTCLASS(NestedPrediction, Object);
+
+public:
+	MultiplayerSpawner *spawner = nullptr;
+	bool fired = false;
+	int nested = 0;
+	void on_order_changed() {
+		if (!fired) {
+			fired = true;
+			nested = spawner->spawn_predicted(Vector3());
+		}
+	}
+	void free_node(Node *p_node) { memdelete(p_node); }
+};
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Predicted spawns honor the limit, nested predictions and freeing handlers") {
+	LoopbackWorld world(1);
+	world.poll();
+	Node *container = memnew(Node);
+	container->set_name("Spawned");
+	world.endpoints[1].root->add_child(container);
+	MultiplayerSpawner *spawner = memnew(MultiplayerSpawner);
+	spawner->set_name("Spawner");
+	spawner->set_spawn_function(callable_mp_static(&_test_spawn_at));
+	container->add_child(spawner);
+	spawner->set_spawn_path(NodePath(".."));
+	spawner->set_spawn_limit(1);
+	world.poll();
+
+	const int first = spawner->spawn_predicted(Vector3());
+	REQUIRE(first > 0);
+	ERR_PRINT_OFF;
+	CHECK(spawner->spawn_predicted(Vector3()) == 0);
+	ERR_PRINT_ON;
+	CHECK(container->get_child_count() == 2);
+
+	NestedPrediction harness;
+	harness.spawner = spawner;
+	spawner->set_prediction_timeout(0.02);
+	spawner->connect("predicted_spawn_failed", callable_mp(&harness, &NestedPrediction::free_node));
+	OS::get_singleton()->delay_usec(30000);
+	spawner->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	CHECK(spawner->get_predicted_node(first) == nullptr);
+	CHECK(container->get_child_count() == 1);
+	spawner->disconnect("predicted_spawn_failed", callable_mp(&harness, &NestedPrediction::free_node));
+
+	spawner->set_spawn_limit(0);
+	spawner->set_prediction_timeout(10);
+	container->connect("child_order_changed", callable_mp(&harness, &NestedPrediction::on_order_changed));
+	const int outer = spawner->spawn_predicted(Vector3());
+	container->disconnect("child_order_changed", callable_mp(&harness, &NestedPrediction::on_order_changed));
+	REQUIRE(outer > 0);
+	REQUIRE(harness.nested > 0);
+	CHECK(outer != harness.nested);
+	Node *outer_node = spawner->get_predicted_node(outer);
+	REQUIRE(outer_node);
+	CHECK(outer_node->get_name() == StringName(String("@Predicted@" + itos(outer)).validate_node_name()));
+}
+
+static int secret_spawn_owner = 0;
+
+static Node *_test_spawn_secret(const Variant &p_data) {
+	Node3D *node = memnew(Node3D);
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	const NodePath secret(".:metadata/secret");
+	const NodePath pos(".:position");
+	for (const NodePath &prop : { secret, pos }) {
+		cfg->add_property(prop);
+		cfg->property_set_spawn(prop, true);
+		cfg->property_set_replication_mode(prop, SceneReplicationConfig::REPLICATION_MODE_NEVER);
+	}
+	cfg->property_set_condition(secret, SceneReplicationConfig::CONDITION_OWNER_ONLY);
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(cfg);
+	sync->set_input_authority(secret_spawn_owner);
+	node->add_child(sync);
+	return node;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] A failed owner spawn packet is retried on the next visibility update") {
+	LoopbackWorld world(2);
+	world.poll();
+	secret_spawn_owner = world.endpoints[1].peer->id;
+	Node *containers[3];
+	MultiplayerSpawner *spawners[3];
+	for (int i = 0; i < 3; i++) {
+		containers[i] = memnew(Node);
+		containers[i]->set_name("Spawned");
+		world.endpoints[i].root->add_child(containers[i]);
+		spawners[i] = memnew(MultiplayerSpawner);
+		spawners[i]->set_name("Spawner");
+		spawners[i]->set_spawn_function(callable_mp_static(&_test_spawn_secret));
+		containers[i]->add_child(spawners[i]);
+		spawners[i]->set_spawn_path(NodePath(".."));
+	}
+	world.poll();
+	ERR_PRINT_OFF;
+	Node *spawned = spawners[0]->spawn(0);
+	world.poll();
+	ERR_PRINT_ON;
+	REQUIRE(spawned);
+	CHECK(containers[1]->get_child_count() == 1);
+	CHECK(containers[2]->get_child_count() == 2);
+
+	spawned->set_meta("secret", 7);
+	_sync_of(spawned)->update_visibility(0);
+	world.poll();
+	REQUIRE(containers[1]->get_child_count() == 2);
+	CHECK(int(containers[1]->get_child(1)->get_meta("secret", 0)) == 7);
+	CHECK(containers[2]->get_child_count() == 2);
+	secret_spawn_owner = 0;
+}
+
+static bool _sync_packet_tick(const Vector<uint8_t> &p_data, uint32_t &r_tick) {
+	if (p_data.size() < 11 || (p_data[0] & SceneMultiplayer::CMD_MASK) != SceneMultiplayer::NETWORK_COMMAND_SYNC) {
+		return false;
+	}
+	const uint8_t flags = p_data[0];
+	if ((flags & (1 << SceneMultiplayer::CMD_FLAG_3_SHIFT)) || (flags & (1 << SceneMultiplayer::CMD_FLAG_0_SHIFT)) || !(flags & (1 << SceneMultiplayer::CMD_FLAG_2_SHIFT))) {
+		return false;
+	}
+	const int ofs = 3 + ((flags & (1 << SceneMultiplayer::CMD_FLAG_1_SHIFT)) ? 4 : 0) + 2;
+	r_tick = decode_uint32(&p_data[ofs]);
+	return true;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] A late packet does not replace a newer delta baseline in the same slot") {
+	LoopbackWorld world(1);
+	world.endpoints[0].mp->set_sync_delta_compression(true);
+	LocalVector<LoopbackMultiplayerPeer::Tapped> tapped;
+	world.endpoints[1].peer->tap = &tapped;
+	Ref<SceneReplicationConfig> cfg = _make_wide_config();
+	Node3D *server = world.add_synced(0, "Thing", cfg);
+	Node3D *client = world.add_synced(1, "Thing", cfg);
+
+	bool have_first = false;
+	uint32_t first = 0;
+	uint32_t last = 0;
+	LoopbackMultiplayerPeer::Tapped stale;
+	uint32_t scanned = 0;
+	bool aligned = false;
+	for (int t = 0; t < 400 && !aligned; t++) {
+		server->set_position(Vector3(t % 7, 0, 0));
+		world.poll(1);
+		for (; scanned < tapped.size(); scanned++) {
+			uint32_t tick = 0;
+			if (!_sync_packet_tick(tapped[scanned].data, tick)) {
+				continue;
+			}
+			if (!have_first) {
+				have_first = true;
+				first = tick;
+				stale = tapped[scanned];
+			}
+			last = tick;
+		}
+		aligned = have_first && last != first && (last - first) % 64 == 0;
+	}
+	world.endpoints[1].peer->tap = nullptr;
+	REQUIRE(aligned);
+	REQUIRE(_same_state(server, client));
+
+	world.endpoints[1].peer->deliver(stale.from, stale.data.ptr(), stale.data.size(), stale.mode, stale.channel);
+	for (int t = 0; t < 5; t++) {
+		server->set_position(Vector3(50 + t, 0, 0));
+		world.poll(1);
+		CHECK_MESSAGE(_same_state(server, client), vformat("Diverged %d ticks after the late packet.", t));
+	}
+}
+
+#ifndef PHYSICS_2D_DISABLED
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Physics queries see rewound character bodies") {
+	LoopbackWorld world(1);
+	SceneMultiplayer *server_mp = world.endpoints[0].mp.ptr();
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	cfg->add_property(NodePath(".:position"));
+	cfg->property_set_replication_mode(NodePath(".:position"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	CharacterBody2D *server = nullptr;
+	for (int i = 0; i < 2; i++) {
+		CharacterBody2D *body = memnew(CharacterBody2D);
+		body->set_name("Hitbox");
+		CollisionShape2D *shape = memnew(CollisionShape2D);
+		Ref<CircleShape2D> circle;
+		circle.instantiate();
+		circle->set_radius(4);
+		shape->set_shape(circle);
+		body->add_child(shape);
+		MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+		sync->set_name("Sync");
+		sync->set_replication_config(cfg);
+		body->add_child(sync);
+		world.endpoints[i].root->add_child(body);
+		if (i == 0) {
+			server = body;
+		}
+	}
+	server_mp->set_lag_compensation_window(1.0);
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	auto physics_tick = [&]() {
+		ps->step(1.0 / 60.0);
+		ps->flush_queries();
+	};
+	// Tests run no frames, so push the node transform to the physics server like a frame would.
+	auto move = [&](const Vector2 &p_position) {
+		server->set_position(p_position);
+		server->force_update_transform();
+		ps->body_set_state(server->get_rid(), PhysicsServer2D::BODY_STATE_TRANSFORM, server->get_global_transform());
+	};
+	auto hits = [&](const Vector2 &p_point) {
+		PhysicsDirectSpaceState2D *state = ps->space_get_direct_state(server->get_world_2d()->get_space());
+		PhysicsDirectSpaceState2D::PointParameters params;
+		params.position = p_point;
+		PhysicsDirectSpaceState2D::ShapeResult results[8];
+		const int count = state->intersect_point(params, results, 8);
+		for (int i = 0; i < count; i++) {
+			if (results[i].collider_id == server->get_instance_id()) {
+				return true;
+			}
+		}
+		return false;
+	};
+	world.poll();
+	move(Vector2(100, 0));
+	physics_tick();
+	OS::get_singleton()->delay_usec(5000);
+	world.poll(1);
+	OS::get_singleton()->delay_usec(30000);
+	const double past = OS::get_singleton()->get_ticks_usec() / 1000000.0;
+	OS::get_singleton()->delay_usec(30000);
+	move(Vector2(300, 0));
+	physics_tick();
+	world.poll(1);
+	REQUIRE(hits(Vector2(300, 0)));
+	REQUIRE_FALSE(hits(Vector2(100, 0)));
+
+	REQUIRE(server_mp->rewind(past) == 1);
+	CHECK(server->get_position() == Vector2(100, 0));
+	CHECK_MESSAGE(hits(Vector2(100, 0)), "Queries made while rewound must test the rewound position.");
+	CHECK_FALSE(hits(Vector2(300, 0)));
+	server_mp->restore();
+	CHECK(hits(Vector2(300, 0)));
+	CHECK_FALSE(hits(Vector2(100, 0)));
+	CHECK(ps->body_get_mode(server->get_rid()) == PhysicsServer2D::BODY_MODE_KINEMATIC);
+
+	move(Vector2(320, 0));
+	physics_tick();
+	CHECK_MESSAGE(hits(Vector2(320, 0)), "The body must keep moving as a kinematic body after a restore.");
+}
+#endif // PHYSICS_2D_DISABLED
+
 } // namespace TestNetcodeLoopback
+
+#endif // _3D_DISABLED
