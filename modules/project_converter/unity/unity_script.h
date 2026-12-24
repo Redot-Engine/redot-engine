@@ -66,4 +66,9 @@ public:
 	/// live outside `res://` and must not register global classes). Returns the
 	/// final base type.
 	static String sanitize(Result &r_result, bool p_require_node);
+
+	/// Returns whether GDScript's parser and analyzer accept `p_code` as a
+	/// script. Used to fall back to a compiling stub when a best-effort
+	/// conversion hits an unsupported C# construct.
+	static bool is_valid_gdscript(const String &p_code, String *r_error = nullptr);
 };
