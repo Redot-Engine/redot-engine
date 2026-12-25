@@ -41,6 +41,7 @@
 
 #ifdef MODULE_GDSCRIPT_ENABLED
 #include "modules/gdscript/gdscript.h"
+#include "modules/gdscript/gdscript_cache.h"
 #endif
 
 namespace {
@@ -2247,6 +2248,23 @@ String _convert_new_arrays(const String &p_expr) {
 			continue;
 		}
 		int tail = close + 1;
+		// Jagged and multi-dimensional arrays (`new Move[64][]`,
+		// `new int[2, 2]`) have extra bracket dimensions in C#; GDScript
+		// only needs one empty/flat array for the placeholder.
+		while (true) {
+			int bracket = tail;
+			while (bracket < expr.length() && (expr[bracket] == ' ' || expr[bracket] == '\t')) {
+				bracket++;
+			}
+			if (bracket >= expr.length() || expr[bracket] != '[') {
+				break;
+			}
+			const int extra_close = expr.find("]", bracket + 1);
+			if (extra_close == -1) {
+				break;
+			}
+			tail = extra_close + 1;
+		}
 		while (tail < expr.length() && (expr[tail] == ' ' || expr[tail] == '\t')) {
 			tail++;
 		}
@@ -2257,7 +2275,7 @@ String _convert_new_arrays(const String &p_expr) {
 				search = after_new;
 				continue;
 			}
-			replacement = "[" + expr.substr(tail + 1, brace_close - tail - 1) + "]";
+			replacement = "[" + _convert_new_arrays(expr.substr(tail + 1, brace_close - tail - 1)) + "]";
 			tail = brace_close + 1;
 		}
 		expr = expr.substr(0, pos) + replacement + expr.substr(tail);
@@ -5693,6 +5711,14 @@ String _convert_statement(const String &p_statement, int p_indent, Vector<String
 		}
 		const String left = statement.substr(0, equals).strip_edges();
 		const String right = _convert_expression(statement.substr(equals + 1));
+		// C# mutable `.Length = 0` (typically StringBuilder.Clear via
+		// `builder.Length = 0`) is not assignable through `_redot_len(...)`;
+		// dispatch to a helper that resizes/clears the underlying value.
+		if (left.ends_with(".Length") && !left.contains("(")) {
+			const String target = _convert_expression(left.substr(0, left.length() - 7));
+			r_out.push_back(_tabs(p_indent) + vformat("_redot_set_len(%s, %s)", target, right));
+			return String();
+		}
 		// C# array declaration: `Renderer[] renderers = ...`.
 		{
 			const int bracket = left.find("[");
@@ -7022,6 +7048,47 @@ Vector<UnityParsedMethod> _extract_methods(const String &p_class_body, const Str
 		const int open_braces = _count_code_chars(line, '{');
 		const int close_braces = _count_code_chars(line, '}');
 
+		// Indexer (`public Piece this[int sq] { get { return ...; } }`) has
+		// no GDScript operator equivalent; expose the getter as a method.
+		if (depth == 0 && line.contains(" this[") && line.contains("{")) {
+			const int this_pos = line.find(" this[");
+			const int bracket_open = this_pos + 5;
+			const int bracket_close = line.find("]", bracket_open + 1);
+			const int prop_open = bracket_close != -1 ? line.find("{", bracket_close) : -1;
+			if (bracket_close != -1 && prop_open != -1) {
+				const int prop_close = _find_matching_brace_string(line, prop_open);
+				if (prop_close != -1) {
+					const String inner = line.substr(prop_open + 1, prop_close - prop_open - 1).strip_edges();
+					const int get_pos = inner.find("get");
+					if (get_pos != -1) {
+						int scan = get_pos + 3;
+						while (scan < inner.length() && (inner[scan] == ' ' || inner[scan] == '\t')) {
+							scan++;
+						}
+						UnityParsedMethod method;
+						method.name = "_redot_index";
+						method.return_type = _remove_modifiers(line.substr(0, this_pos).strip_edges()).strip_edges();
+						method.params = line.substr(bracket_open + 1, bracket_close - bracket_open - 1);
+						if (scan < inner.length() && inner[scan] == '{') {
+							const int body_close = _find_matching_brace_string(inner, scan);
+							if (body_close != -1) {
+								method.body = inner.substr(scan + 1, body_close - scan - 1).strip_edges();
+							}
+						} else if (scan + 1 < inner.length() && inner[scan] == '=' && inner[scan + 1] == '>') {
+							int semi = inner.find(";", scan + 2);
+							if (semi == -1) {
+								semi = inner.length();
+							}
+							method.body = "return " + inner.substr(scan + 2, semi - scan - 2).strip_edges() + ";";
+						}
+						methods.push_back(method);
+					}
+					i++;
+					continue;
+				}
+			}
+		}
+
 		// Auto-properties (`public int CellX { get; private set; }`) become
 		// plain fields; GDScript has no property syntax to mirror them.
 		if (depth == 0 && !line.contains("(") && line.contains("{") && (line.contains(" get") || line.contains("get;"))) {
@@ -7173,18 +7240,74 @@ Vector<UnityParsedMethod> _extract_methods(const String &p_class_body, const Str
 // values often reference constants (flag masks), and GDScript rejects those
 // unless the referenced declaration is also a `const`.
 bool _is_const_expression_candidate(const String &p_value) {
+	// GDScript constants must be compile-time constant expressions. Unity
+	// code frequently writes `const float X = SomeClass.Value;`, which looks
+	// harmless but is not constant in GDScript (and converted Unity classes
+	// are usually dynamic stand-ins anyway). Only keep `const` for literals
+	// and basic constant operators; anything more complex becomes `var`,
+	// which is semantically equivalent for converted scripts.
 	if (p_value.is_empty()) {
 		return false;
 	}
-	if (p_value.contains("_redot_") || p_value.contains(".new(") || p_value.contains("new ")) {
-		return false;
-	}
-	for (int i = 0; i < p_value.length(); i++) {
+	const int length = p_value.length();
+	int i = 0;
+	while (i < length) {
 		const char32_t c = p_value[i];
-		if (_is_identifier_char(c) || c == ' ' || c == '\t' || c == '"' || c == '\'' || c == '.' ||
-				c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
-				c == '<' || c == '>' || c == '&' || c == '|' || c == '^' || c == '~' ||
-				c == '(' || c == ')' || c == '[' || c == ']' || c == ',' || c == ':') {
+		if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+			i++;
+			continue;
+		}
+		if (c == '"' || c == '\'') {
+			const char32_t quote = c;
+			i++;
+			bool closed = false;
+			while (i < length) {
+				if (p_value[i] == '\\' && i + 1 < length) {
+					i += 2;
+					continue;
+				}
+				if (p_value[i] == quote) {
+					i++;
+					closed = true;
+					break;
+				}
+				i++;
+			}
+			if (!closed) {
+				return false;
+			}
+			continue;
+		}
+		const bool digit = c >= '0' && c <= '9';
+		const bool leading_dot_number = c == '.' && i + 1 < length && p_value[i + 1] >= '0' && p_value[i + 1] <= '9';
+		if (digit || leading_dot_number) {
+			i++;
+			while (i < length) {
+				const char32_t d = p_value[i];
+				if ((d >= '0' && d <= '9') || (d >= 'a' && d <= 'f') || (d >= 'A' && d <= 'F') ||
+						d == 'x' || d == 'X' || d == 'b' || d == 'B' || d == 'o' || d == 'O' ||
+						d == '.' || d == '_') {
+					i++;
+					continue;
+				}
+				break;
+			}
+			continue;
+		}
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+			const int start = i;
+			while (i < length && _is_identifier_char(p_value[i])) {
+				i++;
+			}
+			const String word = p_value.substr(start, i - start);
+			if (word == "true" || word == "false" || word == "null" ||
+					word == "PI" || word == "TAU" || word == "INF" || word == "NAN") {
+				continue;
+			}
+			return false;
+		}
+		if (String("+-*/%()[]<>&|^~,:").find_char(c) != -1) {
+			i++;
 			continue;
 		}
 		return false;
@@ -8747,6 +8870,88 @@ String _insert_missing_pass(const String &p_code) {
 	return String("\n").join(out);
 }
 
+// Drops C# `checked` / `unchecked` markers around blocks and expressions.
+// Overflow checking has no GDScript equivalent, so only the body matters.
+String _strip_checked_keywords(const String &p_source) {
+	String out;
+	const int length = p_source.length();
+	int i = 0;
+	while (i < length) {
+		const char32_t c = p_source[i];
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+			const int start = i;
+			while (i < length && _is_identifier_char(p_source[i])) {
+				i++;
+			}
+			const String word = p_source.substr(start, i - start);
+			if (word == "unchecked" || word == "checked") {
+				int next = i;
+				while (next < length && (p_source[next] == ' ' || p_source[next] == '\t' || p_source[next] == '\n' || p_source[next] == '\r')) {
+					next++;
+				}
+				if (next < length && (p_source[next] == '(' || p_source[next] == '{')) {
+					continue;
+				}
+			}
+			out += word;
+			continue;
+		}
+		out += c;
+		i++;
+	}
+	return out;
+}
+
+// Removes a leading `SelfClassName.` qualifier inside a converted script.
+// GDScript cannot resolve its own `class_name` while loading the script
+// before the global class cache exists, but members of the same class are
+// already in scope (including `new()` and static methods).
+String _strip_self_class_prefix(const String &p_code, const String &p_self) {
+	if (p_self.is_empty()) {
+		return p_code;
+	}
+	const int length = p_code.length();
+	const int self_length = p_self.length();
+	String out;
+	int i = 0;
+	while (i < length) {
+		const char32_t c = p_code[i];
+		if (c == '#') {
+			const int end = p_code.find("\n", i);
+			const int stop = end == -1 ? length : end;
+			out += p_code.substr(i, stop - i);
+			i = stop;
+			continue;
+		}
+		if (c == '"' || c == '\'') {
+			const char32_t quote = c;
+			const int start = i;
+			i++;
+			while (i < length) {
+				if (p_code[i] == '\\' && i + 1 < length) {
+					i += 2;
+					continue;
+				}
+				if (p_code[i] == quote) {
+					i++;
+					break;
+				}
+				i++;
+			}
+			out += p_code.substr(start, i - start);
+			continue;
+		}
+		const bool boundary_before = i == 0 || !_is_identifier_char(p_code[i - 1]);
+		if (boundary_before && i + self_length < length && p_code.substr(i, self_length) == p_self && p_code[i + self_length] == '.') {
+			i += self_length + 1;
+			continue;
+		}
+		out += c;
+		i++;
+	}
+	return out;
+}
+
 UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_csharp, const String &p_expected_class) {
 	Result result;
 	String source = p_csharp.replace("\r\n", "\n").replace("\r", "\n");
@@ -8756,6 +8961,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 	source = _strip_block_comments(source);
 	source = _strip_verbatim_identifiers(source);
 	source = _preprocess_conditionals(source);
+	source = _strip_checked_keywords(source);
 	// C# collection types have direct GDScript equivalents; dropping the
 	// namespace early lets the normal `List<T>` conversions handle them.
 	source = source.replace("System.Collections.Generic.", "");
@@ -8846,7 +9052,8 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 			continue;
 		}
 		const String lifecycle = _lifecycle_name(method.name);
-		if (!lifecycle.is_empty()) {
+		const bool requires_no_params = lifecycle == "_ready" || lifecycle == "_enter_tree" || lifecycle == "_exit_tree" || lifecycle == "_process" || lifecycle == "_physics_process";
+		if (!lifecycle.is_empty() && (!requires_no_params || method.params.strip_edges().is_empty())) {
 			lifecycle_bodies[lifecycle].push_back(method.body);
 			if (!method.params.strip_edges().is_empty()) {
 				lifecycle_params[lifecycle] = method.params;
@@ -9026,7 +9233,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 
 	code = _normalize_numeric_literals(code);
 
-	const bool needs_helpers = code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_gameobject") || code.contains("_redot_destroy") || code.contains("_redot_find_shader") || code.contains("_redot_material") || code.contains("_redot_file_stem") || code.contains("_redot_build_index") || code.contains("_redot_load_scene") || code.contains("_redot_dont_destroy_on_load") || code.contains("_RedotStringBuilder") || code.contains("_redot_invoke") || code.contains("_redot_raycast") || code.contains("_RedotRaycastHit") || code.contains("_redot_prefs_") || code.contains("_redot_set_parent") || code.contains("_redot_set_active") || code.contains("_redot_find_child") || code.contains("_redot_rotate") || code.contains("_redot_translate") || code.contains("_redot_look_at") || code.contains("_redot_inverse_transform_direction") || code.contains("_redot_is_child_of") || code.contains("_redot_components_in_children") || code.contains("_redot_vector3_distance") || code.contains("_redot_vector3_lerp") || code.contains("_redot_vector3_move_towards") || code.contains("_redot_vector2_move_towards") || code.contains("_redot_project_on_plane") || code.contains("_redot_quaternion_slerp") || code.contains("_redot_random_rotation") || code.contains("_redot_format") || code.contains("_redot_len") || code.contains("_redot_mod") || code.contains("_redot_list") || code.contains("_redot_cross") || code.contains("_redot_dot") || code.contains("_redot_color_lerp") || code.contains("_redot_texture2d") || code.contains("_redot_button_down") || code.contains("_redot_button_up") || code.contains("_redot_start_coroutine") || code.contains("_redot_angle_axis") || code.contains("_redot_shader_keyword") || code.contains("_redot_smooth_damp") || code.contains("_redot_vector2_angle") || code.contains("_redot_vector3_angle") || code.contains("_redot_screen_point_to_ray") || code.contains("_redot_touch_count") || code.contains("_redot_get_touch") || code.contains("_redot_simulate_mouse_with_touches") || code.contains("RenderSettings") || code.contains("QualitySettings") || code.contains("LightType") || code.contains("FogMode") || code.contains("LightShadows");
+	const bool needs_helpers = code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_gameobject") || code.contains("_redot_destroy") || code.contains("_redot_find_shader") || code.contains("_redot_material") || code.contains("_redot_file_stem") || code.contains("_redot_build_index") || code.contains("_redot_load_scene") || code.contains("_redot_dont_destroy_on_load") || code.contains("_RedotStringBuilder") || code.contains("_redot_invoke") || code.contains("_redot_raycast") || code.contains("_RedotRaycastHit") || code.contains("_redot_prefs_") || code.contains("_redot_set_parent") || code.contains("_redot_set_active") || code.contains("_redot_find_child") || code.contains("_redot_rotate") || code.contains("_redot_translate") || code.contains("_redot_look_at") || code.contains("_redot_inverse_transform_direction") || code.contains("_redot_is_child_of") || code.contains("_redot_components_in_children") || code.contains("_redot_vector3_distance") || code.contains("_redot_vector3_lerp") || code.contains("_redot_vector3_move_towards") || code.contains("_redot_vector2_move_towards") || code.contains("_redot_project_on_plane") || code.contains("_redot_quaternion_slerp") || code.contains("_redot_random_rotation") || code.contains("_redot_format") || code.contains("_redot_len") || code.contains("_redot_set_len") || code.contains("_redot_mod") || code.contains("_redot_list") || code.contains("_redot_cross") || code.contains("_redot_dot") || code.contains("_redot_color_lerp") || code.contains("_redot_texture2d") || code.contains("_redot_button_down") || code.contains("_redot_button_up") || code.contains("_redot_start_coroutine") || code.contains("_redot_angle_axis") || code.contains("_redot_shader_keyword") || code.contains("_redot_smooth_damp") || code.contains("_redot_vector2_angle") || code.contains("_redot_vector3_angle") || code.contains("_redot_screen_point_to_ray") || code.contains("_redot_touch_count") || code.contains("_redot_get_touch") || code.contains("_redot_simulate_mouse_with_touches") || code.contains("RenderSettings") || code.contains("QualitySettings") || code.contains("LightType") || code.contains("FogMode") || code.contains("LightShadows");
 	if (needs_helpers) {
 		code += "# Compatibility helpers used by converted Unity calls.\n";
 		if (code.contains("_RedotStringBuilder")) {
@@ -9239,6 +9446,14 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 			code += "\tif value is Array or value is Dictionary:\n\t\treturn value.size()\n";
 			code += "\tif value == null:\n\t\treturn 0\n";
 			code += "\treturn str(value).length()\n\n";
+		}
+		if (code.contains("_redot_set_len")) {
+			code += "func _redot_set_len(value, new_length):\n";
+			code += "\tif value == null:\n\t\treturn\n";
+			code += "\tif value is Array:\n\t\tvalue.resize(int(new_length))\n";
+			code += "\telif value is Dictionary:\n\t\tif int(new_length) == 0:\n\t\t\tvalue.clear()\n";
+			code += "\telif value is Object and value.has_method(\"clear\"):\n\t\tif int(new_length) == 0:\n\t\t\tvalue.clear()\n";
+			code += "\n";
 		}
 		if (code.contains("_redot_mod")) {
 			code += "func _redot_mod(a, b):\n";
@@ -9471,6 +9686,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 	code = _fix_lambda_calls(code);
 	code = _declare_unknown_symbols(code);
 	code = _rewrite_callable_field_calls(code);
+	code = _strip_self_class_prefix(code, class_name);
 
 	code += "# Original C# source, kept for reference while porting:\n";
 	const Vector<String> original_lines = source.split("\n");
@@ -9668,20 +9884,34 @@ bool UnityScriptConverter::is_valid_gdscript(const String &p_code, String *r_err
 		}
 		// GDScript's static validator cannot always resolve inner classes
 		// because it tries to fetch an analyzer cache for an empty path.
-		// Confirm those internal failures with a real in-memory parse before
-		// rejecting code that is otherwise valid.
-		if (!errors.is_empty() && errors.front()->get().message.contains("cache for script")) {
-#ifdef MODULE_GDSCRIPT_ENABLED
+		// A previous in-memory validation can leave a stale parser for that
+		// path, which makes the validator report a parser bug for a class
+		// that actually belongs to another script. Confirm those internal
+		// failures with a real in-memory parse before rejecting the code.
+		bool internal_failure = false;
+		for (const ScriptLanguage::ScriptError &error : errors) {
+			if (error.message.contains("cache for script") ||
+					error.message.contains("Could not find external parser") ||
+					error.message.contains("Parser bug") ||
+					error.message.contains("Mismatched external parser")) {
+				internal_failure = true;
+				break;
+			}
+		}
+		if (internal_failure) {
 			Ref<GDScript> script;
 			script.instantiate();
 			script->set_source_code(p_code);
-			if (script->reload(true) == OK) {
+			const Error reload_error = script->reload(true);
+			// Never leave the empty-path parser/script cache pointing at the
+			// script that was just validated.
+			GDScriptCache::remove_script("");
+			if (reload_error == OK) {
 				if (r_error) {
 					*r_error = String();
 				}
 				return true;
 			}
-#endif
 		}
 		if (r_error) {
 			if (!errors.is_empty()) {
