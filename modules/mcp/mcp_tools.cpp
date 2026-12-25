@@ -723,6 +723,10 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		Node *new_parent = (target_path == "." || target_path.is_empty()) ? root : root->get_node_or_null(target_path);
 		if (!node || !new_parent || node == root) {
 			result.set_error("Node not found or root");
+		} else if (node == new_parent || node->is_ancestor_of(new_parent)) {
+			// Node::add_child returns void, so a cyclic reparent gives the
+			// caller no failure signal; reject it before detaching the node.
+			result.set_error("Cannot reparent a node onto itself or into its own subtree");
 		} else if (_is_inherited_node(node, root)) {
 			// A base-provided node's place in the tree is defined by its base
 			// scene; moving it cannot be expressed as an override.
