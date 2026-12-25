@@ -636,6 +636,9 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 					}
 					parent->add_child(instance);
 					instance->set_owner(root);
+					// If the parent lives inside an instantiated sub-scene, mark its
+					// instance roots editable so the new instance survives the re-pack.
+					_mark_instance_roots_editable(parent, root);
 					should_save = true;
 					result.add_text("Instanced '" + instance_path + "'");
 				}
@@ -703,6 +706,10 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 					if (err != OK) {
 						result.set_error("Failed to connect signal '" + sig + "': " + itos(err));
 					} else {
+						// The connection is packed from the source node; if the source
+						// lives inside an instantiated sub-scene, mark its instance roots
+						// editable so the connection survives the re-pack.
+						_mark_instance_roots_editable(source, root);
 						should_save = true;
 						result.add_text("Connected signal '" + sig + "' to '" + method + "'");
 					}
@@ -724,6 +731,9 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 			node->get_parent()->remove_child(node);
 			new_parent->add_child(node);
 			node->set_owner(root);
+			// If the new parent lives inside an instantiated sub-scene, mark its
+			// instance roots editable so the moved node survives the re-pack.
+			_mark_instance_roots_editable(new_parent, root);
 			should_save = true;
 			result.add_text("Reparented");
 		}
