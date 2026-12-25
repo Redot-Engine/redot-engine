@@ -127,6 +127,28 @@ void _copy_assets(Ref<UnityProject> p_project, const String &p_target, Ref<Proje
 	}
 }
 
+static String _finalize_script_code(UnityScriptConverter::Result &r_converted, bool p_require_node, const String &p_source_path, const String &p_output_path, Ref<ProjectImportReport> p_report) {
+	(void)UnityScriptConverter::sanitize(r_converted, p_require_node);
+	String error;
+	if (UnityScriptConverter::is_valid_gdscript(r_converted.code, &error)) {
+		return r_converted.code;
+	}
+	const String first_error = error;
+	String stub = UnityScriptConverter::make_stub(r_converted);
+	String stub_error;
+	if (!UnityScriptConverter::is_valid_gdscript(stub, &stub_error)) {
+		String base = r_converted.base_type.is_empty() ? String("Node3D") : r_converted.base_type;
+		if (!ClassDB::class_exists(base)) {
+			base = "Node3D";
+		}
+		stub = vformat("# Auto-converted from Unity C# by the Redot Unity importer.\nextends %s\n\nfunc _ready():\n\tpass\n", base);
+	}
+	if (p_report.is_valid()) {
+		p_report->warning(vformat("Converted script '%s' did not compile (%s); a compiling stub was written instead. Port the original C# logic manually.", p_output_path.get_file(), first_error), p_source_path);
+	}
+	return stub;
+}
+
 void _convert_scripts(Ref<UnityProject> p_project, const String &p_scripts_dir, Ref<ProjectImportReport> p_report) {
 	const HashMap<String, UnityProject::AssetInfo> &assets = p_project->get_assets();
 	for (const KeyValue<String, UnityProject::AssetInfo> &entry : assets) {
@@ -141,9 +163,10 @@ void _convert_scripts(Ref<UnityProject> p_project, const String &p_scripts_dir, 
 			continue;
 		}
 		UnityScriptConverter::Result converted = UnityScriptConverter::convert(source, asset.absolute_path.get_file().get_basename());
-		(void)UnityScriptConverter::sanitize(converted, false);
 		const String file_name = vformat("%s_%s.gd", converted.class_name, entry.key.substr(0, MIN(8, entry.key.length())));
-		if (ProjectImportUtils::write_text(p_scripts_dir.path_join(file_name), converted.code) == OK) {
+		const String script_path = p_scripts_dir.path_join(file_name);
+		const String script_code = _finalize_script_code(converted, false, asset.absolute_path, script_path, p_report);
+		if (ProjectImportUtils::write_text(script_path, script_code) == OK) {
 			p_report->add_converted();
 			for (const String &warning : converted.warnings) {
 				p_report->warning(warning, asset.absolute_path);
@@ -233,11 +256,11 @@ bool _convert_scriptable_object_file(Ref<UnityProject> p_project, const String &
 		return false;
 	}
 	UnityScriptConverter::Result converted = UnityScriptConverter::convert(source, script_asset.absolute_path.get_file().get_basename());
-	(void)UnityScriptConverter::sanitize(converted, false);
 	const String file_name = vformat("%s_%s.gd", converted.class_name, script_guid.substr(0, MIN(8, script_guid.length())));
 	const String script_path = p_scripts_dir.path_join(file_name);
+	const String script_code = _finalize_script_code(converted, false, script_asset.absolute_path, script_path, p_report);
 	if (!FileAccess::exists(script_path)) {
-		(void)ProjectImportUtils::write_text(script_path, converted.code);
+		(void)ProjectImportUtils::write_text(script_path, script_code);
 	}
 	const String script_res_path = p_scripts_res_dir.path_join(file_name);
 	Ref<GDScript> script;
@@ -246,7 +269,7 @@ bool _convert_scriptable_object_file(Ref<UnityProject> p_project, const String &
 	} else {
 		script.instantiate();
 		script->set_path(script_res_path);
-		script->set_source_code(converted.code);
+		script->set_source_code(script_code);
 		if (script->reload(true) != OK) {
 			p_report->warning(vformat("ScriptableObject script '%s' did not compile; the asset was skipped.", script_res_path), p_asset_path);
 			return false;
@@ -1485,10 +1508,11 @@ Error UnityImporter::convert_file(const String &p_path, const String &p_output_d
 		const String source_code = FileAccess::get_file_as_string(source, &read_error);
 		if (read_error == OK) {
 			UnityScriptConverter::Result converted = UnityScriptConverter::convert(source_code, asset_name);
-			(void)UnityScriptConverter::sanitize(converted, false);
 			ProjectImportUtils::ensure_dir(scripts_dir);
 			const String script_name = converted.class_name.is_empty() ? safe_name : converted.class_name.validate_filename();
-			result = ProjectImportUtils::write_text(scripts_dir.path_join(script_name + ".gd"), converted.code);
+			const String script_path = scripts_dir.path_join(script_name + ".gd");
+			const String script_code = _finalize_script_code(converted, false, source, script_path, Ref<ProjectImportReport>());
+			result = ProjectImportUtils::write_text(script_path, script_code);
 		} else {
 			result = read_error;
 		}

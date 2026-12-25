@@ -449,7 +449,7 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 	// unknown base classes become Node3D and `class_name` is dropped to avoid
 	// global name collisions between imported projects.
 	const String base_type = UnityScriptConverter::sanitize(converted, true);
-	const String code = converted.code;
+	String code = converted.code;
 	r_base_type = base_type;
 
 	Ref<GDScript> script;
@@ -466,6 +466,20 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 	}
 
 	if (script.is_null()) {
+		// Validate before writing so unsupported C# constructs fall back to a
+		// compiling stub without printing parser errors to the console.
+		String validation_error;
+		if (!UnityScriptConverter::is_valid_gdscript(code, &validation_error)) {
+			String stub = UnityScriptConverter::make_stub(converted);
+			String stub_error;
+			if (!UnityScriptConverter::is_valid_gdscript(stub, &stub_error)) {
+				stub = vformat("# Auto-converted from Unity C# by the Redot Unity importer.\nextends %s\n\nfunc _ready():\n\tpass\n", base_type);
+				ctx.warn(vformat("Converted script '%s' did not compile (%s) and its stub was invalid (%s); wrote a minimal placeholder for '%s'. Port it manually.", res_path, validation_error, stub_error, path), path);
+			} else {
+				ctx.warn(vformat("Converted script '%s' did not compile (%s); a stub with the original fields was used. Port '%s' manually.", res_path, validation_error, path), path);
+			}
+			code = stub;
+		}
 		if (ProjectImportUtils::write_text(absolute, code) != OK) {
 			ctx.warn(vformat("Could not write converted script for '%s'.", path), path);
 			return Ref<GDScript>();
