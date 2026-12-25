@@ -1194,7 +1194,12 @@ MCPTools::ToolResult MCPTools::tool_project_config(const Dictionary &p_args) {
 			result.set_error("Missing setting (input action name)");
 			return result;
 		}
-		Dictionary value = p_args.get("value", Dictionary());
+		Variant value_var = p_args.get("value", Dictionary());
+		if (value_var.get_type() != Variant::DICTIONARY) {
+			result.set_error("Input action value must be a dictionary");
+			return result;
+		}
+		Dictionary value = value_var;
 		float deadzone = (float)(double)value.get("deadzone", 0.5);
 
 		Dictionary action_dict;
