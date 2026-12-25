@@ -61,6 +61,8 @@
 #include "spaces/jolt_physics_direct_space_state_3d.h"
 #include "spaces/jolt_space_3d.h"
 
+#include "core/variant/typed_array.h"
+
 JoltPhysicsServer3D::JoltPhysicsServer3D(bool p_on_separate_thread) :
 		on_separate_thread(p_on_separate_thread) {
 	singleton = this;
@@ -762,6 +764,13 @@ void JoltPhysicsServer3D::body_set_state(RID p_body, BodyState p_state, const Va
 	ERR_FAIL_NULL(body);
 
 	body->set_state(p_state, p_value);
+}
+
+void JoltPhysicsServer3D::body_teleport(RID p_body, const Transform3D &p_transform) {
+	JoltBody3D *body = body_owner.get_or_null(p_body);
+	ERR_FAIL_NULL(body);
+
+	body->teleport(p_transform);
 }
 
 Variant JoltPhysicsServer3D::body_get_state(RID p_body, BodyState p_state) const {
@@ -1632,6 +1641,74 @@ void JoltPhysicsServer3D::step(real_t p_step) {
 		active_space->step((float)p_step);
 
 		job_system->post_step();
+	}
+}
+
+void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArray<RID> &p_bodies) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND(p_delta <= 0);
+	ERR_FAIL_COND_MSG(space->is_stepping() || flushing_queries, "Can't step a space while it is being stepped or its queries are being flushed.");
+	if (!active) {
+		return;
+	}
+
+	HashSet<const JoltBody3D *> simulated;
+	for (int i = 0; i < p_bodies.size(); i++) {
+		const JoltBody3D *body = body_owner.get_or_null(p_bodies[i]);
+		ERR_CONTINUE_MSG(!body || body->get_space() != space, "Bodies to simulate must belong to the stepped space.");
+		simulated.insert(body);
+	}
+	if (!p_bodies.is_empty() && simulated.is_empty()) {
+		return;
+	}
+
+	struct SavedBody {
+		JoltBody3D *body = nullptr;
+		JoltBody3D::StepSnapshot snapshot;
+	};
+	LocalVector<SavedBody> saved;
+	if (!simulated.is_empty()) {
+		// Bodies still waiting to be added would be seen as sleeping.
+		space->flush_pending_objects();
+		JPH::BodyIDVector ids;
+		space->get_physics_system().GetBodies(ids);
+		for (const JPH::BodyID &id : ids) {
+			JoltBody3D *body = space->try_get_body(id);
+			if (body == nullptr || body->is_static() || simulated.has(body)) {
+				continue;
+			}
+			SavedBody entry;
+			entry.body = body;
+			body->save_step_snapshot(entry.snapshot);
+			saved.push_back(entry);
+		}
+	}
+
+	job_system->pre_step();
+	space->step((float)p_delta);
+	job_system->post_step();
+
+	// Bodies that were not simulated only acted as obstacles.
+	// Callbacks they had pending from a regular step are left for the regular flush.
+	LocalVector<RID> pending_queries;
+	for (const SavedBody &E : saved) {
+		E.body->restore_step_snapshot(E.snapshot);
+		if (E.snapshot.query_pending) {
+			E.body->cancel_call_queries();
+			pending_queries.push_back(E.body->get_rid());
+		}
+	}
+
+	flushing_queries = true;
+	space->call_queries();
+	flushing_queries = false;
+
+	for (const RID &rid : pending_queries) {
+		JoltBody3D *body = body_owner.get_or_null(rid);
+		if (body != nullptr && body->get_space() == space) {
+			body->queue_call_queries();
+		}
 	}
 }
 

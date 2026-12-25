@@ -65,6 +65,8 @@ private:
 	struct RPCConfigCache {
 		HashMap<uint16_t, RPCConfig> configs;
 		HashMap<StringName, uint16_t> ids;
+		uint32_t node_version = 0;
+		ObjectID script;
 	};
 
 	struct SortRPCConfig {
@@ -94,17 +96,18 @@ private:
 	HashMap<ObjectID, RPCConfigCache> rpc_cache;
 
 #ifdef DEBUG_ENABLED
-	_FORCE_INLINE_ void _profile_node_data(const String &p_what, ObjectID p_id, int p_size);
+	_FORCE_INLINE_ void _profile_node_data(const char *p_what, ObjectID p_id, int p_size);
 #endif
 
 protected:
 	void _process_rpc(Node *p_node, const uint16_t p_rpc_method_id, int p_from, const uint8_t *p_packet, int p_packet_len, int p_offset);
 
-	void _send_rpc(Node *p_from, int p_to, uint16_t p_rpc_id, const RPCConfig &p_config, const StringName &p_name, const Variant **p_arg, int p_argcount);
+	Error _send_rpc(Node *p_from, int p_to, uint16_t p_rpc_id, const RPCConfig &p_config, const StringName &p_name, const Variant **p_arg, int p_argcount);
 	Node *_process_get_node(int p_from, const uint8_t *p_packet, uint32_t p_node_target, int p_packet_len);
 
 	void _parse_rpc_config(const Variant &p_config, bool p_for_node, RPCConfigCache &r_cache);
 	const RPCConfigCache &_get_node_config(const Node *p_node);
+	void _node_exited(ObjectID p_oid) { rpc_cache.erase(p_oid); }
 
 public:
 	Error rpcp(Object *p_obj, int p_peer_id, const StringName &p_method, const Variant **p_arg, int p_argcount);

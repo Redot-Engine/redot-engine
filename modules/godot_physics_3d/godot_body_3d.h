@@ -158,6 +158,24 @@ class GodotBody3D : public GodotCollisionObject3D {
 	friend class GodotPhysicsDirectBodyState3D; /// I give up, too many functions to expose
 
 public:
+	_FORCE_INLINE_ bool is_state_query_pending() const { return direct_state_query_list.in_list(); }
+	void cancel_state_query();
+	void queue_state_query();
+
+	// What a step consumes, so a body can be put back after a step it was not part of.
+	struct StepSnapshot {
+		Transform3D transform;
+		Transform3D new_transform;
+		Vector3 linear_velocity;
+		Vector3 angular_velocity = Vector3();
+		Vector3 applied_force;
+		Vector3 applied_torque = Vector3();
+		real_t still_time = 0.0;
+		bool active = false;
+		bool query_pending = false;
+	};
+	void save_step_snapshot(StepSnapshot &r_snapshot) const;
+	void restore_step_snapshot(const StepSnapshot &p_snapshot);
 	void set_state_sync_callback(const Callable &p_callable);
 	void set_force_integration_callback(const Callable &p_callable, const Variant &p_udata = Variant());
 
@@ -305,6 +323,7 @@ public:
 	PhysicsServer3D::BodyMode get_mode() const;
 
 	void set_state(PhysicsServer3D::BodyState p_state, const Variant &p_variant);
+	void teleport(const Transform3D &p_transform);
 	Variant get_state(PhysicsServer3D::BodyState p_state) const;
 
 	_FORCE_INLINE_ void set_continuous_collision_detection(bool p_enable) { continuous_cd = p_enable; }

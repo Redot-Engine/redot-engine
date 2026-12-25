@@ -38,6 +38,8 @@
 
 #include "multiplayer_spawner.h"
 
+#include "core/os/os.h"
+
 #include "scene/main/multiplayer_api.h"
 
 #ifdef TOOLS_ENABLED
@@ -182,6 +184,16 @@ void MultiplayerSpawner::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_spawn_function", "spawn_function"), &MultiplayerSpawner::set_spawn_function);
 	ADD_PROPERTY(PropertyInfo(Variant::CALLABLE, "spawn_function", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NONE), "set_spawn_function", "get_spawn_function");
 
+	ClassDB::bind_method(D_METHOD("spawn_predicted", "data"), &MultiplayerSpawner::spawn_predicted, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("spawn_predicted_for", "peer", "key", "data"), &MultiplayerSpawner::spawn_predicted_for, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("get_predicted_node", "key"), &MultiplayerSpawner::get_predicted_node);
+	ClassDB::bind_method(D_METHOD("is_predicted", "node"), &MultiplayerSpawner::is_predicted);
+	ClassDB::bind_method(D_METHOD("set_prediction_timeout", "seconds"), &MultiplayerSpawner::set_prediction_timeout);
+	ClassDB::bind_method(D_METHOD("get_prediction_timeout"), &MultiplayerSpawner::get_prediction_timeout);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "prediction_timeout", PROPERTY_HINT_RANGE, "0.1,10,0.01,or_greater,suffix:s"), "set_prediction_timeout", "get_prediction_timeout");
+
+	ADD_SIGNAL(MethodInfo("predicted_spawn_confirmed", PropertyInfo(Variant::OBJECT, "node", PROPERTY_HINT_RESOURCE_TYPE, "Node")));
+	ADD_SIGNAL(MethodInfo("predicted_spawn_failed", PropertyInfo(Variant::OBJECT, "node", PROPERTY_HINT_RESOURCE_TYPE, "Node")));
 	ADD_SIGNAL(MethodInfo("despawned", PropertyInfo(Variant::OBJECT, "node", PROPERTY_HINT_RESOURCE_TYPE, "Node")));
 	ADD_SIGNAL(MethodInfo("spawned", PropertyInfo(Variant::OBJECT, "node", PROPERTY_HINT_RESOURCE_TYPE, "Node")));
 }
@@ -225,6 +237,10 @@ void MultiplayerSpawner::_notification(int p_what) {
 				get_multiplayer()->object_configuration_remove(node, this);
 			}
 			tracked_nodes.clear();
+		} break;
+
+		case NOTIFICATION_INTERNAL_PROCESS: {
+			_expire_predictions(OS::get_singleton()->get_ticks_usec());
 		} break;
 	}
 }
@@ -336,5 +352,118 @@ Node *MultiplayerSpawner::spawn(const Variant &p_data) {
 
 	_track(node, p_data);
 	parent->add_child(node, true);
+	return node;
+}
+
+Node *MultiplayerSpawner::spawn_predicted_for(int p_peer, int p_key, const Variant &p_data) {
+	ERR_FAIL_COND_V_MSG(p_key <= 0, nullptr, "Invalid prediction key.");
+	ERR_FAIL_COND_V(!is_inside_tree() || !get_multiplayer()->has_multiplayer_peer() || !is_multiplayer_authority(), nullptr);
+	ERR_FAIL_COND_V_MSG(spawn_limit && spawn_limit <= tracked_nodes.size(), nullptr, "Spawn limit reached!");
+	ERR_FAIL_COND_V_MSG(!spawn_function.is_valid(), nullptr, "Custom spawn requires the 'spawn_function' property to be a valid callable.");
+	Node *parent = get_spawn_node();
+	ERR_FAIL_NULL_V_MSG(parent, nullptr, "Cannot find spawn node.");
+	Node *node = instantiate_custom(p_data);
+	ERR_FAIL_NULL_V_MSG(node, nullptr, "The 'spawn_function' callable must return a valid node.");
+	_track(node, p_data);
+	SpawnInfo &info = tracked_nodes[node->get_instance_id()];
+	info.predicted_peer = p_peer;
+	info.prediction_key = uint32_t(p_key);
+	parent->add_child(node, true);
+	return node;
+}
+
+int MultiplayerSpawner::spawn_predicted(const Variant &p_data) {
+	ERR_FAIL_COND_V(!is_inside_tree() || !get_multiplayer()->has_multiplayer_peer(), 0);
+	ERR_FAIL_COND_V_MSG(is_multiplayer_authority(), 0, "The authority spawns directly, use 'spawn' instead.");
+	ERR_FAIL_COND_V_MSG(!spawn_function.is_valid(), 0, "Predicted spawns require a valid 'spawn_function'.");
+	ERR_FAIL_COND_V_MSG(spawn_limit && spawn_limit <= predicted_spawns.size(), 0, "Spawn limit reached!");
+	Node *parent = get_spawn_node();
+	ERR_FAIL_NULL_V_MSG(parent, 0, "Cannot find spawn node.");
+	Node *node = instantiate_custom(p_data);
+	ERR_FAIL_NULL_V_MSG(node, 0, "The 'spawn_function' callable must return a valid node.");
+	last_prediction_key = last_prediction_key >= 0x7FFFFFFF ? 1 : last_prediction_key + 1;
+	const uint32_t key = last_prediction_key;
+	predicted_spawns[key] = { node->get_instance_id(), OS::get_singleton()->get_ticks_usec() };
+	set_process_internal(true);
+	// Authority spawns use readable names, so this cannot collide with them.
+	node->set_name("@Predicted@" + itos(key));
+	parent->add_child(node);
+	return int(key);
+}
+
+Node *MultiplayerSpawner::get_predicted_node(int p_key) const {
+	const PredictedSpawn *ps = predicted_spawns.getptr(uint32_t(p_key));
+	return ps ? ObjectDB::get_instance<Node>(ps->node) : nullptr;
+}
+
+bool MultiplayerSpawner::is_predicted(const Node *p_node) const {
+	ERR_FAIL_NULL_V(p_node, false);
+	for (const KeyValue<uint32_t, PredictedSpawn> &E : predicted_spawns) {
+		if (E.value.node == p_node->get_instance_id()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void MultiplayerSpawner::set_prediction_timeout(double p_seconds) {
+	ERR_FAIL_COND_MSG(!(p_seconds > 0) || p_seconds > 3600.0, "Prediction timeout must be greater than 0 and at most 3600 seconds.");
+	prediction_timeout = p_seconds;
+}
+
+void MultiplayerSpawner::_expire_predictions(uint64_t p_usec) {
+	const uint64_t timeout = uint64_t(prediction_timeout * 1000000.0);
+	LocalVector<uint32_t> expired;
+	for (const KeyValue<uint32_t, PredictedSpawn> &E : predicted_spawns) {
+		if (p_usec - E.value.usec >= timeout || !ObjectDB::get_instance(E.value.node)) {
+			expired.push_back(E.key);
+		}
+	}
+	for (uint32_t key : expired) {
+		const PredictedSpawn *ps = predicted_spawns.getptr(key);
+		if (!ps) {
+			continue;
+		}
+		const ObjectID node_id = ps->node;
+		predicted_spawns.erase(key);
+		Node *node = ObjectDB::get_instance<Node>(node_id);
+		if (node) {
+			emit_signal(SNAME("predicted_spawn_failed"), node);
+			node = ObjectDB::get_instance<Node>(node_id);
+			if (node) {
+				node->queue_free();
+			}
+		}
+	}
+	if (predicted_spawns.is_empty()) {
+		set_process_internal(false);
+	}
+}
+
+bool MultiplayerSpawner::get_spawn_prediction(const ObjectID &p_id, int &r_peer, uint32_t &r_key) const {
+	const SpawnInfo *info = tracked_nodes.getptr(p_id);
+	if (!info || !info->prediction_key) {
+		return false;
+	}
+	r_peer = info->predicted_peer;
+	r_key = info->prediction_key;
+	return true;
+}
+
+void MultiplayerSpawner::clear_spawn_prediction(const ObjectID &p_id) {
+	SpawnInfo *info = tracked_nodes.getptr(p_id);
+	if (info) {
+		info->predicted_peer = 0;
+		info->prediction_key = 0;
+	}
+}
+
+Node *MultiplayerSpawner::take_predicted_node(uint32_t p_key) {
+	const PredictedSpawn *ps = predicted_spawns.getptr(p_key);
+	if (!ps) {
+		return nullptr;
+	}
+	Node *node = ObjectDB::get_instance<Node>(ps->node);
+	predicted_spawns.erase(p_key);
 	return node;
 }

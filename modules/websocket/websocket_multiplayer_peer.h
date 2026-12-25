@@ -74,6 +74,8 @@ protected:
 	};
 
 	uint64_t handshake_timeout = 3000;
+	int max_peers = 1024;
+	int max_pending_handshakes = 64;
 	Ref<WebSocketPeer> peer_config;
 	HashMap<int, PendingPeer> pending_peers;
 	Ref<TCPServer> tcp_server;
@@ -128,6 +130,9 @@ public:
 	void set_supported_protocols(const Vector<String> &p_protocols);
 	Vector<String> get_supported_protocols() const;
 
+	void set_allowed_origins(const Vector<String> &p_origins);
+	Vector<String> get_allowed_origins() const;
+
 	void set_handshake_headers(const Vector<String> &p_headers);
 	Vector<String> get_handshake_headers() const;
 
@@ -139,6 +144,10 @@ public:
 
 	float get_handshake_timeout() const;
 	void set_handshake_timeout(float p_timeout);
+	void set_max_peers(int p_max);
+	int get_max_peers() const { return max_peers; }
+	void set_max_pending_handshakes(int p_max);
+	int get_max_pending_handshakes() const { return max_pending_handshakes; }
 
 	IPAddress get_peer_address(int p_peer_id) const;
 	int get_peer_port(int p_peer_id) const;

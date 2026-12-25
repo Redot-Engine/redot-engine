@@ -45,8 +45,13 @@
 #include "core/variant/typed_array.h"
 
 void ENetConnection::broadcast(enet_uint8 p_channel, ENetPacket *p_packet) {
-	ERR_FAIL_NULL_MSG(host, "The ENetConnection instance isn't currently active.");
-	ERR_FAIL_COND_MSG(p_channel >= host->channelLimit, vformat("Unable to send packet on channel %d, max channels: %d", p_channel, (int)host->channelLimit));
+	if (!host || p_channel >= host->channelLimit) {
+		if (p_packet->referenceCount == 0) {
+			enet_packet_destroy(p_packet);
+		}
+		ERR_FAIL_NULL_MSG(host, "The ENetConnection instance isn't currently active.");
+		ERR_FAIL_MSG(vformat("Unable to send packet on channel %d, max channels: %d", p_channel, (int)host->channelLimit));
+	}
 	enet_host_broadcast(host, p_channel, p_packet);
 }
 
@@ -158,6 +163,7 @@ ENetConnection::EventType ENetConnection::_parse_event(const ENetEvent &p_event,
 				r_event.packet = p_event.packet;
 				return EVENT_RECEIVE;
 			}
+			enet_packet_destroy(p_event.packet);
 			return EVENT_ERROR;
 		} break;
 		case ENET_EVENT_TYPE_NONE:
@@ -176,10 +182,11 @@ ENetConnection::EventType ENetConnection::service(int p_timeout, Event &r_event)
 	/// enet_peer_disconnect*) do not trigger DISCONNECTED events.
 	List<Ref<ENetPacketPeer>>::Element *E = peers.front();
 	while (E) {
+		List<Ref<ENetPacketPeer>>::Element *N = E->next();
 		if (!E->get()->is_active()) {
-			peers.erase(E->get());
+			E->erase();
 		}
-		E = E->next();
+		E = N;
 	}
 
 	ENetEvent event;
@@ -310,6 +317,81 @@ Error ENetConnection::dtls_client_setup(const String &p_hostname, const Ref<TLSO
 #endif
 }
 
+// A connection request from the address of a live peer means that peer's socket is gone and the
+// address was reused. Its traffic would otherwise reach the new connection, since data packets only
+// carry a 2-bit session ID, so drop it before the new connection is set up.
+void ENetConnection::set_replace_stale_peers(bool p_enabled) {
+	ERR_FAIL_NULL_MSG(host, "The ENetConnection instance isn't currently active.");
+	host->intercept = p_enabled ? &ENetConnection::_intercept : nullptr;
+}
+
+int ENetConnection::_intercept(ENetHost *p_host, ENetEvent *p_event) {
+	const size_t min_header = offsetof(ENetProtocolHeader, sentTime);
+	if (p_host->receivedDataLength < min_header) {
+		return 0;
+	}
+	const ENetProtocolHeader *header = (const ENetProtocolHeader *)p_host->receivedData;
+	const enet_uint16 header_peer = ENET_NET_TO_HOST_16(header->peerID);
+	const enet_uint16 flags = header_peer & ENET_PROTOCOL_HEADER_FLAG_MASK;
+	if ((header_peer & ~(ENET_PROTOCOL_HEADER_FLAG_MASK | ENET_PROTOCOL_HEADER_SESSION_MASK)) != ENET_PROTOCOL_MAXIMUM_PEER_ID) {
+		return 0;
+	}
+	size_t header_size = (flags & ENET_PROTOCOL_HEADER_FLAG_SENT_TIME) ? sizeof(ENetProtocolHeader) : min_header;
+	if (p_host->checksum != nullptr) {
+		header_size += sizeof(enet_uint32);
+	}
+	if (p_host->receivedDataLength < header_size) {
+		return 0;
+	}
+	const enet_uint8 *commands = p_host->receivedData + header_size;
+	size_t commands_size = p_host->receivedDataLength - header_size;
+	enet_uint8 decompressed[ENET_PROTOCOL_MAXIMUM_MTU];
+	if (flags & ENET_PROTOCOL_HEADER_FLAG_COMPRESSED) {
+		if (p_host->compressor.context == nullptr || p_host->compressor.decompress == nullptr) {
+			return 0;
+		}
+		commands_size = p_host->compressor.decompress(p_host->compressor.context, commands, commands_size, decompressed, sizeof(decompressed));
+		if (commands_size == 0 || commands_size > sizeof(decompressed)) {
+			return 0;
+		}
+		commands = decompressed;
+	}
+	if (commands_size < sizeof(ENetProtocolConnect)) {
+		return 0;
+	}
+	ENetProtocolConnect connect;
+	memcpy(&connect, commands, sizeof(connect));
+	if ((connect.header.command & ENET_PROTOCOL_COMMAND_MASK) != ENET_PROTOCOL_COMMAND_CONNECT) {
+		return 0;
+	}
+	const enet_uint32 channel_count = ENET_NET_TO_HOST_32(connect.channelCount);
+	if (channel_count < ENET_PROTOCOL_MINIMUM_CHANNEL_COUNT || channel_count > ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT) {
+		return 0; // ENet rejects it.
+	}
+	for (ENetPeer *peer = p_host->peers; peer < &p_host->peers[p_host->peerCount]; ++peer) {
+		if (peer->state == ENET_PEER_STATE_DISCONNECTED || peer->state == ENET_PEER_STATE_CONNECTING) {
+			continue;
+		}
+#ifdef GODOT_ENET
+		const bool same_host = enet_host_equal(peer->address.host, p_host->receivedAddress.host);
+#else
+		const bool same_host = peer->address.host == p_host->receivedAddress.host;
+#endif
+		if (!same_host || peer->address.port != p_host->receivedAddress.port) {
+			continue;
+		}
+		if (peer->connectID == connect.connectID) {
+			continue; // Retransmitted request of the same connection.
+		}
+		ENetPacketPeer *pp = (ENetPacketPeer *)peer->data;
+		enet_peer_reset(peer);
+		if (pp) {
+			pp->_on_disconnect();
+		}
+	}
+	return 0;
+}
+
 Error ENetConnection::_create(ENetAddress *p_address, int p_max_peers, int p_max_channels, int p_in_bandwidth, int p_out_bandwidth) {
 	ERR_FAIL_COND_V_MSG(host != nullptr, ERR_ALREADY_IN_USE, "The ENetConnection instance is already active.");
 	ERR_FAIL_COND_V_MSG(p_max_peers < 1 || p_max_peers > 4095, ERR_INVALID_PARAMETER, "The number of clients must be set between 1 and 4095 (inclusive).");
@@ -324,6 +406,12 @@ Error ENetConnection::_create(ENetAddress *p_address, int p_max_peers, int p_max
 			p_out_bandwidth /* limit outgoing bandwidth if > 0 */);
 
 	ERR_FAIL_NULL_V_MSG(host, ERR_CANT_CREATE, "Couldn't create an ENet host.");
+	// Servers receive from every peer between two polls, so scale the socket buffers with the peer count.
+	const int buffer_size = CLAMP(p_max_peers * 8192, ENET_HOST_RECEIVE_BUFFER_SIZE, 8 * 1024 * 1024);
+	if (buffer_size > ENET_HOST_RECEIVE_BUFFER_SIZE) {
+		enet_socket_set_option(host->socket, ENET_SOCKOPT_RCVBUF, buffer_size);
+		enet_socket_set_option(host->socket, ENET_SOCKOPT_SNDBUF, buffer_size);
+	}
 	return OK;
 }
 

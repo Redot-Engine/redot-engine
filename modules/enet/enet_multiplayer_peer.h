@@ -54,6 +54,9 @@ private:
 		SYSMSG_REMOVE_PEER
 	};
 
+	static constexpr int MAX_SERVICE_PASSES = 16;
+	static constexpr uint32_t ENET_RECEIVE_BATCH = 256; // Datagrams read per enet_host_service() call.
+
 	enum {
 		SYSCH_RELIABLE = 0,
 		SYSCH_UNRELIABLE = 1,
@@ -93,9 +96,14 @@ private:
 	void _pop_current_packet();
 	void _disconnect_inactive_peers();
 	void _destroy_unused(ENetPacket *p_packet);
+	void _queue_flush(int p_host);
+	void _flush_pending();
 	_FORCE_INLINE_ bool _is_active() const { return active_mode != MODE_NONE; }
 
 	IPAddress bind_ip;
+
+	HashSet<int> pending_flush_hosts;
+	bool flush_queued = false;
 
 protected:
 	static void _bind_methods();

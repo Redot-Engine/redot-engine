@@ -90,6 +90,7 @@ private:
 	List<Ref<ENetPacketPeer>> peers;
 
 	EventType _parse_event(const ENetEvent &p_event, Event &r_event);
+	static int _intercept(ENetHost *p_host, ENetEvent *p_event);
 	Error _create(ENetAddress *p_address, int p_max_peers, int p_max_channels, int p_in_bandwidth, int p_out_bandwidth);
 	Array _service(int p_timeout = 0);
 	Array _check_events();
@@ -125,6 +126,9 @@ public:
 	EventType service(int p_timeout, Event &r_event);
 	int check_events(EventType &r_type, Event &r_event);
 	void flush();
+	// Resets a live peer when its address sends a new connection request, for servers.
+	void set_replace_stale_peers(bool p_enabled);
+	uint32_t get_received_datagram_count() const { return host ? host->totalReceivedPackets : 0; }
 	void bandwidth_limit(int p_in_bandwidth = 0, int p_out_bandwidth = 0);
 	void channel_limit(int p_max_channels);
 	void bandwidth_throttle();

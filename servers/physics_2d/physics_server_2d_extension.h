@@ -242,6 +242,13 @@ public:
 	EXBIND2(space_set_active, RID, bool)
 	EXBIND1RC(bool, space_is_active, RID)
 
+	GDVIRTUAL3(_space_step, RID, real_t, const TypedArray<RID> &)
+	virtual void space_step(RID p_space, real_t p_delta, const TypedArray<RID> &p_bodies) override {
+		if (!GDVIRTUAL_CALL(_space_step, p_space, p_delta, p_bodies)) {
+			ERR_FAIL_MSG("This physics server doesn't support stepping a single space.");
+		}
+	}
+
 	EXBIND3(space_set_param, RID, SpaceParameter, real_t)
 	EXBIND2RC(real_t, space_get_param, RID, SpaceParameter)
 

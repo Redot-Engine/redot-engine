@@ -281,6 +281,7 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_SET_INDEXED_VALIDATED,                  \
 		&&OPCODE_GET_KEYED,                              \
 		&&OPCODE_GET_KEYED_VALIDATED,                    \
+		&&OPCODE_GET_STRUCT_FIELD,                       \
 		&&OPCODE_GET_INDEXED_VALIDATED,                  \
 		&&OPCODE_SET_NAMED,                              \
 		&&OPCODE_SET_NAMED_VALIDATED,                    \
@@ -608,6 +609,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				continue;
 			}
 			if (!argument_types[i].is_type(*p_args[i], true)) {
+				for (int j = 0; j < i; j++) {
+					stack[j + FIXED_ADDRESSES_MAX].~Variant();
+				}
 				r_err.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
 				r_err.argument = i;
 				r_err.expected = argument_types[i].builtin_type;
@@ -628,6 +632,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					Variant variant;
 					Variant::construct(argument_types[i].builtin_type, variant, &p_args[i], 1, r_err);
 					if (unlikely(r_err.error)) {
+						for (int j = 0; j < i; j++) {
+							stack[j + FIXED_ADDRESSES_MAX].~Variant();
+						}
 						r_err.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
 						r_err.argument = i;
 						r_err.expected = argument_types[i].builtin_type;
@@ -1171,6 +1178,30 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				*dst = ret;
 #endif
 				ip += 4;
+			}
+			DISPATCH_OPCODE;
+
+			OPCODE(OPCODE_GET_STRUCT_FIELD) {
+				CHECK_SPACE(6);
+
+				GET_VARIANT_PTR(src, 0);
+				GET_VARIANT_PTR(dst, 1);
+				GET_VARIANT_PTR(layout, 2);
+
+				// Fast path when the struct has the layout the code was compiled for;
+				// otherwise fall through to the checked by-name read that follows.
+				if (src->get_type() == Variant::STRUCT) {
+					const Struct *s = VariantInternal::get_struct(src);
+					const StructInfo *info = s->get_info_ptr();
+					if (info != nullptr && info == VariantInternal::get_struct(layout)->get_info_ptr()) {
+						*dst = s->get_member(_code_ptr[ip + 4]);
+						int to = _code_ptr[ip + 5];
+						GD_ERR_BREAK(to < 0 || to > _code_size);
+						ip = to;
+						DISPATCH_OPCODE;
+					}
+				}
+				ip += 6;
 			}
 			DISPATCH_OPCODE;
 

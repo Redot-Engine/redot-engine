@@ -130,7 +130,7 @@ Error MultiplayerAPI::encode_and_compress_variant(const Variant &p_variant, uint
 		} break;
 		default:
 			// Any other case is not yet compressed.
-			Error err = encode_variant(p_variant, r_buffer, r_len, p_allow_object_decoding);
+			Error err = encode_variant(p_variant, r_buffer, r_len, p_allow_object_decoding, Variant::MAX_RECURSION_DEPTH - MAX_NETWORK_VARIANT_DEPTH);
 			if (err != OK) {
 				return err;
 			}
@@ -203,7 +203,7 @@ Error MultiplayerAPI::decode_and_decompress_variant(Variant &r_variant, const ui
 			}
 		} break;
 		default:
-			Error err = decode_variant(r_variant, p_buffer, p_len, r_len, p_allow_object_decoding);
+			Error err = decode_variant(r_variant, p_buffer, p_len, r_len, p_allow_object_decoding, Variant::MAX_RECURSION_DEPTH - MAX_NETWORK_VARIANT_DEPTH);
 			if (err != OK) {
 				return err;
 			}
@@ -235,7 +235,10 @@ Error MultiplayerAPI::encode_and_compress_variants(const Variant **p_variants, i
 			}
 			r_len += pba.size();
 		} else {
-			encode_and_compress_variant(v, p_buffer, size, p_allow_object_decoding);
+			Error err = encode_and_compress_variant(v, p_buffer, size, p_allow_object_decoding);
+			if (err != OK) {
+				return err;
+			}
 			r_len += size;
 		}
 		return OK;
@@ -244,7 +247,10 @@ Error MultiplayerAPI::encode_and_compress_variants(const Variant **p_variants, i
 	// Regular encoding.
 	for (int i = 0; i < p_count; i++) {
 		const Variant &v = *(p_variants[i]);
-		encode_and_compress_variant(v, p_buffer ? p_buffer + r_len : nullptr, size, p_allow_object_decoding);
+		Error err = encode_and_compress_variant(v, p_buffer ? p_buffer + r_len : nullptr, size, p_allow_object_decoding);
+		if (err != OK) {
+			return err;
+		}
 		r_len += size;
 	}
 	return OK;

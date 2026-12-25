@@ -56,6 +56,40 @@ public:
 	enum ReplicationPrecision {
 		PRECISION_FULL,
 		PRECISION_HALF,
+		PRECISION_RANGED,
+	};
+
+	struct QuantizeRange {
+		float min = -1024.0f;
+		float max = 1024.0f;
+		int bits = 16;
+	};
+
+	enum ReplicationInterpolation {
+		INTERPOLATION_NONE,
+		INTERPOLATION_LINEAR,
+		INTERPOLATION_ANGLE,
+	};
+
+	enum ReplicationCondition {
+		CONDITION_NONE,
+		CONDITION_OWNER_ONLY,
+		CONDITION_SKIP_OWNER,
+	};
+
+	enum Audience {
+		AUDIENCE_OWNER,
+		AUDIENCE_OTHERS,
+		AUDIENCE_MAX,
+	};
+
+	struct PropertySet {
+		List<NodePath> props;
+		Vector<int> precisions;
+		Vector<QuantizeRange> ranges;
+		Vector<int> interpolations;
+		bool reduced = false;
+		bool interpolated = false;
 	};
 
 private:
@@ -64,6 +98,9 @@ private:
 		bool spawn = true;
 		ReplicationMode mode = REPLICATION_MODE_ALWAYS;
 		ReplicationPrecision precision = PRECISION_FULL;
+		ReplicationInterpolation interpolation = INTERPOLATION_NONE;
+		ReplicationCondition condition = CONDITION_NONE;
+		QuantizeRange range;
 
 		bool operator==(const ReplicationProperty &p_to) {
 			return name == p_to.name;
@@ -83,7 +120,16 @@ private:
 	Vector<int> spawn_precisions;
 	Vector<int> sync_precisions;
 	Vector<int> watch_precisions;
+	Vector<QuantizeRange> spawn_ranges;
+	Vector<QuantizeRange> sync_ranges;
+	Vector<QuantizeRange> watch_ranges;
+	Vector<int> sync_interpolations;
+	PropertySet spawn_sets[AUDIENCE_MAX];
+	PropertySet sync_sets[AUDIENCE_MAX];
+	uint64_t watch_masks[AUDIENCE_MAX] = {};
+	bool conditional = false;
 	bool dirty = false;
+	bool sync_interpolated = false;
 	bool reduced_precision = false;
 	bool spawn_reduced_precision = false;
 	bool sync_reduced_precision = false;
@@ -123,6 +169,25 @@ public:
 	ReplicationPrecision property_get_precision(const NodePath &p_path);
 	void property_set_precision(const NodePath &p_path, ReplicationPrecision p_precision);
 
+	Vector2 property_get_quantization_range(const NodePath &p_path);
+	void property_set_quantization_range(const NodePath &p_path, const Vector2 &p_range);
+	int property_get_quantization_bits(const NodePath &p_path);
+	void property_set_quantization_bits(const NodePath &p_path, int p_bits);
+
+	ReplicationInterpolation property_get_interpolation(const NodePath &p_path);
+	void property_set_interpolation(const NodePath &p_path, ReplicationInterpolation p_interpolation);
+
+	ReplicationCondition property_get_condition(const NodePath &p_path);
+	void property_set_condition(const NodePath &p_path, ReplicationCondition p_condition);
+
+	bool has_conditions();
+	const PropertySet &get_spawn_set(Audience p_audience);
+	const PropertySet &get_sync_set(Audience p_audience);
+	uint64_t get_watch_mask(Audience p_audience);
+
+	bool is_sync_interpolated();
+	const Vector<int> &get_sync_interpolations();
+
 	bool has_reduced_precision();
 	bool is_spawn_reduced_precision();
 	bool is_sync_reduced_precision();
@@ -136,8 +201,14 @@ public:
 	const Vector<int> &get_sync_precisions();
 	const Vector<int> &get_watch_precisions();
 
+	const Vector<QuantizeRange> &get_spawn_ranges();
+	const Vector<QuantizeRange> &get_sync_ranges();
+	const Vector<QuantizeRange> &get_watch_ranges();
+
 	SceneReplicationConfig() {}
 };
 
 VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationMode);
 VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationPrecision);
+VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationInterpolation);
+VARIANT_ENUM_CAST(SceneReplicationConfig::ReplicationCondition);

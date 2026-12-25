@@ -24,6 +24,13 @@
 				Clears all spawnable scenes. Does not despawn existing instances on remote peers.
 			</description>
 		</method>
+		<method name="get_predicted_node" qualifiers="const">
+			<return type="Node" />
+			<param index="0" name="key" type="int" />
+			<description>
+				Returns the node created by [method spawn_predicted] with the given [param key], or [code]null[/code] once it has been confirmed or has failed.
+			</description>
+		</method>
 		<method name="get_spawnable_scene" qualifiers="const">
 			<return type="String" />
 			<param index="0" name="index" type="int" />
@@ -37,6 +44,13 @@
 				Returns the count of spawnable scene paths.
 			</description>
 		</method>
+		<method name="is_predicted" qualifiers="const">
+			<return type="bool" />
+			<param index="0" name="node" type="Node" />
+			<description>
+				Returns [code]true[/code] if [param node] was created by [method spawn_predicted] and is still waiting for the authority to confirm it.
+			</description>
+		</method>
 		<method name="spawn">
 			<return type="Node" />
 			<param index="0" name="data" type="Variant" default="null" />
@@ -45,14 +59,46 @@
 				[b]Note:[/b] Spawnable scenes are spawned automatically. [method spawn] is only needed for custom spawns.
 			</description>
 		</method>
+		<method name="spawn_predicted">
+			<return type="int" />
+			<param index="0" name="data" type="Variant" default="null" />
+			<description>
+				On a peer that is not the multiplayer authority, immediately spawns a node with [member spawn_function] and returns a prediction key, or [code]0[/code] on failure. Send the key to the authority along with the request that makes it spawn, so it can call [method spawn_predicted_for]. When that spawn arrives, this node takes its place instead of a second one being created: it keeps its current state, receives synchronization from then on and [signal predicted_spawn_confirmed] is emitted. If no confirmation arrives within [member prediction_timeout], the node is freed and [signal predicted_spawn_failed] is emitted.
+				[codeblock]
+				# On the client.
+				func shoot():
+					var key = $Spawner.spawn_predicted([position, aim])
+					fire.rpc_id(1, aim, key)
+
+				# On the server.
+				@rpc("any_peer")
+				func fire(aim, key):
+					if can_fire(multiplayer.get_remote_sender_id()):
+						$Spawner.spawn_predicted_for(multiplayer.get_remote_sender_id(), key, [position, aim])
+				[/codeblock]
+				The predicted node is named [code]@Predicted@[/code] followed by the key until it is confirmed, then renamed to match the authority's node.
+			</description>
+		</method>
+		<method name="spawn_predicted_for">
+			<return type="Node" />
+			<param index="0" name="peer" type="int" />
+			<param index="1" name="key" type="int" />
+			<param index="2" name="data" type="Variant" default="null" />
+			<description>
+				Like [method spawn], but tells [param peer] that this spawn confirms the node it created with [method spawn_predicted] and the given [param key]. Other peers receive a regular spawn. If [param peer] no longer has a matching prediction, it receives a regular spawn too.
+			</description>
+		</method>
 	</methods>
 	<members>
+		<member name="prediction_timeout" type="float" setter="set_prediction_timeout" getter="get_prediction_timeout" default="2.0">
+			How long, in seconds, a node created with [method spawn_predicted] waits for the authority's confirmation before it is freed. It should be longer than the round trip time.
+		</member>
 		<member name="spawn_function" type="Callable" setter="set_spawn_function" getter="get_spawn_function">
 			Method called on all peers when a custom [method spawn] is requested by the authority. Will receive the [code]data[/code] parameter, and should return a [Node] that is not in the scene tree.
 			[b]Note:[/b] The returned node should [b]not[/b] be added to the scene with [method Node.add_child]. This is done automatically.
 		</member>
 		<member name="spawn_limit" type="int" setter="set_spawn_limit" getter="get_spawn_limit" default="0">
-			Maximum number of nodes allowed to be spawned by this spawner. Includes both spawnable scenes and custom spawns.
+			Maximum number of nodes allowed to be spawned by this spawner. Includes both spawnable scenes and custom spawns. Also limits the number of pending [method spawn_predicted] nodes.
 			When set to [code]0[/code] (the default), there is no limit.
 		</member>
 		<member name="spawn_path" type="NodePath" setter="set_spawn_path" getter="get_spawn_path" default="NodePath(&quot;&quot;)">
@@ -64,6 +110,18 @@
 			<param index="0" name="node" type="Node" />
 			<description>
 				Emitted when a spawnable scene or custom spawn was despawned by the multiplayer authority. Only called on remote peers.
+			</description>
+		</signal>
+		<signal name="predicted_spawn_confirmed">
+			<param index="0" name="node" type="Node" />
+			<description>
+				Emitted when the authority confirms a node created with [method spawn_predicted]. From then on, it is treated like a node spawned by the authority.
+			</description>
+		</signal>
+		<signal name="predicted_spawn_failed">
+			<param index="0" name="node" type="Node" />
+			<description>
+				Emitted when a node created with [method spawn_predicted] was not confirmed within [member prediction_timeout], right before it is freed.
 			</description>
 		</signal>
 		<signal name="spawned">

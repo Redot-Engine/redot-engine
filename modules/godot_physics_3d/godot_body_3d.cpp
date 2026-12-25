@@ -357,6 +357,16 @@ void GodotBody3D::_shapes_changed() {
 	wakeup_neighbours();
 }
 
+void GodotBody3D::teleport(const Transform3D &p_transform) {
+	if (mode != PhysicsServer3D::BODY_MODE_KINEMATIC || first_time_kinematic) {
+		set_state(PhysicsServer3D::BODY_STATE_TRANSFORM, p_transform);
+		return;
+	}
+	// Keeps new_transform, so the pending kinematic motion and velocity are unchanged.
+	_set_transform(p_transform);
+	_set_inv_transform(get_transform().affine_inverse());
+}
+
 void GodotBody3D::set_state(PhysicsServer3D::BodyState p_state, const Variant &p_variant) {
 	switch (p_state) {
 		case PhysicsServer3D::BODY_STATE_TRANSFORM: {
@@ -764,6 +774,48 @@ void GodotBody3D::wakeup_neighbours() {
 				b->set_active(true);
 			}
 		}
+	}
+}
+
+void GodotBody3D::cancel_state_query() {
+	if (direct_state_query_list.in_list() && get_space()) {
+		get_space()->body_remove_from_state_query_list(&direct_state_query_list);
+	}
+}
+
+void GodotBody3D::queue_state_query() {
+	if (!direct_state_query_list.in_list() && get_space()) {
+		get_space()->body_add_to_state_query_list(&direct_state_query_list);
+	}
+}
+
+void GodotBody3D::save_step_snapshot(StepSnapshot &r_snapshot) const {
+	r_snapshot.transform = get_transform();
+	r_snapshot.new_transform = new_transform;
+	r_snapshot.linear_velocity = linear_velocity;
+	r_snapshot.angular_velocity = angular_velocity;
+	r_snapshot.applied_force = applied_force;
+	r_snapshot.applied_torque = applied_torque;
+	r_snapshot.still_time = still_time;
+	r_snapshot.active = active;
+	r_snapshot.query_pending = direct_state_query_list.in_list();
+}
+
+void GodotBody3D::restore_step_snapshot(const StepSnapshot &p_snapshot) {
+	_set_transform(p_snapshot.transform);
+	_set_inv_transform(p_snapshot.transform.affine_inverse());
+	if (mode >= PhysicsServer3D::BODY_MODE_RIGID) {
+		_update_transform_dependent();
+	}
+	new_transform = p_snapshot.new_transform;
+	linear_velocity = p_snapshot.linear_velocity;
+	angular_velocity = p_snapshot.angular_velocity;
+	applied_force = p_snapshot.applied_force;
+	applied_torque = p_snapshot.applied_torque;
+	still_time = p_snapshot.still_time;
+	set_active(p_snapshot.active);
+	if (!p_snapshot.query_pending) {
+		cancel_state_query();
 	}
 }
 

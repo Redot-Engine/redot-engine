@@ -8,6 +8,7 @@
 		This implementation supports RPCs via [method Node.rpc] and [method Node.rpc_id] and requires [method MultiplayerAPI.rpc] to be passed a [Node] (it will fail for other object types).
 		This implementation additionally provide [SceneTree] replication via the [MultiplayerSpawner] and [MultiplayerSynchronizer] nodes, and the [SceneReplicationConfig] resource.
 		[b]Note:[/b] The high-level multiplayer API protocol is an implementation detail and isn't meant to be used by non-Godot servers. It may change without notice.
+		[b]Note:[/b] On connection, peers exchange a protocol version and are admitted only when it matches. Peers running an incompatible engine build are disconnected with an error instead of failing later with malformed packets. A peer that sends no version, such as one running an older engine build, is disconnected after [member auth_timeout], or after 3 seconds when [member auth_timeout] is [code]0.0[/code] and no [member auth_callback] is set. Admission therefore takes about one round trip after the [MultiplayerPeer] connects: wait for [signal MultiplayerAPI.connected_to_server] or [signal MultiplayerAPI.peer_connected] before sending RPCs.
 		[b]Note:[/b] When exporting to Android, make sure to enable the [code]INTERNET[/code] permission in the Android export preset before exporting the project or using one-click deploy. Otherwise, network communication of any kind will be blocked by Android.
 	</description>
 	<tutorials>
@@ -40,6 +41,109 @@
 				Returns the IDs of the peers currently trying to authenticate with this [MultiplayerAPI].
 			</description>
 		</method>
+		<method name="get_network_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the estimated server clock in seconds. On the server this is the local clock; on clients it is corrected using ping round trips (see [member ping_interval]). Useful for scheduling synchronized events and lag compensation. Use [method is_network_time_synced] to check if an estimate is available.
+			</description>
+		</method>
+		<method name="get_peer_rtt" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="peer" type="int" />
+			<description>
+				Returns the smoothed round trip time to [param peer] in seconds, or [code]-1.0[/code] if unknown. The server measures every client; clients measure the server.
+			</description>
+		</method>
+		<method name="get_peer_rtt_jitter" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="peer" type="int" />
+			<description>
+				Returns the smoothed round trip time variation to [param peer] in seconds, or [code]-1.0[/code] if unknown.
+			</description>
+		</method>
+		<method name="get_peer_stats" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="peer" type="int" />
+			<description>
+				Returns traffic statistics for the connection to [param peer], or an empty [Dictionary] if [param peer] is not connected. Only traffic exchanged directly with [param peer] is counted: when using [member server_relay], traffic relayed to other clients is counted against the server.
+				- [code]bytes_sent[/code], [code]bytes_received[/code], [code]packets_sent[/code], [code]packets_received[/code]: totals since the peer connected.
+				- [code]bytes_sent_per_second[/code], [code]bytes_received_per_second[/code], [code]packets_sent_per_second[/code], [code]packets_received_per_second[/code]: rates measured over the last second.
+				- [code]bytes_sent_by_type[/code], [code]bytes_received_by_type[/code]: [Dictionary] of byte totals with the keys [code]"sync"[/code], [code]"spawn"[/code], [code]"rpc"[/code], [code]"path"[/code], [code]"raw"[/code], [code]"relay"[/code] and [code]"system"[/code].
+				- [code]rtt[/code], [code]rtt_jitter[/code]: same as [method get_peer_rtt] and [method get_peer_rtt_jitter].
+				- [code]packet_loss[/code]: smoothed ratio of pings that got no answer, or [code]-1.0[/code] if unknown. Pings travel both ways, so this is the round trip loss of unreliable packets. It updates once per [member ping_interval].
+				Packets dropped by [member simulated_packet_loss] are not counted as received.
+			</description>
+		</method>
+		<method name="get_peer_view_node" qualifiers="const">
+			<return type="Node" />
+			<param index="0" name="peer" type="int" />
+			<description>
+				Returns the view node assigned to [param peer] with [method set_peer_view_node], or [code]null[/code].
+			</description>
+		</method>
+		<method name="is_network_time_synced" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [method get_network_time] is reliable: always on the server, and on clients after the first ping round trip.
+			</description>
+		</method>
+		<method name="is_recording" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while recording. See [method start_recording].
+			</description>
+		</method>
+		<method name="is_replaying" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the [member MultiplayerAPI.multiplayer_peer] is a [MultiplayerReplayPeer].
+			</description>
+		</method>
+		<method name="restore">
+			<return type="void" />
+			<description>
+				Restores every synchronizer rewound by [method rewind]. If not called, synchronizers are restored at the next network tick with a warning.
+			</description>
+		</method>
+		<method name="rewind">
+			<return type="int" />
+			<param index="0" name="time" type="float" />
+			<param index="1" name="exclude" type="Array" default="[]" />
+			<description>
+				Rewinds every [MultiplayerSynchronizer] this peer has authority over to its recorded state at the given network [param time] (see [method MultiplayerSynchronizer.rewind]), skipping synchronizers or root nodes listed in [param exclude]. Returns the number of synchronizers rewound. Rewound physics bodies are moved immediately, so physics queries made before [method restore] see the rewound positions. Use this for server-side lag compensation:
+				[codeblock]
+				@rpc("any_peer")
+				func fire(view_time: float, origin: Vector3, direction: Vector3):
+					var mp := multiplayer as SceneMultiplayer
+					var shooter := get_node(str(multiplayer.get_remote_sender_id()))
+					mp.rewind(view_time, [shooter])
+					var hit = get_world_3d().direct_space_state.intersect_ray(
+							PhysicsRayQueryParameters3D.create(origin, origin + direction * 100.0))
+					mp.restore()
+				[/codeblock]
+				The client gets [code]view_time[/code] from [method MultiplayerSynchronizer.get_view_time]. See also [method rewind_call], which restores automatically.
+				[b]Note:[/b] When physics runs on a separate thread ([member ProjectSettings.physics/2d/run_on_separate_thread] or [member ProjectSettings.physics/3d/run_on_separate_thread]), physics queries keep seeing the live positions until the next physics step.
+			</description>
+		</method>
+		<method name="rewind_call">
+			<return type="Variant" />
+			<param index="0" name="time" type="float" />
+			<param index="1" name="callable" type="Callable" />
+			<param index="2" name="exclude" type="Array" default="[]" />
+			<description>
+				Rewinds like [method rewind], calls [param callable] with no arguments, then calls [method restore], even if the callable fails. Returns the callable's return value. Fails without calling [param callable] if synchronizers are already rewound.
+				[codeblock]
+				@rpc("any_peer")
+				func fire(view_time: float, origin: Vector3, direction: Vector3):
+					var mp := multiplayer as SceneMultiplayer
+					var shooter := get_node(str(multiplayer.get_remote_sender_id()))
+					var cast := func():
+						return get_world_3d().direct_space_state.intersect_ray(
+								PhysicsRayQueryParameters3D.create(origin, origin + direction * 100.0))
+					var hit = mp.rewind_call(view_time, cast, [shooter])
+				[/codeblock]
+			</description>
+		</method>
 		<method name="send_auth">
 			<return type="int" enum="Error" />
 			<param index="0" name="id" type="int" />
@@ -58,17 +162,43 @@
 				Sends the given raw [param bytes] to a specific peer identified by [param id] (see [method MultiplayerPeer.set_target_peer]). Default ID is [code]0[/code], i.e. broadcast to all peers.
 			</description>
 		</method>
+		<method name="set_peer_view_node">
+			<return type="void" />
+			<param index="0" name="peer" type="int" />
+			<param index="1" name="node" type="Node" />
+			<description>
+				Sets the [Node2D] or [Node3D] whose position represents what [param peer] is looking at, usually its player character or camera. Used by [member MultiplayerSynchronizer.relevancy_radius]. Pass [code]null[/code] to clear. Cleared automatically when the peer disconnects.
+			</description>
+		</method>
+		<method name="start_recording">
+			<return type="int" enum="Error" />
+			<description>
+				Starts recording every packet this client receives, for playback with [MultiplayerReplayPeer]. Call it before connecting, so the replay contains the initial state. Only clients can record; to record a whole match on a server, connect a headless spectator client and record on it. Recordings are kept in memory, roughly the size of the traffic this client receives. Recording stops when the connection to the server ends, and [method stop_recording] still returns what was recorded.
+			</description>
+		</method>
+		<method name="stop_recording">
+			<return type="PackedByteArray" />
+			<description>
+				Stops recording and returns the replay data, which can be saved with [method FileAccess.store_buffer].
+			</description>
+		</method>
 	</methods>
 	<members>
 		<member name="allow_object_decoding" type="bool" setter="set_allow_object_decoding" getter="is_object_decoding_allowed" default="false">
-			If [code]true[/code], the MultiplayerAPI will allow encoding and decoding of object during RPCs.
+			If [code]true[/code], the MultiplayerAPI will allow encoding and decoding of objects during RPCs. Structs are always allowed.
 			[b]Warning:[/b] Deserialized objects can contain code which gets executed. Do not use this option if the serialized object comes from untrusted sources to avoid potential security threat such as remote code execution.
 		</member>
 		<member name="auth_callback" type="Callable" setter="set_auth_callback" getter="get_auth_callback" default="Callable()">
-			The callback to execute when receiving authentication data sent via [method send_auth]. If the [Callable] is empty (default), peers will be automatically accepted as soon as they connect.
+			The callback to execute when receiving authentication data sent via [method send_auth]. If the [Callable] is empty (default), peers will be automatically accepted as soon as they connect. A peer that sends a malformed packet or more than 256 packets while authenticating is disconnected.
 		</member>
 		<member name="auth_timeout" type="float" setter="set_auth_timeout" getter="get_auth_timeout" default="3.0">
-			If set to a value greater than [code]0.0[/code], the maximum duration in seconds peers can stay in the authenticating state, after which the authentication will automatically fail. See the [signal peer_authenticating] and [signal peer_authentication_failed] signals.
+			If set to a value greater than [code]0.0[/code], the maximum duration in seconds peers can stay in the authenticating state, after which the authentication will automatically fail. See the [signal peer_authenticating] and [signal peer_authentication_failed] signals. It also limits how long a new peer can take to send its protocol version.
+		</member>
+		<member name="lag_compensation_window" type="float" setter="set_lag_compensation_window" getter="get_lag_compensation_window" default="0.0">
+			How far back in time, in seconds, [method rewind] can go. When greater than [code]0[/code], each [MultiplayerSynchronizer] this peer has authority over records the properties it synchronizes with [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] every time they are sent. Requests older than this are clamped, which also limits how far a client can rewind the server. [code]0[/code] disables recording.
+		</member>
+		<member name="max_auth_pending" type="int" setter="set_max_auth_pending" getter="get_max_auth_pending" default="64">
+			The maximum number of peers that can be authenticating at the same time when [member auth_callback] is set. Peers connecting while this many are authenticating are disconnected immediately.
 		</member>
 		<member name="max_delta_packet_size" type="int" setter="set_max_delta_packet_size" getter="get_max_delta_packet_size" default="65535">
 			Maximum size of each delta packet. Higher values increase the chance of receiving full updates in a single frame, but also the chance of causing networking congestion (higher latency, disconnections). See [MultiplayerSynchronizer].
@@ -76,8 +206,14 @@
 		<member name="max_sync_packet_size" type="int" setter="set_max_sync_packet_size" getter="get_max_sync_packet_size" default="1350">
 			Maximum size of each synchronization packet. Higher values increase the chance of receiving full updates in a single frame, but also the chance of packet loss. See [MultiplayerSynchronizer].
 		</member>
+		<member name="ping_interval" type="float" setter="set_ping_interval" getter="get_ping_interval" default="1.0">
+			How often, in seconds, to ping connected peers (the server pings all clients, clients ping the server) to measure [method get_peer_rtt] and synchronize [method get_network_time]. [code]0[/code] disables pings.
+		</member>
 		<member name="refuse_new_connections" type="bool" setter="set_refuse_new_connections" getter="is_refusing_new_connections" default="false">
 			If [code]true[/code], the MultiplayerAPI's [member MultiplayerAPI.multiplayer_peer] refuses new incoming connections.
+		</member>
+		<member name="relay_bandwidth_limit" type="int" setter="set_relay_bandwidth_limit" getter="get_relay_bandwidth_limit" default="0">
+			The maximum number of bytes per second the server relays on behalf of each peer, counted once per recipient. A packet sent to every peer costs its size multiplied by the number of recipients, and every packet is charged an extra 32 bytes for transport overhead and at least one recipient. Packets over the limit are dropped, including reliable ones, so set it above what legitimate clients relay. [code]0[/code] disables the limit. Only used when [member server_relay] is enabled.
 		</member>
 		<member name="root_path" type="NodePath" setter="set_root_path" getter="get_root_path" default="NodePath(&quot;&quot;)">
 			The root path to use for RPCs and replication. Instead of an absolute path, a relative path will be used to find the node upon which the RPC should be executed.
@@ -87,6 +223,22 @@
 			Enable or disable the server feature that notifies clients of other peers' connection/disconnection, and relays messages between them. When this option is [code]false[/code], clients won't be automatically notified of other peers and won't be able to send them packets through the server.
 			[b]Note:[/b] Changing this option while other peers are connected may lead to unexpected behaviors.
 			[b]Note:[/b] Support for this feature may depend on the current [MultiplayerPeer] configuration. See [method MultiplayerPeer.is_server_relay_supported].
+		</member>
+		<member name="simulated_jitter" type="float" setter="set_simulated_jitter" getter="get_simulated_jitter" default="0.0">
+			Random extra delay in seconds, between [code]0[/code] and this value, added to each packet received by this [SceneMultiplayer]. Reliable and ordered packets are still delivered in order, while unreliable packets may arrive out of order. Intended for testing gameplay under poor network conditions.
+		</member>
+		<member name="simulated_latency" type="float" setter="set_simulated_latency" getter="get_simulated_latency" default="0.0">
+			Delay in seconds added to each packet received by this [SceneMultiplayer], simulating one-way network latency. Set it on both the server and the clients to simulate a round trip. Intended for testing prediction, interpolation and lag compensation without an external network emulator.
+		</member>
+		<member name="simulated_packet_loss" type="float" setter="set_simulated_packet_loss" getter="get_simulated_packet_loss" default="0.0">
+			Ratio, from [code]0.0[/code] to [code]1.0[/code], of unreliable packets received by this [SceneMultiplayer] that are dropped. Reliable packets are never dropped, since the transport guarantees their delivery. Intended for testing gameplay under poor network conditions.
+		</member>
+		<member name="sync_bandwidth_limit" type="int" setter="set_sync_bandwidth_limit" getter="get_sync_bandwidth_limit" default="0">
+			Maximum bytes per second of [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] state sent to each peer. When the budget is exhausted, the remaining states wait for a later frame, ordered by [member MultiplayerSynchronizer.replication_priority]. [code]0[/code] means unlimited. On-change (delta) state is reliable and not limited.
+		</member>
+		<member name="sync_delta_compression" type="bool" setter="set_sync_delta_compression" getter="is_sync_delta_compression_enabled" default="true">
+			If [code]true[/code], [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] state sent by this peer only includes the properties that changed since the last state each receiver acknowledged. Receivers acknowledge sync packets automatically and rebuild the full state, so only the sending peer (usually the server) needs this enabled. Falls back to the full state when no recent acknowledged state is available (about 64 frames) or when it is smaller. Saves the most bandwidth when synchronizers have several properties that rarely change, at the cost of some CPU and memory for the per-peer history.
+			[b]Note:[/b] The replication packet format changed in this engine version, so every peer must run the same version whether or not this is enabled.
 		</member>
 	</members>
 	<signals>

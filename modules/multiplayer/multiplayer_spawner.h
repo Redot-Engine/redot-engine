@@ -64,6 +64,8 @@ private:
 	struct SpawnInfo {
 		Variant args;
 		int id = INVALID_ID;
+		int predicted_peer = 0;
+		uint32_t prediction_key = 0;
 		SpawnInfo(Variant p_args, int p_id) {
 			id = p_id;
 			args = p_args;
@@ -75,6 +77,15 @@ private:
 	HashMap<ObjectID, SpawnInfo> tracked_nodes;
 	uint32_t spawn_limit = 0;
 	Callable spawn_function;
+
+	struct PredictedSpawn {
+		ObjectID node;
+		uint64_t usec = 0;
+	};
+	HashMap<uint32_t, PredictedSpawn> predicted_spawns;
+	uint32_t last_prediction_key = 0;
+	double prediction_timeout = 2.0;
+	void _expire_predictions(uint64_t p_usec);
 
 	void _update_spawn_node();
 	void _track(Node *p_node, const Variant &p_argument, int p_scene_id = INVALID_ID);
@@ -118,6 +129,16 @@ public:
 	int find_spawnable_scene_index_from_object(const ObjectID &p_id) const;
 	int find_spawnable_scene_index_from_path(const String &p_path) const;
 	Node *spawn(const Variant &p_data = Variant());
+	Node *spawn_predicted_for(int p_peer, int p_key, const Variant &p_data = Variant());
+	int spawn_predicted(const Variant &p_data = Variant());
+	Node *get_predicted_node(int p_key) const;
+	bool is_predicted(const Node *p_node) const;
+	void set_prediction_timeout(double p_seconds);
+	double get_prediction_timeout() const { return prediction_timeout; }
+
+	bool get_spawn_prediction(const ObjectID &p_id, int &r_peer, uint32_t &r_key) const;
+	void clear_spawn_prediction(const ObjectID &p_id);
+	Node *take_predicted_node(uint32_t p_key);
 	Node *instantiate_custom(const Variant &p_data);
 	Node *instantiate_scene(int p_idx);
 

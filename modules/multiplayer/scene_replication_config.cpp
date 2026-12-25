@@ -63,8 +63,28 @@ bool SceneReplicationConfig::_set(const StringName &p_name, const Variant &p_val
 		} else if (what == "precision") {
 			ERR_FAIL_COND_V(p_value.get_type() != Variant::INT, false);
 			ReplicationPrecision precision = (ReplicationPrecision)p_value.operator int();
-			ERR_FAIL_COND_V(precision < PRECISION_FULL || precision > PRECISION_HALF, false);
+			ERR_FAIL_COND_V(precision < PRECISION_FULL || precision > PRECISION_RANGED, false);
 			property_set_precision(prop.name, precision);
+			return true;
+		} else if (what == "quantization_range") {
+			ERR_FAIL_COND_V(p_value.get_type() != Variant::VECTOR2, false);
+			property_set_quantization_range(prop.name, p_value);
+			return true;
+		} else if (what == "quantization_bits") {
+			ERR_FAIL_COND_V(p_value.get_type() != Variant::INT, false);
+			property_set_quantization_bits(prop.name, p_value);
+			return true;
+		} else if (what == "interpolation") {
+			ERR_FAIL_COND_V(p_value.get_type() != Variant::INT, false);
+			ReplicationInterpolation interpolation = (ReplicationInterpolation)p_value.operator int();
+			ERR_FAIL_COND_V(interpolation < INTERPOLATION_NONE || interpolation > INTERPOLATION_ANGLE, false);
+			property_set_interpolation(prop.name, interpolation);
+			return true;
+		} else if (what == "condition") {
+			ERR_FAIL_COND_V(p_value.get_type() != Variant::INT, false);
+			ReplicationCondition condition = (ReplicationCondition)p_value.operator int();
+			ERR_FAIL_COND_V(condition < CONDITION_NONE || condition > CONDITION_SKIP_OWNER, false);
+			property_set_condition(prop.name, condition);
 			return true;
 		}
 		ERR_FAIL_COND_V(p_value.get_type() != Variant::BOOL, false);
@@ -104,6 +124,18 @@ bool SceneReplicationConfig::_get(const StringName &p_name, Variant &r_ret) cons
 		} else if (what == "precision") {
 			r_ret = prop.precision;
 			return true;
+		} else if (what == "quantization_range") {
+			r_ret = Vector2(prop.range.min, prop.range.max);
+			return true;
+		} else if (what == "quantization_bits") {
+			r_ret = prop.range.bits;
+			return true;
+		} else if (what == "interpolation") {
+			r_ret = prop.interpolation;
+			return true;
+		} else if (what == "condition") {
+			r_ret = prop.condition;
+			return true;
 		}
 	}
 	return false;
@@ -114,7 +146,15 @@ void SceneReplicationConfig::_get_property_list(List<PropertyInfo> *p_list) cons
 		p_list->push_back(PropertyInfo(Variant::STRING, "properties/" + itos(i) + "/path", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 		p_list->push_back(PropertyInfo(Variant::STRING, "properties/" + itos(i) + "/spawn", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
 		p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/replication_mode", PROPERTY_HINT_ENUM, "Never,Always,On Change", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
-		p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/precision", PROPERTY_HINT_ENUM, "Full,Half", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+		p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/precision", PROPERTY_HINT_ENUM, "Full,Half,Ranged", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+		if (properties.get(i).precision == PRECISION_RANGED) {
+			p_list->push_back(PropertyInfo(Variant::VECTOR2, "properties/" + itos(i) + "/quantization_range", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+			p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/quantization_bits", PROPERTY_HINT_NONE, "", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+		}
+		p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/interpolation", PROPERTY_HINT_ENUM, "None,Linear,Angle", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+		if (properties.get(i).condition != CONDITION_NONE) {
+			p_list->push_back(PropertyInfo(Variant::INT, "properties/" + itos(i) + "/condition", PROPERTY_HINT_ENUM, "None,Owner Only,Skip Owner", PROPERTY_USAGE_NO_EDITOR | PROPERTY_USAGE_INTERNAL));
+		}
 	}
 }
 
@@ -124,6 +164,8 @@ void SceneReplicationConfig::reset_state() {
 	spawn_reduced_precision = false;
 	sync_reduced_precision = false;
 	watch_reduced_precision = false;
+	sync_interpolated = false;
+	sync_interpolations.clear();
 	properties.clear();
 	sync_props.clear();
 	spawn_props.clear();
@@ -131,6 +173,15 @@ void SceneReplicationConfig::reset_state() {
 	sync_precisions.clear();
 	spawn_precisions.clear();
 	watch_precisions.clear();
+	sync_ranges.clear();
+	spawn_ranges.clear();
+	watch_ranges.clear();
+	for (int a = 0; a < AUDIENCE_MAX; a++) {
+		spawn_sets[a] = PropertySet();
+		sync_sets[a] = PropertySet();
+		watch_masks[a] = 0;
+	}
+	conditional = false;
 }
 
 TypedArray<NodePath> SceneReplicationConfig::get_properties() const {
@@ -254,7 +305,7 @@ SceneReplicationConfig::ReplicationPrecision SceneReplicationConfig::property_ge
 }
 
 void SceneReplicationConfig::property_set_precision(const NodePath &p_path, ReplicationPrecision p_precision) {
-	ERR_FAIL_COND(p_precision < PRECISION_FULL || p_precision > PRECISION_HALF);
+	ERR_FAIL_COND(p_precision < PRECISION_FULL || p_precision > PRECISION_RANGED);
 	List<ReplicationProperty>::Element *E = properties.find(p_path);
 	ERR_FAIL_COND(!E);
 	if (E->get().precision == p_precision) {
@@ -262,6 +313,66 @@ void SceneReplicationConfig::property_set_precision(const NodePath &p_path, Repl
 	}
 	E->get().precision = p_precision;
 	dirty = true;
+}
+
+Vector2 SceneReplicationConfig::property_get_quantization_range(const NodePath &p_path) {
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND_V(!E, Vector2());
+	return Vector2(E->get().range.min, E->get().range.max);
+}
+
+void SceneReplicationConfig::property_set_quantization_range(const NodePath &p_path, const Vector2 &p_range) {
+	ERR_FAIL_COND_MSG(!(p_range.x < p_range.y) || !Math::is_finite(p_range.x) || !Math::is_finite(p_range.y), "Quantization range must be finite with min < max.");
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND(!E);
+	E->get().range.min = p_range.x;
+	E->get().range.max = p_range.y;
+	dirty = true;
+}
+
+int SceneReplicationConfig::property_get_quantization_bits(const NodePath &p_path) {
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND_V(!E, 0);
+	return E->get().range.bits;
+}
+
+void SceneReplicationConfig::property_set_quantization_bits(const NodePath &p_path, int p_bits) {
+	ERR_FAIL_COND_MSG(p_bits < 1 || p_bits > 30, "Quantization bits must be between 1 and 30.");
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND(!E);
+	E->get().range.bits = p_bits;
+	dirty = true;
+}
+
+SceneReplicationConfig::ReplicationInterpolation SceneReplicationConfig::property_get_interpolation(const NodePath &p_path) {
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND_V(!E, INTERPOLATION_NONE);
+	return E->get().interpolation;
+}
+
+void SceneReplicationConfig::property_set_interpolation(const NodePath &p_path, ReplicationInterpolation p_interpolation) {
+	ERR_FAIL_COND(p_interpolation < INTERPOLATION_NONE || p_interpolation > INTERPOLATION_ANGLE);
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND(!E);
+	if (E->get().interpolation == p_interpolation) {
+		return;
+	}
+	E->get().interpolation = p_interpolation;
+	dirty = true;
+}
+
+bool SceneReplicationConfig::is_sync_interpolated() {
+	if (dirty) {
+		_update();
+	}
+	return sync_interpolated;
+}
+
+const Vector<int> &SceneReplicationConfig::get_sync_interpolations() {
+	if (dirty) {
+		_update();
+	}
+	return sync_interpolations;
 }
 
 bool SceneReplicationConfig::has_reduced_precision() {
@@ -307,31 +418,120 @@ void SceneReplicationConfig::_update() {
 	sync_precisions.clear();
 	spawn_precisions.clear();
 	watch_precisions.clear();
+	sync_ranges.clear();
+	spawn_ranges.clear();
+	watch_ranges.clear();
+	sync_interpolated = false;
+	sync_interpolations.clear();
+	conditional = false;
+	for (int a = 0; a < AUDIENCE_MAX; a++) {
+		spawn_sets[a] = PropertySet();
+		sync_sets[a] = PropertySet();
+		watch_masks[a] = 0;
+	}
+	int watch_index = 0;
 	for (const ReplicationProperty &prop : properties) {
 		const bool prop_reduced = prop.precision != PRECISION_FULL;
+		conditional |= prop.condition != CONDITION_NONE;
+		for (int a = 0; a < AUDIENCE_MAX; a++) {
+			if (prop.condition == (a == AUDIENCE_OWNER ? CONDITION_SKIP_OWNER : CONDITION_OWNER_ONLY)) {
+				continue;
+			}
+			if (prop.spawn) {
+				PropertySet &ps = spawn_sets[a];
+				ps.props.push_back(prop.name);
+				ps.precisions.push_back(prop.precision);
+				ps.ranges.push_back(prop.range);
+				ps.reduced |= prop_reduced;
+			}
+			if (prop.mode == REPLICATION_MODE_ALWAYS) {
+				PropertySet &ps = sync_sets[a];
+				ps.props.push_back(prop.name);
+				ps.precisions.push_back(prop.precision);
+				ps.ranges.push_back(prop.range);
+				ps.interpolations.push_back(prop.interpolation);
+				ps.reduced |= prop_reduced;
+				ps.interpolated |= prop.interpolation != INTERPOLATION_NONE;
+			} else if (prop.mode == REPLICATION_MODE_ON_CHANGE && watch_index < 64) {
+				watch_masks[a] |= 1ULL << watch_index;
+			}
+		}
+		if (prop.mode == REPLICATION_MODE_ON_CHANGE) {
+			watch_index++;
+		}
 		if (prop_reduced) {
 			reduced_precision = true;
 		}
 		if (prop.spawn) {
 			spawn_props.push_back(prop.name);
 			spawn_precisions.push_back(prop.precision);
+			spawn_ranges.push_back(prop.range);
 			spawn_reduced_precision |= prop_reduced;
 		}
 		switch (prop.mode) {
 			case REPLICATION_MODE_ALWAYS:
 				sync_props.push_back(prop.name);
 				sync_precisions.push_back(prop.precision);
+				sync_ranges.push_back(prop.range);
 				sync_reduced_precision |= prop_reduced;
+				sync_interpolations.push_back(prop.interpolation);
+				sync_interpolated |= prop.interpolation != INTERPOLATION_NONE;
 				break;
 			case REPLICATION_MODE_ON_CHANGE:
 				watch_props.push_back(prop.name);
 				watch_precisions.push_back(prop.precision);
+				watch_ranges.push_back(prop.range);
 				watch_reduced_precision |= prop_reduced;
 				break;
 			default:
 				break;
 		}
 	}
+}
+
+SceneReplicationConfig::ReplicationCondition SceneReplicationConfig::property_get_condition(const NodePath &p_path) {
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND_V(!E, CONDITION_NONE);
+	return E->get().condition;
+}
+
+void SceneReplicationConfig::property_set_condition(const NodePath &p_path, ReplicationCondition p_condition) {
+	ERR_FAIL_INDEX(p_condition, CONDITION_SKIP_OWNER + 1);
+	List<ReplicationProperty>::Element *E = properties.find(p_path);
+	ERR_FAIL_COND(!E);
+	if (E->get().condition == p_condition) {
+		return;
+	}
+	E->get().condition = p_condition;
+	dirty = true;
+}
+
+bool SceneReplicationConfig::has_conditions() {
+	if (dirty) {
+		_update();
+	}
+	return conditional;
+}
+
+const SceneReplicationConfig::PropertySet &SceneReplicationConfig::get_spawn_set(Audience p_audience) {
+	if (dirty) {
+		_update();
+	}
+	return spawn_sets[p_audience];
+}
+
+const SceneReplicationConfig::PropertySet &SceneReplicationConfig::get_sync_set(Audience p_audience) {
+	if (dirty) {
+		_update();
+	}
+	return sync_sets[p_audience];
+}
+
+uint64_t SceneReplicationConfig::get_watch_mask(Audience p_audience) {
+	if (dirty) {
+		_update();
+	}
+	return watch_masks[p_audience];
 }
 
 const List<NodePath> &SceneReplicationConfig::get_spawn_properties() {
@@ -376,6 +576,27 @@ const Vector<int> &SceneReplicationConfig::get_watch_precisions() {
 	return watch_precisions;
 }
 
+const Vector<SceneReplicationConfig::QuantizeRange> &SceneReplicationConfig::get_spawn_ranges() {
+	if (dirty) {
+		_update();
+	}
+	return spawn_ranges;
+}
+
+const Vector<SceneReplicationConfig::QuantizeRange> &SceneReplicationConfig::get_sync_ranges() {
+	if (dirty) {
+		_update();
+	}
+	return sync_ranges;
+}
+
+const Vector<SceneReplicationConfig::QuantizeRange> &SceneReplicationConfig::get_watch_ranges() {
+	if (dirty) {
+		_update();
+	}
+	return watch_ranges;
+}
+
 void SceneReplicationConfig::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_properties"), &SceneReplicationConfig::get_properties);
 	ClassDB::bind_method(D_METHOD("add_property", "path", "index"), &SceneReplicationConfig::add_property, DEFVAL(-1));
@@ -395,6 +616,26 @@ void SceneReplicationConfig::_bind_methods() {
 
 	BIND_ENUM_CONSTANT(PRECISION_FULL);
 	BIND_ENUM_CONSTANT(PRECISION_HALF);
+	BIND_ENUM_CONSTANT(PRECISION_RANGED);
+
+	ClassDB::bind_method(D_METHOD("property_get_quantization_range", "path"), &SceneReplicationConfig::property_get_quantization_range);
+	ClassDB::bind_method(D_METHOD("property_set_quantization_range", "path", "range"), &SceneReplicationConfig::property_set_quantization_range);
+	ClassDB::bind_method(D_METHOD("property_get_quantization_bits", "path"), &SceneReplicationConfig::property_get_quantization_bits);
+	ClassDB::bind_method(D_METHOD("property_set_quantization_bits", "path", "bits"), &SceneReplicationConfig::property_set_quantization_bits);
+
+	ClassDB::bind_method(D_METHOD("property_get_interpolation", "path"), &SceneReplicationConfig::property_get_interpolation);
+	ClassDB::bind_method(D_METHOD("property_set_interpolation", "path", "interpolation"), &SceneReplicationConfig::property_set_interpolation);
+
+	BIND_ENUM_CONSTANT(INTERPOLATION_NONE);
+	BIND_ENUM_CONSTANT(INTERPOLATION_LINEAR);
+	BIND_ENUM_CONSTANT(INTERPOLATION_ANGLE);
+
+	ClassDB::bind_method(D_METHOD("property_get_condition", "path"), &SceneReplicationConfig::property_get_condition);
+	ClassDB::bind_method(D_METHOD("property_set_condition", "path", "condition"), &SceneReplicationConfig::property_set_condition);
+
+	BIND_ENUM_CONSTANT(CONDITION_NONE);
+	BIND_ENUM_CONSTANT(CONDITION_OWNER_ONLY);
+	BIND_ENUM_CONSTANT(CONDITION_SKIP_OWNER);
 
 	// Deprecated.
 	ClassDB::bind_method(D_METHOD("property_get_sync", "path"), &SceneReplicationConfig::property_get_sync);

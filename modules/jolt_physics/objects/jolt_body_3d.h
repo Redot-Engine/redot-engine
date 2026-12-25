@@ -162,10 +162,29 @@ private:
 	void _sleep_allowed_changed();
 
 public:
+	bool is_call_queries_pending() const { return call_queries_element.in_list(); }
+	void cancel_call_queries() { _dequeue_call_queries(); }
+	void queue_call_queries() { _enqueue_call_queries(); }
+
+	// What a step consumes, so a body can be put back after a step it was not part of.
+	struct StepSnapshot {
+		JPH::RVec3 position;
+		JPH::Quat rotation;
+		Transform3D kinematic_transform;
+		JPH::Vec3 linear_velocity;
+		JPH::Vec3 angular_velocity;
+		JPH::Vec3 force;
+		JPH::Vec3 torque;
+		bool sleeping = false;
+		bool query_pending = false;
+	};
+	void save_step_snapshot(StepSnapshot &r_snapshot) const;
+	void restore_step_snapshot(const StepSnapshot &p_snapshot);
 	JoltBody3D();
 	virtual ~JoltBody3D() override;
 
 	void set_transform(Transform3D p_transform);
+	void teleport(Transform3D p_transform);
 
 	Variant get_state(PhysicsServer3D::BodyState p_state) const;
 	void set_state(PhysicsServer3D::BodyState p_state, const Variant &p_value);

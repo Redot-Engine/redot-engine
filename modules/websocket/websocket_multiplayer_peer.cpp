@@ -52,6 +52,7 @@ WebSocketMultiplayerPeer::~WebSocketMultiplayerPeer() {
 Ref<WebSocketPeer> WebSocketMultiplayerPeer::_create_peer() {
 	Ref<WebSocketPeer> peer = Ref<WebSocketPeer>(WebSocketPeer::create());
 	peer->set_supported_protocols(get_supported_protocols());
+	peer->set_allowed_origins(get_allowed_origins());
 	peer->set_handshake_headers(get_handshake_headers());
 	peer->set_inbound_buffer_size(get_inbound_buffer_size());
 	peer->set_outbound_buffer_size(get_outbound_buffer_size());
@@ -89,6 +90,8 @@ void WebSocketMultiplayerPeer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_supported_protocols"), &WebSocketMultiplayerPeer::get_supported_protocols);
 	ClassDB::bind_method(D_METHOD("set_supported_protocols", "protocols"), &WebSocketMultiplayerPeer::set_supported_protocols);
+	ClassDB::bind_method(D_METHOD("get_allowed_origins"), &WebSocketMultiplayerPeer::get_allowed_origins);
+	ClassDB::bind_method(D_METHOD("set_allowed_origins", "origins"), &WebSocketMultiplayerPeer::set_allowed_origins);
 
 	ClassDB::bind_method(D_METHOD("get_handshake_headers"), &WebSocketMultiplayerPeer::get_handshake_headers);
 	ClassDB::bind_method(D_METHOD("set_handshake_headers", "protocols"), &WebSocketMultiplayerPeer::set_handshake_headers);
@@ -101,17 +104,24 @@ void WebSocketMultiplayerPeer::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_handshake_timeout"), &WebSocketMultiplayerPeer::get_handshake_timeout);
 	ClassDB::bind_method(D_METHOD("set_handshake_timeout", "timeout"), &WebSocketMultiplayerPeer::set_handshake_timeout);
+	ClassDB::bind_method(D_METHOD("set_max_peers", "max_peers"), &WebSocketMultiplayerPeer::set_max_peers);
+	ClassDB::bind_method(D_METHOD("get_max_peers"), &WebSocketMultiplayerPeer::get_max_peers);
+	ClassDB::bind_method(D_METHOD("set_max_pending_handshakes", "max_pending_handshakes"), &WebSocketMultiplayerPeer::set_max_pending_handshakes);
+	ClassDB::bind_method(D_METHOD("get_max_pending_handshakes"), &WebSocketMultiplayerPeer::get_max_pending_handshakes);
 
 	ClassDB::bind_method(D_METHOD("set_max_queued_packets", "max_queued_packets"), &WebSocketMultiplayerPeer::set_max_queued_packets);
 	ClassDB::bind_method(D_METHOD("get_max_queued_packets"), &WebSocketMultiplayerPeer::get_max_queued_packets);
 
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "supported_protocols"), "set_supported_protocols", "get_supported_protocols");
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "allowed_origins"), "set_allowed_origins", "get_allowed_origins");
 	ADD_PROPERTY(PropertyInfo(Variant::PACKED_STRING_ARRAY, "handshake_headers"), "set_handshake_headers", "get_handshake_headers");
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "inbound_buffer_size"), "set_inbound_buffer_size", "get_inbound_buffer_size");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "outbound_buffer_size"), "set_outbound_buffer_size", "get_outbound_buffer_size");
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "handshake_timeout"), "set_handshake_timeout", "get_handshake_timeout");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_peers", PROPERTY_HINT_RANGE, "0,4096,1,or_greater"), "set_max_peers", "get_max_peers");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_pending_handshakes", PROPERTY_HINT_RANGE, "1,1024,1,or_greater"), "set_max_pending_handshakes", "get_max_pending_handshakes");
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "max_queued_packets"), "set_max_queued_packets", "get_max_queued_packets");
 }
@@ -150,7 +160,7 @@ Error WebSocketMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer
 	if (is_server()) {
 		if (target_peer > 0) {
 			ERR_FAIL_COND_V_MSG(!peers_map.has(target_peer), ERR_INVALID_PARAMETER, "Peer not found: " + itos(target_peer));
-			get_peer(target_peer)->put_packet(p_buffer, p_buffer_size);
+			return get_peer(target_peer)->put_packet(p_buffer, p_buffer_size);
 		} else {
 			for (KeyValue<int, Ref<WebSocketPeer>> &E : peers_map) {
 				if (target_peer && -target_peer == E.key) {
@@ -288,12 +298,17 @@ void WebSocketMultiplayerPeer::_poll_server() {
 	ERR_FAIL_COND(tcp_server.is_null() || !tcp_server->is_listening()); // Bug.
 
 	// Accept new connections.
-	if (!is_refusing_new_connections() && tcp_server->is_connection_available()) {
+	const bool has_room = int(pending_peers.size()) < max_pending_handshakes && (max_peers <= 0 || int(peers_map.size() + pending_peers.size()) < max_peers);
+	if (!is_refusing_new_connections() && has_room && tcp_server->is_connection_available()) {
 		PendingPeer peer;
 		peer.time = OS::get_singleton()->get_ticks_msec();
 		peer.tcp = tcp_server->take_connection();
 		peer.connection = peer.tcp;
-		pending_peers[generate_unique_id()] = peer;
+		int id = generate_unique_id();
+		while (peers_map.has(id) || pending_peers.has(id)) {
+			id = generate_unique_id();
+		}
+		pending_peers[id] = peer;
 	}
 
 	// Process pending peers.
@@ -316,6 +331,9 @@ void WebSocketMultiplayerPeer::_poll_server() {
 				to_remove.insert(id);
 				if (is_refusing_new_connections()) {
 					// The user does not want new connections, dropping it.
+					continue;
+				}
+				if (max_peers > 0 && int(peers_map.size()) >= max_peers) {
 					continue;
 				}
 				int32_t peer_id = id;
@@ -436,6 +454,14 @@ Vector<String> WebSocketMultiplayerPeer::get_supported_protocols() const {
 	return peer_config->get_supported_protocols();
 }
 
+void WebSocketMultiplayerPeer::set_allowed_origins(const Vector<String> &p_origins) {
+	peer_config->set_allowed_origins(p_origins);
+}
+
+Vector<String> WebSocketMultiplayerPeer::get_allowed_origins() const {
+	return peer_config->get_allowed_origins();
+}
+
 void WebSocketMultiplayerPeer::set_handshake_headers(const Vector<String> &p_headers) {
 	peer_config->set_handshake_headers(p_headers);
 }
@@ -475,6 +501,16 @@ float WebSocketMultiplayerPeer::get_handshake_timeout() const {
 void WebSocketMultiplayerPeer::set_handshake_timeout(float p_timeout) {
 	ERR_FAIL_COND(p_timeout <= 0.0);
 	handshake_timeout = p_timeout * 1000;
+}
+
+void WebSocketMultiplayerPeer::set_max_peers(int p_max) {
+	ERR_FAIL_COND_MSG(p_max < 0, "Maximum peers must be greater or equal to 0 (where 0 means unlimited).");
+	max_peers = p_max;
+}
+
+void WebSocketMultiplayerPeer::set_max_pending_handshakes(int p_max) {
+	ERR_FAIL_COND_MSG(p_max < 1, "Maximum pending handshakes must be at least 1.");
+	max_pending_handshakes = p_max;
 }
 
 IPAddress WebSocketMultiplayerPeer::get_peer_address(int p_peer_id) const {

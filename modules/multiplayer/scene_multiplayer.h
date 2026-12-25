@@ -42,6 +42,7 @@
 #include "scene_replication_interface.h"
 #include "scene_rpc_interface.h"
 
+#include "core/math/random_pcg.h"
 #include "scene/main/multiplayer_api.h"
 
 class OfflineMultiplayerPeer : public MultiplayerPeer {
@@ -89,7 +90,12 @@ public:
 		SYS_COMMAND_ADD_PEER,
 		SYS_COMMAND_DEL_PEER,
 		SYS_COMMAND_RELAY,
+		SYS_COMMAND_PING,
+		SYS_COMMAND_PONG,
+		SYS_COMMAND_VERSION,
 	};
+
+	static constexpr uint32_t PROTOCOL_VERSION = 1;
 
 	enum {
 		SYS_CMD_SIZE = 6, ///< Command + sys command + peer_id (+ optional payload).
@@ -109,18 +115,97 @@ public:
 	};
 
 private:
+	struct PendingPacket {
+		Vector<uint8_t> data;
+		int channel = 0;
+		MultiplayerPeer::TransferMode mode = MultiplayerPeer::TRANSFER_MODE_RELIABLE;
+	};
+
 	struct PendingPeer {
 		bool local = false;
 		bool remote = false;
+		bool auth = false;
+		bool version = false;
+		bool version_sent = false;
 		uint64_t time = 0;
+		uint32_t packets = 0;
+		int early_bytes = 0;
+		LocalVector<PendingPacket> early; ///< Sent by a peer that admitted us before its version arrived.
 	};
+
+	struct RelayBudget {
+		double tokens = 0;
+		uint64_t last_usec = 0;
+	};
+
+	static constexpr uint32_t MAX_AUTH_PACKETS = 256;
+	static constexpr int MAX_EARLY_BYTES = 64 * 1024;
+	static constexpr uint64_t VERSION_TIMEOUT_MSEC = 3000;
+	static constexpr int RELAY_PACKET_OVERHEAD = 32;
 
 	Ref<MultiplayerPeer> multiplayer_peer;
 	MultiplayerPeer::ConnectionStatus last_connection_status = MultiplayerPeer::CONNECTION_DISCONNECTED;
 	HashMap<int, PendingPeer> pending_peers; ///< `true` if locally finalized.
 	Callable auth_callback;
 	uint64_t auth_timeout = 3000;
+	int max_auth_pending = 64;
 	HashSet<int> connected_peers;
+
+	struct PeerClock {
+		double rtt_usec = 0;
+		double rtt_var_usec = 0;
+		bool has_rtt = false;
+	};
+	HashMap<int, PeerClock> peer_clocks;
+
+	enum TrafficType {
+		TRAFFIC_SYSTEM,
+		TRAFFIC_RELAY,
+		TRAFFIC_RPC,
+		TRAFFIC_SYNC,
+		TRAFFIC_SPAWN,
+		TRAFFIC_PATH,
+		TRAFFIC_RAW,
+		TRAFFIC_MAX,
+	};
+	struct PeerStats {
+		uint64_t bytes[2][TRAFFIC_MAX] = {};
+		uint64_t packets[2] = {};
+		uint64_t window_bytes[2] = {};
+		uint64_t window_packets[2] = {};
+		double bytes_rate[2] = {};
+		double packets_rate[2] = {};
+		LocalVector<uint64_t> pings;
+		LocalVector<uint64_t> expired_pings; ///< Counted as lost, but a late pong still measures the round trip.
+		double loss = 0;
+		bool has_loss = false;
+	};
+	static constexpr uint32_t MAX_OUTSTANDING_PINGS = 64;
+	HashMap<int, PeerStats> peer_stats;
+	uint64_t stats_window_usec = 0;
+
+	bool recording = false;
+	int recording_id = 0;
+	uint64_t recording_start_usec = 0;
+	uint64_t recording_last_usec = 0;
+	LocalVector<uint8_t> recording_data;
+	void _record_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
+	void _restart_replay();
+	static TrafficType _get_traffic_type(const uint8_t *p_packet, int p_len);
+	_FORCE_INLINE_ void _count_traffic(int p_peer, int p_dir, const uint8_t *p_packet, int p_len);
+	void _update_stats(uint64_t p_usec);
+	void _ping_outcome(PeerStats &r_stats, bool p_lost);
+	void _send_ping(int p_to, const uint8_t *p_packet, int p_len, uint64_t p_usec);
+	HashMap<int, ObjectID> peer_view_nodes;
+	uint64_t ping_interval_usec = 1000000;
+	uint64_t last_ping_usec = 0;
+	double clock_offset_usec = 0;
+	double clock_best_rtt_usec = 0;
+	bool clock_synced = false;
+
+	void _send_pings(uint64_t p_usec);
+	void _on_pong(int p_from, uint64_t p_sent_usec, uint64_t p_remote_usec);
+
 	int remote_sender_id = 0;
 	int remote_sender_override = 0;
 
@@ -129,20 +214,41 @@ private:
 	NodePath root_path;
 	bool allow_object_decoding = false;
 	bool server_relay = true;
+	int relay_bandwidth_limit = 0;
+	HashMap<int, RelayBudget> relay_budgets;
+
+	struct SimulatedPacket {
+		uint64_t release_usec = 0;
+		int sender = 0;
+		int channel = 0;
+		MultiplayerPeer::TransferMode mode = MultiplayerPeer::TRANSFER_MODE_RELIABLE;
+		Vector<uint8_t> data;
+	};
+	double simulated_latency = 0;
+	double simulated_jitter = 0;
+	float simulated_packet_loss = 0;
+	LocalVector<SimulatedPacket> simulated_packets;
+	uint32_t simulated_head = 0;
+	HashMap<uint64_t, uint64_t> simulated_ordered_release;
+	RandomPCG simulated_rng;
+
+	bool _is_simulating() const { return simulated_latency > 0 || simulated_jitter > 0 || simulated_packet_loss > 0; }
+	void _simulate_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
+	bool _handle_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
 	Ref<StreamPeerBuffer> relay_buffer;
+
+	bool _consume_relay_budget(int p_from, int64_t p_bytes);
 
 	Ref<SceneCacheInterface> cache;
 	Ref<SceneReplicationInterface> replicator;
 	Ref<SceneRPCInterface> rpc;
 
 #ifdef DEBUG_ENABLED
-	_FORCE_INLINE_ void _profile_bandwidth(const String &p_what, int p_value);
-	_FORCE_INLINE_ Error _send(const uint8_t *p_packet, int p_packet_len); ///< Also profiles.
-#else
-	_FORCE_INLINE_ Error _send(const uint8_t *p_packet, int p_packet_len) {
-		return multiplayer_peer->put_packet(p_packet, p_packet_len);
-	}
+	_FORCE_INLINE_ void _profile_bandwidth(const char *p_what, int p_value);
+	uint64_t last_peer_profile_msec = 0;
+	void _profile_peers();
 #endif
+	Error _send(int p_to, const uint8_t *p_packet, int p_packet_len);
 
 protected:
 	static void _bind_methods();
@@ -153,12 +259,16 @@ protected:
 
 	void _add_peer(int p_id);
 	void _admit_peer(int p_id);
+	bool _admit_pending(int p_id);
+	bool _handle_pending_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
+	Error _send_version(int p_to);
 	void _del_peer(int p_id);
 	void _update_status();
 
 public:
 	virtual void set_multiplayer_peer(const Ref<MultiplayerPeer> &p_peer) override;
 	virtual Ref<MultiplayerPeer> get_multiplayer_peer() override;
+	bool is_local_authority(const Node *p_node) const { return multiplayer_peer.is_valid() && p_node->get_multiplayer_authority() == multiplayer_peer->get_unique_id(); }
 
 	virtual Error poll() override;
 	virtual int get_unique_id() override;
@@ -184,6 +294,8 @@ public:
 	Callable get_auth_callback() const;
 	void set_auth_timeout(double p_timeout);
 	double get_auth_timeout() const;
+	void set_max_auth_pending(int p_count);
+	int get_max_auth_pending() const { return max_auth_pending; }
 	Vector<int> get_authenticating_peer_ids();
 
 	Error send_command(int p_to, const uint8_t *p_packet, int p_packet_len); ///< Used internally to relay packets when needed.
@@ -201,12 +313,48 @@ public:
 
 	void set_server_relay_enabled(bool p_enabled);
 	bool is_server_relay_enabled() const;
+	void set_relay_bandwidth_limit(int p_bytes_per_second);
+	int get_relay_bandwidth_limit() const;
+
+	void set_simulated_latency(double p_seconds);
+	double get_simulated_latency() const { return simulated_latency; }
+	void set_simulated_jitter(double p_seconds);
+	double get_simulated_jitter() const { return simulated_jitter; }
+	void set_simulated_packet_loss(float p_ratio);
+	float get_simulated_packet_loss() const { return simulated_packet_loss; }
 
 	void set_max_sync_packet_size(int p_size);
 	int get_max_sync_packet_size() const;
+	void set_sync_bandwidth_limit(int p_bytes_per_second);
+	int get_sync_bandwidth_limit() const;
+	void set_sync_delta_compression(bool p_enabled);
+	bool is_sync_delta_compression_enabled() const;
+	void set_lag_compensation_window(double p_seconds);
+	double get_lag_compensation_window() const;
+	int rewind(double p_time, const Array &p_exclude = Array());
+	Variant rewind_call(double p_time, const Callable &p_callable, const Array &p_exclude = Array());
+	void restore();
+	void notify_input_submitted(MultiplayerSynchronizer *p_sync);
 
 	void set_max_delta_packet_size(int p_size);
 	int get_max_delta_packet_size() const;
+
+	void set_peer_view_node(int p_peer, Node *p_node);
+	Node *get_peer_view_node(int p_peer) const;
+
+	void set_ping_interval(double p_interval);
+	double get_ping_interval() const;
+	double get_peer_rtt(int p_peer) const;
+	double get_peer_rtt_jitter(int p_peer) const;
+	Dictionary get_peer_stats(int p_peer) const;
+
+	Error start_recording();
+	PackedByteArray stop_recording();
+	bool is_recording() const { return recording; }
+	bool is_replaying() const;
+	uint64_t get_sync_clock_usec() const;
+	double get_network_time() const;
+	bool is_network_time_synced() const;
 
 	SceneMultiplayer();
 	~SceneMultiplayer();

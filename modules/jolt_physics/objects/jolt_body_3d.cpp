@@ -403,6 +403,42 @@ void JoltBody3D::_update_damp() {
 	_motion_changed();
 }
 
+void JoltBody3D::save_step_snapshot(StepSnapshot &r_snapshot) const {
+	r_snapshot.position = jolt_body->GetPosition();
+	r_snapshot.rotation = jolt_body->GetRotation();
+	r_snapshot.kinematic_transform = kinematic_transform;
+	r_snapshot.linear_velocity = jolt_body->GetLinearVelocity();
+	r_snapshot.angular_velocity = jolt_body->GetAngularVelocity();
+	r_snapshot.force = jolt_body->IsDynamic() ? jolt_body->GetAccumulatedForce() : JPH::Vec3::sZero();
+	r_snapshot.torque = jolt_body->IsDynamic() ? jolt_body->GetAccumulatedTorque() : JPH::Vec3::sZero();
+	r_snapshot.sleeping = !jolt_body->IsActive();
+	r_snapshot.query_pending = call_queries_element.in_list();
+}
+
+void JoltBody3D::restore_step_snapshot(const StepSnapshot &p_snapshot) {
+	JPH::BodyInterface &body_iface = space->get_body_iface();
+	body_iface.SetPositionAndRotation(jolt_body->GetID(), p_snapshot.position, p_snapshot.rotation, JPH::EActivation::DontActivate);
+	kinematic_transform = p_snapshot.kinematic_transform;
+	body_iface.SetLinearAndAngularVelocity(jolt_body->GetID(), p_snapshot.linear_velocity, p_snapshot.angular_velocity);
+	if (jolt_body->IsDynamic()) {
+		jolt_body->ResetForce();
+		jolt_body->ResetTorque();
+		jolt_body->AddForce(p_snapshot.force);
+		jolt_body->AddTorque(p_snapshot.torque);
+	}
+	// A pending kinematic move or force wakes the body in the next step, so such bodies stay awake.
+	const bool pending = p_snapshot.force != JPH::Vec3::sZero() || p_snapshot.torque != JPH::Vec3::sZero() ||
+			(is_kinematic() && (to_jolt_r(kinematic_transform.origin) != p_snapshot.position || to_jolt(kinematic_transform.basis) != p_snapshot.rotation));
+	if (p_snapshot.sleeping && !pending) {
+		body_iface.DeactivateBody(jolt_body->GetID());
+	} else {
+		body_iface.ActivateBody(jolt_body->GetID());
+	}
+	if (!p_snapshot.query_pending) {
+		_dequeue_call_queries();
+	}
+}
+
 void JoltBody3D::_update_kinematic_transform() {
 	if (is_kinematic()) {
 		kinematic_transform = get_transform_unscaled();
@@ -570,6 +606,21 @@ void JoltBody3D::set_transform(Transform3D p_transform) {
 	}
 
 	_transform_changed();
+}
+
+void JoltBody3D::teleport(Transform3D p_transform) {
+	if (!in_space() || !is_kinematic()) {
+		set_transform(p_transform);
+		return;
+	}
+	Vector3 new_scale;
+	JoltMath::decompose(p_transform, new_scale);
+	if (!scale.is_equal_approx(new_scale)) {
+		set_transform(p_transform);
+		return;
+	}
+	// Keeps kinematic_transform, so the pending kinematic motion and velocity are unchanged.
+	space->get_body_iface().SetPositionAndRotation(jolt_body->GetID(), to_jolt_r(p_transform.origin), to_jolt(p_transform.basis), JPH::EActivation::DontActivate);
 }
 
 Variant JoltBody3D::get_state(PhysicsServer3D::BodyState p_state) const {

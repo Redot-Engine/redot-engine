@@ -92,10 +92,12 @@ private:
 	struct PendingMessage {
 		size_t payload_size = 0;
 		uint8_t opcode = 0;
+		bool data_frame = false;
 
 		void clear() {
 			payload_size = 0;
 			opcode = 0;
+			data_frame = false;
 		}
 	};
 

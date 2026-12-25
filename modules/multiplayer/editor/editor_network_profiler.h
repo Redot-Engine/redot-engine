@@ -47,6 +47,22 @@
 #include "scene/gui/split_container.h"
 #include "scene/gui/tree.h"
 
+static constexpr int NETWORK_HISTORY_SIZE = 240;
+
+class NetworkGraph : public Control {
+	GDCLASS(NetworkGraph, Control);
+
+	String title;
+	PackedFloat32Array out_series;
+	PackedFloat32Array in_series;
+
+protected:
+	void _notification(int p_what);
+
+public:
+	void set_series(const String &p_title, const PackedFloat32Array &p_out, const PackedFloat32Array &p_in);
+};
+
 class EditorNetworkProfiler : public VBoxContainer {
 	GDCLASS(EditorNetworkProfiler, VBoxContainer)
 
@@ -75,6 +91,29 @@ private:
 	LineEdit *incoming_bandwidth_text = nullptr;
 	LineEdit *outgoing_bandwidth_text = nullptr;
 	Tree *replication_display = nullptr;
+	Tree *peers_display = nullptr;
+	Tree *prediction_display = nullptr;
+	NetworkGraph *graph = nullptr;
+	Array peer_stats;
+
+	struct History {
+		PackedFloat32Array out;
+		PackedFloat32Array in;
+		void push(float p_out, float p_in);
+	};
+	HashMap<String, History> peer_history;
+	HashMap<ObjectID, History> sync_history;
+	HashMap<ObjectID, Vector2i> sync_window;
+	uint64_t last_sync_history_msec = 0;
+	String graph_peer;
+	ObjectID graph_sync;
+
+	void _peer_selected();
+	void _sync_selected();
+	void _update_graph();
+	static String _connection_key(const Dictionary &p_snapshot, int p_peer);
+	void _record_sync_history();
+	void refresh_prediction_data();
 
 	HashMap<ObjectID, RPCNodeInfo> rpc_data;
 	HashMap<ObjectID, SyncInfo> sync_data;
@@ -119,6 +158,8 @@ public:
 	void add_rpc_frame_data(const RPCNodeInfo &p_frame);
 	void add_sync_frame_data(const SyncInfo &p_frame);
 	void set_bandwidth(int p_incoming, int p_outgoing);
+	void set_peer_stats(const Array &p_snapshots);
+	void refresh_peer_data();
 	bool is_profiling();
 
 	void set_profiling(bool p_pressed);

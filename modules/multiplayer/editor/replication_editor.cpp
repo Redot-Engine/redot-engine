@@ -265,7 +265,7 @@ ReplicationEditor::ReplicationEditor() {
 
 	tree = memnew(Tree);
 	tree->set_hide_root(true);
-	tree->set_columns(5);
+	tree->set_columns(10);
 	tree->set_column_titles_visible(true);
 	tree->set_column_title(0, TTR("Properties"));
 	tree->set_column_expand(0, true);
@@ -278,7 +278,22 @@ ReplicationEditor::ReplicationEditor() {
 	tree->set_column_title(3, TTR("Precision"));
 	tree->set_column_custom_minimum_width(3, 100);
 	tree->set_column_expand(3, false);
+	tree->set_column_title(4, TTR("Interpolation"));
+	tree->set_column_custom_minimum_width(4, 100);
 	tree->set_column_expand(4, false);
+	tree->set_column_title(5, TTR("Min"));
+	tree->set_column_custom_minimum_width(5, 80);
+	tree->set_column_expand(5, false);
+	tree->set_column_title(6, TTR("Max"));
+	tree->set_column_custom_minimum_width(6, 80);
+	tree->set_column_expand(6, false);
+	tree->set_column_title(7, TTR("Bits"));
+	tree->set_column_custom_minimum_width(7, 60);
+	tree->set_column_expand(7, false);
+	tree->set_column_title(8, TTR("Condition"));
+	tree->set_column_custom_minimum_width(8, 100);
+	tree->set_column_expand(8, false);
+	tree->set_column_expand(9, false);
 	tree->create_item();
 	tree->connect("button_clicked", callable_mp(this, &ReplicationEditor::_tree_button_pressed));
 	tree->connect("item_edited", callable_mp(this, &ReplicationEditor::_tree_item_edited));
@@ -299,6 +314,7 @@ ReplicationEditor::ReplicationEditor() {
 void ReplicationEditor::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("_update_config"), &ReplicationEditor::_update_config);
 	ClassDB::bind_method(D_METHOD("_update_value", "property", "column", "value"), &ReplicationEditor::_update_value);
+	ClassDB::bind_method(D_METHOD("_update_quantization", "property"), &ReplicationEditor::_update_quantization);
 }
 
 bool ReplicationEditor::_can_drop_data_fw(const Point2 &p_point, const Variant &p_data, Control *p_from) const {
@@ -413,7 +429,7 @@ void ReplicationEditor::_tree_item_edited() {
 		return;
 	}
 	int column = tree->get_edited_column();
-	ERR_FAIL_COND(column < 1 || column > 3);
+	ERR_FAIL_COND(column < 1 || column > 8);
 	const NodePath prop = ti->get_metadata(0);
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 
@@ -448,6 +464,49 @@ void ReplicationEditor::_tree_item_edited() {
 		undo_redo->add_undo_method(config.ptr(), "property_set_precision", prop, old_value);
 		undo_redo->add_do_method(this, "_update_value", prop, column, value);
 		undo_redo->add_undo_method(this, "_update_value", prop, column, old_value);
+		undo_redo->add_do_method(this, "_update_quantization", prop);
+		undo_redo->add_undo_method(this, "_update_quantization", prop);
+		undo_redo->commit_action();
+	} else if (column == 4) {
+		undo_redo->create_action(TTR("Set property interpolation"));
+		int value = ti->get_range(column);
+		int old_value = config->property_get_interpolation(prop);
+		undo_redo->add_do_method(config.ptr(), "property_set_interpolation", prop, value);
+		undo_redo->add_undo_method(config.ptr(), "property_set_interpolation", prop, old_value);
+		undo_redo->add_do_method(this, "_update_value", prop, column, value);
+		undo_redo->add_undo_method(this, "_update_value", prop, column, old_value);
+		undo_redo->commit_action();
+	} else if (column == 5 || column == 6) {
+		const Vector2 old_value = config->property_get_quantization_range(prop);
+		Vector2 value = old_value;
+		value[column - 5] = ti->get_range(column);
+		if (!(value.x < value.y)) {
+			ti->set_range(column, old_value[column - 5]);
+			return;
+		}
+		undo_redo->create_action(TTR("Set property quantization range"));
+		undo_redo->add_do_method(config.ptr(), "property_set_quantization_range", prop, value);
+		undo_redo->add_undo_method(config.ptr(), "property_set_quantization_range", prop, old_value);
+		undo_redo->add_do_method(this, "_update_quantization", prop);
+		undo_redo->add_undo_method(this, "_update_quantization", prop);
+		undo_redo->commit_action();
+	} else if (column == 7) {
+		undo_redo->create_action(TTR("Set property quantization bits"));
+		int value = ti->get_range(column);
+		int old_value = config->property_get_quantization_bits(prop);
+		undo_redo->add_do_method(config.ptr(), "property_set_quantization_bits", prop, value);
+		undo_redo->add_undo_method(config.ptr(), "property_set_quantization_bits", prop, old_value);
+		undo_redo->add_do_method(this, "_update_quantization", prop);
+		undo_redo->add_undo_method(this, "_update_quantization", prop);
+		undo_redo->commit_action();
+	} else if (column == 8) {
+		undo_redo->create_action(TTR("Set property condition"));
+		int value = ti->get_range(column);
+		int old_value = config->property_get_condition(prop);
+		undo_redo->add_do_method(config.ptr(), "property_set_condition", prop, value);
+		undo_redo->add_undo_method(config.ptr(), "property_set_condition", prop, old_value);
+		undo_redo->add_do_method(this, "_update_value", prop, column, value);
+		undo_redo->add_undo_method(this, "_update_value", prop, column, old_value);
 		undo_redo->commit_action();
 	} else {
 		ERR_FAIL();
@@ -478,6 +537,10 @@ void ReplicationEditor::_dialog_closed(bool p_confirmed) {
 		bool spawn = config->property_get_spawn(prop);
 		SceneReplicationConfig::ReplicationMode mode = config->property_get_replication_mode(prop);
 		SceneReplicationConfig::ReplicationPrecision precision = config->property_get_precision(prop);
+		SceneReplicationConfig::ReplicationInterpolation interpolation = config->property_get_interpolation(prop);
+		SceneReplicationConfig::ReplicationCondition condition = config->property_get_condition(prop);
+		Vector2 quantization_range = config->property_get_quantization_range(prop);
+		int quantization_bits = config->property_get_quantization_bits(prop);
 		EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 		undo_redo->create_action(TTR("Remove Property"));
 		undo_redo->add_do_method(config.ptr(), "remove_property", prop);
@@ -485,6 +548,10 @@ void ReplicationEditor::_dialog_closed(bool p_confirmed) {
 		undo_redo->add_undo_method(config.ptr(), "property_set_spawn", prop, spawn);
 		undo_redo->add_undo_method(config.ptr(), "property_set_replication_mode", prop, mode);
 		undo_redo->add_undo_method(config.ptr(), "property_set_precision", prop, precision);
+		undo_redo->add_undo_method(config.ptr(), "property_set_quantization_range", prop, quantization_range);
+		undo_redo->add_undo_method(config.ptr(), "property_set_quantization_bits", prop, quantization_bits);
+		undo_redo->add_undo_method(config.ptr(), "property_set_interpolation", prop, interpolation);
+		undo_redo->add_undo_method(config.ptr(), "property_set_condition", prop, condition);
 		undo_redo->add_do_method(this, "_update_config");
 		undo_redo->add_undo_method(this, "_update_config");
 		undo_redo->commit_action();
@@ -501,12 +568,48 @@ void ReplicationEditor::_update_value(const NodePath &p_prop, int p_column, int 
 		if (ti->get_metadata(0).operator NodePath() == p_prop) {
 			if (p_column == 1) {
 				ti->set_checked(p_column, p_value != 0);
-			} else if (p_column == 2 || p_column == 3) {
+			} else if ((p_column >= 2 && p_column <= 4) || p_column == 8) {
 				ti->set_range(p_column, p_value);
 			}
 			return;
 		}
 		ti = ti->get_next();
+	}
+}
+
+void ReplicationEditor::_update_quantization(const NodePath &p_prop) {
+	if (!tree->get_root() || config.is_null()) {
+		return;
+	}
+	TreeItem *ti = tree->get_root()->get_first_child();
+	while (ti && ti->get_metadata(0).operator NodePath() != p_prop) {
+		ti = ti->get_next();
+	}
+	if (ti) {
+		_set_quantization_cells(ti, p_prop);
+	}
+}
+
+void ReplicationEditor::_set_quantization_cells(TreeItem *p_item, const NodePath &p_prop) {
+	const bool ranged = config->property_get_precision(p_prop) == SceneReplicationConfig::PRECISION_RANGED;
+	const Vector2 range = config->property_get_quantization_range(p_prop);
+	for (int col = 5; col <= 7; col++) {
+		p_item->set_text_alignment(col, HORIZONTAL_ALIGNMENT_CENTER);
+		p_item->set_editable(col, ranged);
+		if (!ranged) {
+			p_item->set_cell_mode(col, TreeItem::CELL_MODE_STRING);
+			p_item->set_text(col, "-");
+			continue;
+		}
+		p_item->set_cell_mode(col, TreeItem::CELL_MODE_RANGE);
+		p_item->set_text(col, "");
+		if (col == 7) {
+			p_item->set_range_config(col, 1, 30, 1);
+			p_item->set_range(col, config->property_get_quantization_bits(p_prop));
+		} else {
+			p_item->set_range_config(col, -1e9, 1e9, 0.001);
+			p_item->set_range(col, range[col - 5]);
+		}
 	}
 }
 
@@ -524,7 +627,7 @@ void ReplicationEditor::_update_config() {
 	}
 	for (int i = 0; i < props.size(); i++) {
 		const NodePath path = props[i];
-		_add_property(path, config->property_get_spawn(path), config->property_get_replication_mode(path), config->property_get_precision(path));
+		_add_property(path, config->property_get_spawn(path), config->property_get_replication_mode(path), config->property_get_precision(path), config->property_get_interpolation(path));
 	}
 }
 
@@ -566,7 +669,7 @@ static bool can_sync(const Variant &p_var) {
 	}
 }
 
-void ReplicationEditor::_add_property(const NodePath &p_property, bool p_spawn, SceneReplicationConfig::ReplicationMode p_mode, SceneReplicationConfig::ReplicationPrecision p_precision) {
+void ReplicationEditor::_add_property(const NodePath &p_property, bool p_spawn, SceneReplicationConfig::ReplicationMode p_mode, SceneReplicationConfig::ReplicationPrecision p_precision, SceneReplicationConfig::ReplicationInterpolation p_interpolation) {
 	String prop = String(p_property);
 	TreeItem *item = tree->create_item();
 	item->set_selectable(0, false);
@@ -574,6 +677,11 @@ void ReplicationEditor::_add_property(const NodePath &p_property, bool p_spawn, 
 	item->set_selectable(2, false);
 	item->set_selectable(3, false);
 	item->set_selectable(4, false);
+	item->set_selectable(5, false);
+	item->set_selectable(6, false);
+	item->set_selectable(7, false);
+	item->set_selectable(8, false);
+	item->set_selectable(9, false);
 	item->set_text(0, prop);
 	item->set_metadata(0, prop);
 	Node *root_node = current && !current->get_root_path().is_empty() ? current->get_node(current->get_root_path()) : nullptr;
@@ -598,7 +706,7 @@ void ReplicationEditor::_add_property(const NodePath &p_property, bool p_spawn, 
 	} else {
 		item->set_icon(0, icon);
 	}
-	item->add_button(4, get_theme_icon(SNAME("Remove"), EditorStringName(EditorIcons)));
+	item->add_button(9, get_theme_icon(SNAME("Remove"), EditorStringName(EditorIcons)));
 	item->set_text_alignment(1, HORIZONTAL_ALIGNMENT_CENTER);
 	item->set_cell_mode(1, TreeItem::CELL_MODE_CHECK);
 	item->set_checked(1, p_spawn);
@@ -611,8 +719,23 @@ void ReplicationEditor::_add_property(const NodePath &p_property, bool p_spawn, 
 	item->set_editable(2, true);
 	item->set_text_alignment(3, HORIZONTAL_ALIGNMENT_CENTER);
 	item->set_cell_mode(3, TreeItem::CELL_MODE_RANGE);
-	item->set_range_config(3, 0, 1, 1);
-	item->set_text(3, TTR("Full", "Replication Precision") + "," + TTR("Half", "Replication Precision"));
+	item->set_range_config(3, 0, 2, 1);
+	item->set_text(3, TTR("Full", "Replication Precision") + "," + TTR("Half", "Replication Precision") + "," + TTR("Ranged", "Replication Precision"));
 	item->set_range(3, (int)p_precision);
 	item->set_editable(3, true);
+	item->set_text_alignment(4, HORIZONTAL_ALIGNMENT_CENTER);
+	item->set_cell_mode(4, TreeItem::CELL_MODE_RANGE);
+	item->set_range_config(4, 0, 2, 1);
+	item->set_text(4, TTR("None", "Replication Interpolation") + "," + TTR("Linear", "Replication Interpolation") + "," + TTR("Angle", "Replication Interpolation"));
+	item->set_range(4, (int)p_interpolation);
+	item->set_editable(4, true);
+	item->set_text_alignment(8, HORIZONTAL_ALIGNMENT_CENTER);
+	item->set_cell_mode(8, TreeItem::CELL_MODE_RANGE);
+	item->set_range_config(8, 0, 2, 1);
+	item->set_text(8, TTR("None", "Replication Condition") + "," + TTR("Owner Only", "Replication Condition") + "," + TTR("Skip Owner", "Replication Condition"));
+	item->set_range(8, config.is_valid() && config->has_property(p_property) ? (int)config->property_get_condition(p_property) : 0);
+	item->set_editable(8, true);
+	if (config.is_valid() && config->has_property(p_property)) {
+		_set_quantization_cells(item, p_property);
+	}
 }

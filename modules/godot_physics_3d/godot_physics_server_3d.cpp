@@ -48,6 +48,7 @@
 
 #include "core/debugger/engine_debugger.h"
 #include "core/os/os.h"
+#include "core/variant/typed_array.h"
 
 #define FLUSH_QUERY_CHECK(m_object) \
 	ERR_FAIL_COND_MSG(m_object->get_space() && flushing_queries, "Can't change this state while flushing queries. Use call_deferred() or set_deferred() to change monitoring state instead.");
@@ -691,6 +692,13 @@ void GodotPhysicsServer3D::body_set_state(RID p_body, BodyState p_state, const V
 	ERR_FAIL_NULL(body);
 
 	body->set_state(p_state, p_variant);
+}
+
+void GodotPhysicsServer3D::body_teleport(RID p_body, const Transform3D &p_transform) {
+	GodotBody3D *body = body_owner.get_or_null(p_body);
+	ERR_FAIL_NULL(body);
+
+	body->teleport(p_transform);
 }
 
 Variant GodotPhysicsServer3D::body_get_state(RID p_body, BodyState p_state) const {
@@ -1694,6 +1702,72 @@ void GodotPhysicsServer3D::step(real_t p_step) {
 		island_count += E->get_island_count();
 		active_objects += E->get_active_objects();
 		collision_pairs += E->get_collision_pairs();
+	}
+}
+
+void GodotPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArray<RID> &p_bodies) {
+	GodotSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND(p_delta <= 0);
+	ERR_FAIL_COND_MSG(space->is_locked() || flushing_queries, "Can't step a space while it is being stepped or its queries are being flushed.");
+	if (!active) {
+		return;
+	}
+
+	HashSet<const GodotBody3D *> simulated;
+	for (int i = 0; i < p_bodies.size(); i++) {
+		const GodotBody3D *body = body_owner.get_or_null(p_bodies[i]);
+		ERR_CONTINUE_MSG(!body || body->get_space() != space, "Bodies to simulate must belong to the stepped space.");
+		simulated.insert(body);
+	}
+	if (!p_bodies.is_empty() && simulated.is_empty()) {
+		return;
+	}
+
+	struct SavedBody {
+		GodotBody3D *body = nullptr;
+		GodotBody3D::StepSnapshot snapshot;
+	};
+	LocalVector<SavedBody> saved;
+	if (!simulated.is_empty()) {
+		for (GodotCollisionObject3D *E : space->get_objects()) {
+			if (E->get_type() != GodotCollisionObject3D::TYPE_BODY) {
+				continue;
+			}
+			GodotBody3D *body = static_cast<GodotBody3D *>(E);
+			if (body->get_mode() == PhysicsServer3D::BODY_MODE_STATIC || simulated.has(body)) {
+				continue;
+			}
+			SavedBody entry;
+			entry.body = body;
+			body->save_step_snapshot(entry.snapshot);
+			saved.push_back(entry);
+		}
+	}
+
+	_update_shapes();
+	stepper->step(space, p_delta);
+
+	// Bodies that were not simulated only acted as obstacles.
+	// Callbacks they had pending from a regular step are left for the regular flush.
+	LocalVector<RID> pending_queries;
+	for (const SavedBody &E : saved) {
+		E.body->restore_step_snapshot(E.snapshot);
+		if (E.snapshot.query_pending) {
+			E.body->cancel_state_query();
+			pending_queries.push_back(E.body->get_self());
+		}
+	}
+
+	flushing_queries = true;
+	space->call_queries();
+	flushing_queries = false;
+
+	for (const RID &rid : pending_queries) {
+		GodotBody3D *body = body_owner.get_or_null(rid);
+		if (body && body->get_space() == space) {
+			body->queue_state_query();
+		}
 	}
 }
 

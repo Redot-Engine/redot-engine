@@ -83,8 +83,10 @@ private:
 	void _tree_button_pressed(Object *p_item, int p_column, int p_id, MouseButton p_button);
 	void _update_value(const NodePath &p_prop, int p_column, int p_checked);
 	void _update_config();
+	void _update_quantization(const NodePath &p_prop);
+	void _set_quantization_cells(TreeItem *p_item, const NodePath &p_prop);
 	void _dialog_closed(bool p_confirmed);
-	void _add_property(const NodePath &p_property, bool p_spawn, SceneReplicationConfig::ReplicationMode p_mode, SceneReplicationConfig::ReplicationPrecision p_precision = SceneReplicationConfig::PRECISION_FULL);
+	void _add_property(const NodePath &p_property, bool p_spawn, SceneReplicationConfig::ReplicationMode p_mode, SceneReplicationConfig::ReplicationPrecision p_precision = SceneReplicationConfig::PRECISION_FULL, SceneReplicationConfig::ReplicationInterpolation p_interpolation = SceneReplicationConfig::INTERPOLATION_NONE);
 
 	void _pick_node_filter_text_changed(const String &p_newtext);
 	void _pick_node_select_recursive(TreeItem *p_item, const String &p_filter, Vector<Node *> &p_select_candidates);

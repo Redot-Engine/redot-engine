@@ -1,0 +1,7 @@
+GDTEST_RUNTIME_ERROR
+AAAA
+>> SCRIPT ERROR at runtime/errors/struct_spoofed_layout.gd:19 on subtest_param(): Invalid type in function 'RefCounted::param (Callable)'. Cannot convert argument 1 from Struct to Struct.
+>> SCRIPT ERROR at runtime/errors/struct_spoofed_layout.gd:23 on subtest_local(): Trying to assign value of type 'String' to a variable of type 'int'.
+>> SCRIPT ERROR at runtime/errors/struct_spoofed_layout.gd:28 on subtest_array(): Trying to assign value of type 'String' to a variable of type 'int'.
+>> SCRIPT ERROR at runtime/errors/struct_spoofed_layout.gd:32 on subtest_member(): Trying to assign value of type 'String' to a variable of type 'int'.
+42

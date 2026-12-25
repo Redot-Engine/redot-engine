@@ -39,6 +39,7 @@
 #include "register_types.h"
 
 #include "multiplayer_debugger.h"
+#include "multiplayer_replay_peer.h"
 #include "multiplayer_spawner.h"
 #include "multiplayer_synchronizer.h"
 #include "scene_multiplayer.h"
@@ -55,6 +56,7 @@ void initialize_multiplayer_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(MultiplayerSpawner);
 		GDREGISTER_CLASS(MultiplayerSynchronizer);
 		GDREGISTER_CLASS(OfflineMultiplayerPeer);
+		GDREGISTER_CLASS(MultiplayerReplayPeer);
 		GDREGISTER_CLASS(SceneMultiplayer);
 		if (GD_IS_CLASS_ENABLED(MultiplayerAPI)) {
 			MultiplayerAPI::set_default_interface("SceneMultiplayer");

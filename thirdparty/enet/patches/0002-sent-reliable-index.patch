@@ -1,0 +1,258 @@
+diff --git a/thirdparty/enet/enet/enet.h b/thirdparty/enet/enet/enet.h
+index ccd8382c23..254fd488a1 100644
+--- a/thirdparty/enet/enet/enet.h
++++ b/thirdparty/enet/enet/enet.h
+@@ -330,6 +330,10 @@ typedef struct _ENetPeer
+    enet_uint32   unsequencedWindow [ENET_PEER_UNSEQUENCED_WINDOW_SIZE / 32]; 
+    enet_uint32   eventData;
+    size_t        totalWaitingData;
++   struct _ENetOutgoingCommand ** sentReliableIndex;
++   size_t        sentReliableIndexMask;
++   size_t        sentReliableIndexCount;
++   int           sentReliableIndexDisabled;
+ } ENetPeer;
+ 
+ /** An ENet packet compressor for compressing UDP packets before socket sends or receives.
+@@ -599,6 +603,9 @@ extern int                   enet_peer_throttle (ENetPeer *, enet_uint32);
+ extern void                  enet_peer_reset_queues (ENetPeer *);
+ extern int                   enet_peer_has_outgoing_commands (ENetPeer *);
+ extern void                  enet_peer_setup_outgoing_command (ENetPeer *, ENetOutgoingCommand *);
++extern void                  enet_peer_index_sent_reliable_command (ENetPeer *, ENetOutgoingCommand *);
++extern void                  enet_peer_unindex_sent_reliable_command (ENetPeer *, ENetOutgoingCommand *);
++extern ENetOutgoingCommand * enet_peer_find_sent_reliable_command (ENetPeer *, enet_uint16, enet_uint8);
+ extern ENetOutgoingCommand * enet_peer_queue_outgoing_command (ENetPeer *, const ENetProtocol *, ENetPacket *, enet_uint32, enet_uint16);
+ extern ENetIncomingCommand * enet_peer_queue_incoming_command (ENetPeer *, const ENetProtocol *, const void *, size_t, enet_uint32, enet_uint32);
+ extern ENetAcknowledgement * enet_peer_queue_acknowledgement (ENetPeer *, const ENetProtocol *, enet_uint16);
+diff --git a/thirdparty/enet/peer.c b/thirdparty/enet/peer.c
+index a7ac012079..eded191dc8 100644
+--- a/thirdparty/enet/peer.c
++++ b/thirdparty/enet/peer.c
+@@ -328,6 +328,11 @@ enet_peer_reset_queues (ENetPeer * peer)
+       enet_free (enet_list_remove (enet_list_begin (& peer -> acknowledgements)));
+ 
+     enet_peer_reset_outgoing_commands (& peer -> sentReliableCommands);
++    enet_free (peer -> sentReliableIndex);
++    peer -> sentReliableIndex = NULL;
++    peer -> sentReliableIndexMask = 0;
++    peer -> sentReliableIndexCount = 0;
++    peer -> sentReliableIndexDisabled = 0;
+     enet_peer_reset_outgoing_commands (& peer -> outgoingCommands);
+     enet_peer_reset_outgoing_commands (& peer -> outgoingSendReliableCommands);
+     enet_peer_reset_incoming_commands (& peer -> dispatchedCommands);
+@@ -349,6 +354,165 @@ enet_peer_reset_queues (ENetPeer * peer)
+     peer -> channelCount = 0;
+ }
+ 
++/* Hash index over sentReliableCommands keyed by channel and reliable sequence number, so acknowledgements
++   do not scan the list. Falls back to scanning until the list drains if a key repeats or allocation fails. */
++
++static size_t
++enet_peer_sent_reliable_slot (enet_uint8 channelID, enet_uint16 reliableSequenceNumber, size_t mask)
++{
++    enet_uint32 hash = (((enet_uint32) channelID << 16) | reliableSequenceNumber) * 0x9E3779B1u;
++    return (hash ^ (hash >> 16)) & mask;
++}
++
++static void
++enet_peer_disable_sent_reliable_index (ENetPeer * peer)
++{
++    enet_free (peer -> sentReliableIndex);
++    peer -> sentReliableIndex = NULL;
++    peer -> sentReliableIndexMask = 0;
++    peer -> sentReliableIndexCount = 0;
++    peer -> sentReliableIndexDisabled = 1;
++}
++
++static int
++enet_peer_insert_sent_reliable_slot (ENetOutgoingCommand ** table, size_t mask, ENetOutgoingCommand * outgoingCommand)
++{
++    size_t slot = enet_peer_sent_reliable_slot (outgoingCommand -> command.header.channelID, outgoingCommand -> reliableSequenceNumber, mask);
++
++    while (table [slot] != NULL)
++    {
++       if (table [slot] -> reliableSequenceNumber == outgoingCommand -> reliableSequenceNumber &&
++           table [slot] -> command.header.channelID == outgoingCommand -> command.header.channelID)
++         return -1;
++
++       slot = (slot + 1) & mask;
++    }
++
++    table [slot] = outgoingCommand;
++    return 0;
++}
++
++void
++enet_peer_index_sent_reliable_command (ENetPeer * peer, ENetOutgoingCommand * outgoingCommand)
++{
++    if (peer -> sentReliableIndexDisabled)
++    {
++       if (enet_list_front (& peer -> sentReliableCommands) != outgoingCommand)
++         return;
++
++       peer -> sentReliableIndexDisabled = 0;
++    }
++
++    if ((peer -> sentReliableIndexCount + 1) * 2 > peer -> sentReliableIndexMask + 1)
++    {
++       size_t capacity = peer -> sentReliableIndex != NULL ? (peer -> sentReliableIndexMask + 1) * 2 : 64;
++       ENetOutgoingCommand ** table = (ENetOutgoingCommand **) enet_malloc (capacity * sizeof (ENetOutgoingCommand *));
++       size_t slot;
++
++       if (table == NULL)
++       {
++          enet_peer_disable_sent_reliable_index (peer);
++          return;
++       }
++
++       memset (table, 0, capacity * sizeof (ENetOutgoingCommand *));
++
++       if (peer -> sentReliableIndex != NULL)
++       {
++          for (slot = 0; slot <= peer -> sentReliableIndexMask; ++ slot)
++            if (peer -> sentReliableIndex [slot] != NULL)
++              enet_peer_insert_sent_reliable_slot (table, capacity - 1, peer -> sentReliableIndex [slot]);
++
++          enet_free (peer -> sentReliableIndex);
++       }
++
++       peer -> sentReliableIndex = table;
++       peer -> sentReliableIndexMask = capacity - 1;
++    }
++
++    if (enet_peer_insert_sent_reliable_slot (peer -> sentReliableIndex, peer -> sentReliableIndexMask, outgoingCommand) < 0)
++    {
++       enet_peer_disable_sent_reliable_index (peer);
++       return;
++    }
++
++    ++ peer -> sentReliableIndexCount;
++}
++
++void
++enet_peer_unindex_sent_reliable_command (ENetPeer * peer, ENetOutgoingCommand * outgoingCommand)
++{
++    ENetOutgoingCommand ** table = peer -> sentReliableIndex;
++    size_t mask = peer -> sentReliableIndexMask, slot, next, home;
++
++    if (table == NULL)
++      return;
++
++    slot = enet_peer_sent_reliable_slot (outgoingCommand -> command.header.channelID, outgoingCommand -> reliableSequenceNumber, mask);
++
++    while (table [slot] != outgoingCommand)
++    {
++       if (table [slot] == NULL)
++         return;
++
++       slot = (slot + 1) & mask;
++    }
++
++    table [slot] = NULL;
++    -- peer -> sentReliableIndexCount;
++
++    for (next = (slot + 1) & mask; table [next] != NULL; next = (next + 1) & mask)
++    {
++       home = enet_peer_sent_reliable_slot (table [next] -> command.header.channelID, table [next] -> reliableSequenceNumber, mask);
++
++       if (slot <= next ? (slot < home && home <= next) : (slot < home || home <= next))
++         continue;
++
++       table [slot] = table [next];
++       table [next] = NULL;
++       slot = next;
++    }
++}
++
++ENetOutgoingCommand *
++enet_peer_find_sent_reliable_command (ENetPeer * peer, enet_uint16 reliableSequenceNumber, enet_uint8 channelID)
++{
++    ENetListIterator currentCommand;
++    size_t slot;
++
++    if (peer -> sentReliableIndexDisabled)
++    {
++       for (currentCommand = enet_list_begin (& peer -> sentReliableCommands);
++            currentCommand != enet_list_end (& peer -> sentReliableCommands);
++            currentCommand = enet_list_next (currentCommand))
++       {
++          ENetOutgoingCommand * outgoingCommand = (ENetOutgoingCommand *) currentCommand;
++
++          if (outgoingCommand -> reliableSequenceNumber == reliableSequenceNumber &&
++              outgoingCommand -> command.header.channelID == channelID)
++            return outgoingCommand;
++       }
++
++       return NULL;
++    }
++
++    if (peer -> sentReliableIndex == NULL)
++      return NULL;
++
++    for (slot = enet_peer_sent_reliable_slot (channelID, reliableSequenceNumber, peer -> sentReliableIndexMask);
++         peer -> sentReliableIndex [slot] != NULL;
++         slot = (slot + 1) & peer -> sentReliableIndexMask)
++    {
++       ENetOutgoingCommand * outgoingCommand = peer -> sentReliableIndex [slot];
++
++       if (outgoingCommand -> reliableSequenceNumber == reliableSequenceNumber &&
++           outgoingCommand -> command.header.channelID == channelID)
++         return outgoingCommand;
++    }
++
++    return NULL;
++}
++
+ void
+ enet_peer_on_connect (ENetPeer * peer)
+ {
+diff --git a/thirdparty/enet/protocol.c b/thirdparty/enet/protocol.c
+index 5f18700599..b3c9ae5696 100644
+--- a/thirdparty/enet/protocol.c
++++ b/thirdparty/enet/protocol.c
+@@ -220,23 +220,14 @@ enet_protocol_find_sent_reliable_command (ENetList * list, enet_uint16 reliableS
+ static ENetProtocolCommand
+ enet_protocol_remove_sent_reliable_command (ENetPeer * peer, enet_uint16 reliableSequenceNumber, enet_uint8 channelID)
+ {
+-    ENetOutgoingCommand * outgoingCommand = NULL;
+-    ENetListIterator currentCommand;
++    ENetOutgoingCommand * outgoingCommand;
+     ENetProtocolCommand commandNumber;
+     int wasSent = 1;
+ 
+-    for (currentCommand = enet_list_begin (& peer -> sentReliableCommands);
+-         currentCommand != enet_list_end (& peer -> sentReliableCommands);
+-         currentCommand = enet_list_next (currentCommand))
+-    {
+-       outgoingCommand = (ENetOutgoingCommand *) currentCommand;
+-        
+-       if (outgoingCommand -> reliableSequenceNumber == reliableSequenceNumber &&
+-           outgoingCommand -> command.header.channelID == channelID)
+-         break;
+-    }
+-
+-    if (currentCommand == enet_list_end (& peer -> sentReliableCommands))
++    outgoingCommand = enet_peer_find_sent_reliable_command (peer, reliableSequenceNumber, channelID);
++    if (outgoingCommand != NULL)
++      enet_peer_unindex_sent_reliable_command (peer, outgoingCommand);
++    else
+     {
+        outgoingCommand = enet_protocol_find_sent_reliable_command (& peer -> outgoingCommands, reliableSequenceNumber, channelID);
+        if (outgoingCommand == NULL)
+@@ -1384,6 +1375,8 @@ enet_protocol_check_timeouts (ENetHost * host, ENetPeer * peer, ENetEvent * even
+ 
+        outgoingCommand -> roundTripTimeout *= 2;
+ 
++       enet_peer_unindex_sent_reliable_command (peer, outgoingCommand);
++
+        if (outgoingCommand -> packet != NULL)
+        {
+          peer -> reliableDataInTransit -= outgoingCommand -> fragmentLength;
+@@ -1510,6 +1503,8 @@ enet_protocol_check_outgoing_commands (ENetHost * host, ENetPeer * peer, ENetLis
+           enet_list_insert (enet_list_end (& peer -> sentReliableCommands),
+                             enet_list_remove (& outgoingCommand -> outgoingCommandList));
+ 
++          enet_peer_index_sent_reliable_command (peer, outgoingCommand);
++
+           outgoingCommand -> sentTime = host -> serviceTime;
+ 
+           host -> headerFlags |= ENET_PROTOCOL_HEADER_FLAG_SENT_TIME;

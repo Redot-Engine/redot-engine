@@ -296,6 +296,18 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 
 				incr += 4;
 			} break;
+			case OPCODE_GET_STRUCT_FIELD: {
+				text += "get struct field ";
+				text += DADDR(2);
+				text += " = ";
+				text += DADDR(1);
+				text += "[";
+				text += itos(_code_ptr[ip + 4]);
+				text += "] else jump ";
+				text += itos(_code_ptr[ip + 5]);
+
+				incr += 6;
+			} break;
 			case OPCODE_GET_KEYED_VALIDATED: {
 				text += "get keyed validated ";
 				text += DADDR(3);

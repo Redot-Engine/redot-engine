@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MultiplayerReplayPeer" inherits="MultiplayerPeer" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Plays back a multiplayer session recorded with [method SceneMultiplayer.start_recording].
+	</brief_description>
+	<description>
+		Feeds the packets recorded by a client back into a [SceneMultiplayer] at their original timing, so spawns, synchronization and RPCs are replayed through the same code as in the live session. Assign it as the [member MultiplayerAPI.multiplayer_peer] of a scene laid out like the one that recorded:
+		[codeblock]
+		var replay := MultiplayerReplayPeer.new()
+		replay.load(FileAccess.get_file_as_bytes("user://match.replay"))
+		multiplayer.multiplayer_peer = replay
+		[/codeblock]
+		The local peer takes the unique ID of the recording client, so properties using [constant SceneReplicationConfig.CONDITION_OWNER_ONLY] are replayed as that client saw them. It is never the input authority, so predicted nodes are shown as the server sent them. Packets sent while replaying are discarded, and [method SceneMultiplayer.is_replaying] returns [code]true[/code].
+		[b]Warning:[/b] Playing a replay is like connecting to the server that recorded it: the file decides which peer sent each packet, so it can call any RPC and spawn or synchronize any node that the live server could. Only play replays from trusted sources, and play them in a scene that does not share nodes with a live session.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="get_length" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the duration of the loaded replay in seconds.
+			</description>
+		</method>
+		<method name="get_position" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the current playback position in seconds.
+			</description>
+		</method>
+		<method name="is_finished" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] once every recorded packet has been delivered.
+			</description>
+		</method>
+		<method name="is_seeking" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] while the packets skipped by [method seek] are being delivered.
+			</description>
+		</method>
+		<method name="load">
+			<return type="int" enum="Error" />
+			<param index="0" name="data" type="PackedByteArray" />
+			<description>
+				Loads a replay returned by [method SceneMultiplayer.stop_recording]. Playback starts on the first poll after the peer is assigned to a [SceneMultiplayer]. Loading into a peer that is already playing resets the replicated state on the next poll, like seeking backward.
+			</description>
+		</method>
+		<method name="seek">
+			<return type="void" />
+			<param index="0" name="time" type="float" />
+			<description>
+				Moves playback to [param time], in seconds. Seeking forward delivers the skipped packets on the next poll. Seeking backward resets the replicated state on the next poll, as if the connection was lost and made again: nodes spawned by the replay are freed, [signal MultiplayerAPI.peer_disconnected] and [signal MultiplayerAPI.connected_to_server] are emitted, and everything up to [param time] is delivered again. Use [method is_seeking] to skip effects such as sounds while the skipped packets are processed.
+				[b]Note:[/b] Only replicated state is reset. Nodes that are not spawned by the replay keep their script state.
+			</description>
+		</method>
+	</methods>
+	<members>
+		<member name="paused" type="bool" setter="set_paused" getter="is_paused" default="false">
+			If [code]true[/code], playback is paused.
+		</member>
+		<member name="speed" type="float" setter="set_speed" getter="get_speed" default="1.0">
+			Playback speed. Interpolation follows speed changes and pauses.
+		</member>
+	</members>
+	<signals>
+		<signal name="finished">
+			<description>
+				Emitted once every recorded packet has been delivered.
+			</description>
+		</signal>
+	</signals>
+</class>

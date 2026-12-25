@@ -115,6 +115,13 @@ public:
 	FUNC2(space_set_active, RID, bool);
 	FUNC1RC(bool, space_is_active, RID);
 
+	virtual void space_step(RID p_space, real_t p_delta, const TypedArray<RID> &p_bodies) override {
+		ERR_FAIL_COND_MSG(create_thread, "Spaces can't be stepped manually while physics runs on a separate thread.");
+		ERR_FAIL_COND(!Thread::is_main_thread());
+		command_queue.flush_if_pending();
+		physics_server_2d->space_step(p_space, p_delta, p_bodies);
+	}
+
 	FUNC3(space_set_param, RID, SpaceParameter, real_t);
 	FUNC2RC(real_t, space_get_param, RID, SpaceParameter);
 
@@ -231,6 +238,7 @@ public:
 	FUNC1(body_reset_mass_properties, RID);
 
 	FUNC3(body_set_state, RID, BodyState, const Variant &);
+	FUNC2(body_teleport, RID, const Transform2D &);
 	FUNC2RC(Variant, body_get_state, RID, BodyState);
 
 	FUNC2(body_apply_central_impulse, RID, const Vector2 &);

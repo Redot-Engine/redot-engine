@@ -38,6 +38,9 @@
 
 #include "enet_multiplayer_peer.h"
 
+#include "core/object/message_queue.h"
+#include "core/os/thread.h"
+
 void ENetMultiplayerPeer::set_target_peer(int p_peer) {
 	target_peer = p_peer;
 }
@@ -70,11 +73,12 @@ Error ENetMultiplayerPeer::create_server(int p_port, int p_max_clients, int p_ma
 	set_refuse_new_connections(false);
 	Ref<ENetConnection> host;
 	host.instantiate();
-	Error err = host->create_host_bound(bind_ip, p_port, p_max_clients, 0, p_max_channels > 0 ? p_max_channels + SYSCH_MAX : 0, p_out_bandwidth);
+	Error err = host->create_host_bound(bind_ip, p_port, p_max_clients, p_max_channels > 0 ? p_max_channels + SYSCH_MAX : 0, p_in_bandwidth, p_out_bandwidth);
 	if (err != OK) {
 		return err;
 	}
 
+	host->set_replace_stale_peers(true);
 	active_mode = MODE_SERVER;
 	unique_id = 1;
 	connection_status = CONNECTION_CONNECTED;
@@ -182,58 +186,76 @@ void ENetMultiplayerPeer::poll() {
 				close();
 				return;
 			}
-			ENetConnection::Event event;
-			ENetConnection::EventType ret = hosts[0]->service(0, event);
-			do {
-				if (ret == ENetConnection::EVENT_CONNECT) {
-					connection_status = CONNECTION_CONNECTED;
-					emit_signal(SNAME("peer_connected"), 1);
-				} else if (ret == ENetConnection::EVENT_DISCONNECT) {
-					if (connection_status == CONNECTION_CONNECTED) {
-						// Client just disconnected from server.
-						emit_signal(SNAME("peer_disconnected"), 1);
+			for (int pass = 0; pass < MAX_SERVICE_PASSES && hosts.has(0); pass++) {
+				const uint32_t received = hosts[0]->get_received_datagram_count();
+				ENetConnection::Event event;
+				ENetConnection::EventType ret = hosts[0]->service(0, event);
+				do {
+					if (ret == ENetConnection::EVENT_CONNECT) {
+						connection_status = CONNECTION_CONNECTED;
+						emit_signal(SNAME("peer_connected"), 1);
+					} else if (ret == ENetConnection::EVENT_DISCONNECT) {
+						if (connection_status == CONNECTION_CONNECTED) {
+							// Client just disconnected from server.
+							emit_signal(SNAME("peer_disconnected"), 1);
+						}
+						close();
+					} else if (ret == ENetConnection::EVENT_RECEIVE) {
+						_store_packet(1, event);
+					} else if (ret != ENetConnection::EVENT_NONE) {
+						close(); // Error.
 					}
-					close();
-				} else if (ret == ENetConnection::EVENT_RECEIVE) {
-					_store_packet(1, event);
-				} else if (ret != ENetConnection::EVENT_NONE) {
-					close(); // Error.
+				} while (hosts.has(0) && hosts[0]->check_events(ret, event) > 0);
+				if (!hosts.has(0) || hosts[0]->get_received_datagram_count() - received < ENET_RECEIVE_BATCH) {
+					break; // Socket drained.
 				}
-			} while (hosts.has(0) && hosts[0]->check_events(ret, event) > 0);
+			}
 		} break;
 		case MODE_SERVER: {
-			ENetConnection::Event event;
-			ENetConnection::EventType ret = hosts[0]->service(0, event);
-			do {
-				if (ret == ENetConnection::EVENT_CONNECT) {
-					if (is_refusing_new_connections()) {
-						event.peer->reset();
-						continue;
+			for (int pass = 0; pass < MAX_SERVICE_PASSES && hosts.has(0); pass++) {
+				const uint32_t received = hosts[0]->get_received_datagram_count();
+				ENetConnection::Event event;
+				ENetConnection::EventType ret = hosts[0]->service(0, event);
+				do {
+					if (ret == ENetConnection::EVENT_CONNECT) {
+						if (is_refusing_new_connections()) {
+							event.peer->reset();
+							continue;
+						}
+						// Client joined with invalid ID, probably trying to exploit us.
+						if (event.data < 2 || event.data > INT32_MAX || peers.has((int)event.data)) {
+							event.peer->reset();
+							continue;
+						}
+						if (event.peer->get_channels() < SYSCH_MAX || (hosts[0]->get_max_channels() < ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT && event.peer->get_channels() < hosts[0]->get_max_channels())) {
+							event.peer->reset();
+							continue;
+						}
+						int id = event.data;
+						event.peer->set_meta(SNAME("_net_id"), id);
+						peers[id] = event.peer;
+						emit_signal(SNAME("peer_connected"), id);
+					} else if (ret == ENetConnection::EVENT_DISCONNECT) {
+						int id = event.peer->get_meta(SNAME("_net_id"));
+						if (!peers.has(id) || peers[id] != event.peer) {
+							// Never fully connected.
+							continue;
+						}
+						emit_signal(SNAME("peer_disconnected"), id);
+						peers.erase(id);
+					} else if (ret == ENetConnection::EVENT_RECEIVE) {
+						int32_t source = event.peer->get_meta(SNAME("_net_id"));
+						_store_packet(source, event);
+					} else if (ret != ENetConnection::EVENT_NONE) {
+						close(); // Error
 					}
-					// Client joined with invalid ID, probably trying to exploit us.
-					if (event.data < 2 || peers.has((int)event.data)) {
-						event.peer->reset();
-						continue;
-					}
-					int id = event.data;
-					event.peer->set_meta(SNAME("_net_id"), id);
-					peers[id] = event.peer;
-					emit_signal(SNAME("peer_connected"), id);
-				} else if (ret == ENetConnection::EVENT_DISCONNECT) {
-					int id = event.peer->get_meta(SNAME("_net_id"));
-					if (!peers.has(id)) {
-						// Never fully connected.
-						continue;
-					}
-					emit_signal(SNAME("peer_disconnected"), id);
-					peers.erase(id);
-				} else if (ret == ENetConnection::EVENT_RECEIVE) {
-					int32_t source = event.peer->get_meta(SNAME("_net_id"));
-					_store_packet(source, event);
-				} else if (ret != ENetConnection::EVENT_NONE) {
-					close(); // Error
+				} while (hosts.has(0) && hosts[0]->check_events(ret, event) > 0);
+				if (!hosts.has(0) || hosts[0]->get_received_datagram_count() - received < ENET_RECEIVE_BATCH) {
+					break; // Socket drained.
 				}
-			} while (hosts.has(0) && hosts[0]->check_events(ret, event) > 0);
+			}
+			// Peers replaced by a new connection from the same address are reset while servicing.
+			_disconnect_inactive_peers();
 		} break;
 		case MODE_MESH: {
 			HashSet<int> to_drop;
@@ -276,6 +298,7 @@ bool ENetMultiplayerPeer::is_server_relay_supported() const {
 
 void ENetMultiplayerPeer::disconnect_peer(int p_peer, bool p_force) {
 	ERR_FAIL_COND(!_is_active() || !peers.has(p_peer));
+	_flush_pending(); // Disconnecting discards packets that were not sent yet.
 	peers[p_peer]->peer_disconnect(0); // Will be removed during next poll.
 	if (active_mode == MODE_CLIENT || active_mode == MODE_SERVER) {
 		hosts[0]->flush();
@@ -301,6 +324,7 @@ void ENetMultiplayerPeer::close() {
 	}
 
 	_pop_current_packet();
+	_flush_pending();
 
 	for (KeyValue<int, Ref<ENetPacketPeer>> &E : peers) {
 		if (E.value.is_valid() && E.value->get_state() == ENetPacketPeer::STATE_CONNECTED) {
@@ -313,6 +337,11 @@ void ENetMultiplayerPeer::close() {
 	}
 
 	active_mode = MODE_NONE;
+	pending_flush_hosts.clear();
+	for (Packet &P : incoming_packets) {
+		P.packet->referenceCount--;
+		_destroy_unused(P.packet);
+	}
 	incoming_packets.clear();
 	peers.clear();
 	hosts.clear();
@@ -391,14 +420,16 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 			_destroy_unused(packet);
 		} else {
 			peers[target_peer]->send(channel, packet);
+			_destroy_unused(packet);
 		}
 		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
-		hosts[0]->flush();
+		_queue_flush(0);
 
 	} else if (active_mode == MODE_CLIENT) {
 		peers[1]->send(channel, packet); // Send to server for broadcast.
+		_destroy_unused(packet);
 		ERR_FAIL_COND_V(!hosts.has(0), ERR_BUG);
-		hosts[0]->flush();
+		_queue_flush(0);
 
 	} else {
 		if (target_peer <= 0) {
@@ -409,17 +440,46 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 				}
 				E.value->send(channel, packet);
 				ERR_CONTINUE(!hosts.has(E.key));
-				hosts[E.key]->flush();
+				_queue_flush(E.key);
 			}
 			_destroy_unused(packet);
 		} else {
 			peers[target_peer]->send(channel, packet);
+			_destroy_unused(packet);
 			ERR_FAIL_COND_V(!hosts.has(target_peer), ERR_BUG);
-			hosts[target_peer]->flush();
+			_queue_flush(target_peer);
 		}
 	}
 
 	return OK;
+}
+
+void ENetMultiplayerPeer::_queue_flush(int p_host) {
+	// Deferred flushes run on the main thread, so a peer used from another thread flushes right away.
+	if (!MessageQueue::get_singleton() || !Thread::is_main_thread()) {
+		if (hosts.has(p_host)) {
+			hosts[p_host]->flush();
+		}
+		return;
+	}
+	pending_flush_hosts.insert(p_host);
+	if (flush_queued) {
+		return;
+	}
+	flush_queued = true;
+	if (MessageQueue::get_singleton()->push_callable(callable_mp(this, &ENetMultiplayerPeer::_flush_pending)) != OK) {
+		_flush_pending();
+	}
+}
+
+void ENetMultiplayerPeer::_flush_pending() {
+	flush_queued = false;
+	for (int id : pending_flush_hosts) {
+		if (hosts.has(id)) {
+			hosts[id]->flush();
+		}
+	}
+	pending_flush_hosts.clear();
 }
 
 int ENetMultiplayerPeer::get_max_packet_size() const {
