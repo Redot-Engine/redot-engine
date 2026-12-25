@@ -38,8 +38,11 @@
 
 #include "mcp_server.h"
 
+#include "core/config/project_settings.h"
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
+#include "core/io/resource_saver.h"
+#include "core/io/resource_uid.h"
 #include "core/object/script_language.h"
 #include "core/os/os.h"
 #include "core/os/thread.h"
@@ -57,6 +60,81 @@
 #endif
 
 MCPServer *MCPServer::singleton = nullptr;
+
+// Uid capture stash for MCP saves: capture_resource_header_uid() records the
+// target file's existing uid immediately before each save; the saver callback
+// below returns it for the matching path, so saved files keep their original
+// uids. Headless MCP mode has no EditorFileSystem to fall back on.
+static Mutex _mcp_captured_uid_mutex;
+static String _mcp_captured_uid_path; ///< Localized absolute path, same form the saver passes to the callback.
+static ResourceUID::ID _mcp_captured_uid = ResourceUID::INVALID_ID;
+
+// Resource saver uid callback for MCP server mode, mirroring the editor's
+// EditorFileSystem callback minus its _find_file branch (headless mode has
+// no EditorFileSystem). It resolves uids for saved files and their
+// dependencies: a captured uid for the file being saved, otherwise a read of
+// the file header, otherwise generation when requested.
+static ResourceUID::ID _mcp_resource_saver_get_resource_id_for_path(const String &p_path, bool p_generate) {
+	if (!p_path.is_resource_file() || p_path.begins_with(ProjectSettings::get_singleton()->get_project_data_path())) {
+		return ResourceUID::INVALID_ID;
+	}
+
+	// Return the uid captured immediately before this save for the file being
+	// saved (see capture_resource_header_uid()); other paths fall through to
+	// the header read below.
+	{
+		MutexLock lock(_mcp_captured_uid_mutex);
+		if (_mcp_captured_uid != ResourceUID::INVALID_ID && _mcp_captured_uid_path == p_path) {
+			return _mcp_captured_uid;
+		}
+	}
+
+	ResourceUID::ID fallback = ResourceLoader::get_resource_uid(p_path);
+	if (fallback != ResourceUID::INVALID_ID) {
+		return fallback;
+	}
+
+	if (p_generate) {
+		return ResourceUID::get_singleton()->create_id_for_path(p_path);
+	}
+
+	return ResourceUID::INVALID_ID;
+}
+
+ResourceUID::ID MCPServer::capture_resource_header_uid(const String &p_res_path) {
+	ResourceUID::ID uid = ResourceLoader::get_resource_uid(p_res_path);
+	String local_path = ProjectSettings::get_singleton()->localize_path(p_res_path);
+
+	MutexLock lock(_mcp_captured_uid_mutex);
+	_mcp_captured_uid_path = local_path;
+	_mcp_captured_uid = uid; // INVALID_ID when the file is missing or carries no uid header.
+	return uid;
+}
+
+Error MCPServer::register_generated_uid_after_save(const String &p_res_path, ResourceUID::ID p_captured_uid) {
+	String local_path = ProjectSettings::get_singleton()->localize_path(p_res_path);
+	ResourceUID::ID uid = p_captured_uid;
+	if (uid == ResourceUID::INVALID_ID) {
+		// New file: the saver generated or read back a uid for it.
+		uid = ResourceLoader::get_resource_uid(local_path);
+	}
+	if (uid != ResourceUID::INVALID_ID) {
+		// Reconcile the registry with the file just saved, mirroring
+		// EditorFileSystem's post-scan behavior: the loader replaces a file's
+		// own path attribute with the registered path, so a stale mapping
+		// (e.g. after the file moved outside the editor) corrupts loads.
+		if (ResourceUID::get_singleton()->has_id(uid)) {
+			ResourceUID::get_singleton()->set_id(uid, local_path);
+		} else {
+			ResourceUID::get_singleton()->add_id(uid, local_path);
+		}
+	}
+	// add_id/set_id are memory-only; flush pending registrations to the uid
+	// cache so later processes load them at startup. update_cache() is a
+	// no-op when nothing changed, so this also re-attempts a previously
+	// failed flush.
+	return ResourceUID::get_singleton()->update_cache();
+}
 
 MCPServer::MCPServer() {
 	singleton = this;
@@ -370,8 +448,14 @@ void MCPServer::start() {
 	if (!running.compare_exchange_strong(expected, true)) {
 		return;
 	}
+
+	// Preserve uid= attributes when scene tools save .tscn files.
+	ResourceSaver::set_get_resource_id_for_path(_mcp_resource_saver_get_resource_id_for_path);
+
 	_server_loop();
 	running = false;
+
+	ResourceSaver::set_get_resource_id_for_path(nullptr);
 }
 
 void MCPServer::stop() {

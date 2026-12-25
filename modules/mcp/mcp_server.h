@@ -40,6 +40,7 @@
 
 #include "mcp_protocol.h"
 
+#include "core/io/resource_uid.h"
 #include "core/object/class_db.h"
 #include "core/os/mutex.h"
 #include "core/os/os.h"
@@ -87,6 +88,25 @@ public:
 
 	/// Run unit tests headlessly
 	static void run_tests(const String &p_script_path);
+
+	/// Capture the uid= header of an existing resource file before saving it.
+	/// The saver's uid callback returns this capture for the matching path so
+	/// the saved file keeps its original uid. Returns INVALID_ID when the file
+	/// does not exist or carries no uid header.
+	static ResourceUID::ID capture_resource_header_uid(const String &p_res_path);
+
+	/// Register a uid generated during a save that just succeeded, so later
+	/// saves see it as taken: ResourceUID's uniqueness check only consults
+	/// registered ids, and create_id_for_path() allocates without registering.
+	/// p_captured_uid is the value capture_resource_header_uid() returned for
+	/// this save; when valid, the file kept its original uid (overwrite) and
+	/// nothing new was generated. Call after a successful ResourceSaver::save
+	/// and before the next save allocates another uid. The registration is
+	/// memory-only until flushed: returns OK once the on-disk uid cache holds
+	/// every pending entry, otherwise the flush error (the saved file itself
+	/// is already written at that point). update_cache() runs even when
+	/// nothing was registered here, so a retry re-attempts a failed flush.
+	static Error register_generated_uid_after_save(const String &p_res_path, ResourceUID::ID p_captured_uid);
 
 	/// Check if server is running
 	bool is_running() const { return running; }
