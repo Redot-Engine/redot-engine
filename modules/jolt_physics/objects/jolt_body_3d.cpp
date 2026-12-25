@@ -608,6 +608,21 @@ void JoltBody3D::set_transform(Transform3D p_transform) {
 	_transform_changed();
 }
 
+void JoltBody3D::teleport(Transform3D p_transform) {
+	if (!in_space() || !is_kinematic()) {
+		set_transform(p_transform);
+		return;
+	}
+	Vector3 new_scale;
+	JoltMath::decompose(p_transform, new_scale);
+	if (!scale.is_equal_approx(new_scale)) {
+		set_transform(p_transform);
+		return;
+	}
+	// Keeps kinematic_transform, so the pending kinematic motion and velocity are unchanged.
+	space->get_body_iface().SetPositionAndRotation(jolt_body->GetID(), to_jolt_r(p_transform.origin), to_jolt(p_transform.basis), JPH::EActivation::DontActivate);
+}
+
 Variant JoltBody3D::get_state(PhysicsServer3D::BodyState p_state) const {
 	switch (p_state) {
 		case PhysicsServer3D::BODY_STATE_TRANSFORM: {

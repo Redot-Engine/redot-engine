@@ -467,6 +467,8 @@ public:
 	};
 
 	virtual void body_set_state(RID p_body, BodyState p_state, const Variant &p_variant) = 0;
+	/// Moves the body for queries right away, keeping its mode, velocity and pending kinematic motion.
+	virtual void body_teleport(RID p_body, const Transform2D &p_transform) { body_set_state(p_body, BODY_STATE_TRANSFORM, p_transform); }
 	virtual Variant body_get_state(RID p_body, BodyState p_state) const = 0;
 
 	virtual void body_apply_central_impulse(RID p_body, const Vector2 &p_impulse) = 0;

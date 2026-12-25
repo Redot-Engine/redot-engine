@@ -766,6 +766,13 @@ void JoltPhysicsServer3D::body_set_state(RID p_body, BodyState p_state, const Va
 	body->set_state(p_state, p_value);
 }
 
+void JoltPhysicsServer3D::body_teleport(RID p_body, const Transform3D &p_transform) {
+	JoltBody3D *body = body_owner.get_or_null(p_body);
+	ERR_FAIL_NULL(body);
+
+	body->teleport(p_transform);
+}
+
 Variant JoltPhysicsServer3D::body_get_state(RID p_body, BodyState p_state) const {
 	JoltBody3D *body = body_owner.get_or_null(p_body);
 	ERR_FAIL_NULL_V(body, Variant());
@@ -1686,9 +1693,7 @@ void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArr
 	// Callbacks they had pending from a regular step are left for the regular flush.
 	LocalVector<RID> pending_queries;
 	for (const SavedBody &E : saved) {
-		if (!E.snapshot.sleeping || !E.body->is_sleeping()) {
-			E.body->restore_step_snapshot(E.snapshot);
-		}
+		E.body->restore_step_snapshot(E.snapshot);
 		if (E.snapshot.query_pending) {
 			E.body->cancel_call_queries();
 			pending_queries.push_back(E.body->get_rid());

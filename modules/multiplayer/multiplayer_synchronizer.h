@@ -103,7 +103,7 @@ private:
 	LocalVector<Snapshot> lag_history;
 	double lag_window_ms = 0;
 	Vector<Variant> rewind_saved;
-	LocalVector<RewoundKinematic> rewound_kinematic; ///< Made static while rewound so queries see the rewound pose immediately.
+	LocalVector<RewoundKinematic> rewound_kinematic; ///< Physics transforms of kinematic bodies moved by rewind().
 	bool rewound = false;
 
 	int input_authority = 0;

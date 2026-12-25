@@ -2707,9 +2707,9 @@ struct PacketSink : public Object {
 	}
 };
 
-static void _send_raw_bytes(LoopbackMultiplayerPeer *p_from, int p_to, const LocalVector<uint8_t> &p_bytes) {
+static void _send_raw_bytes(LoopbackMultiplayerPeer *p_from, int p_to, const LocalVector<uint8_t> &p_bytes, MultiplayerPeer::TransferMode p_mode = MultiplayerPeer::TRANSFER_MODE_RELIABLE) {
 	p_from->set_target_peer(p_to);
-	p_from->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
+	p_from->set_transfer_mode(p_mode);
 	p_from->set_transfer_channel(0);
 	p_from->put_packet(p_bytes.ptr(), p_bytes.size());
 }
@@ -2786,6 +2786,49 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Peers are admitted only with a matc
 			CHECK(sink.packets[i] == PackedByteArray({ i }));
 		}
 		early->close();
+	}
+
+	SUBCASE("Unreliable packets before the version are dropped without counting against the peer") {
+		PacketSink sink;
+		server->connect("peer_packet", callable_mp(&sink, &PacketSink::on_packet));
+		Ref<LoopbackMultiplayerPeer> early;
+		early.instantiate();
+		early->id = 3004;
+		LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), early.ptr());
+		for (int i = 0; i < 1000; i++) {
+			_send_raw_bytes(early.ptr(), 1, LocalVector<uint8_t>({ uint8_t(SceneMultiplayer::NETWORK_COMMAND_RAW), 7 }), MultiplayerPeer::TRANSFER_MODE_UNRELIABLE);
+		}
+		world.poll();
+		CHECK(early->links.has(1));
+		_send_raw_bytes(early.ptr(), 1, _version_packet(SceneMultiplayer::PROTOCOL_VERSION));
+		world.poll();
+		CHECK(server->get_peer_ids().has(3004));
+		CHECK(sink.packets.is_empty());
+		early->close();
+	}
+
+	SUBCASE("Reliable packets that overtake the remote's auth completion are delivered") {
+		AuthSink auth;
+		server->set_auth_callback(callable_mp(&auth, &AuthSink::on_auth));
+		PacketSink sink;
+		server->connect("peer_packet", callable_mp(&sink, &PacketSink::on_packet));
+		Ref<LoopbackMultiplayerPeer> late;
+		late.instantiate();
+		late->id = 3005;
+		LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), late.ptr());
+		_send_raw_bytes(late.ptr(), 1, _version_packet(SceneMultiplayer::PROTOCOL_VERSION));
+		world.poll();
+		REQUIRE(server->complete_auth(3005) == OK);
+		_send_raw_bytes(late.ptr(), 1, LocalVector<uint8_t>({ uint8_t(SceneMultiplayer::NETWORK_COMMAND_RAW), 9 }));
+		world.poll();
+		CHECK(late->links.has(1));
+		CHECK(sink.packets.is_empty());
+		_send_raw_bytes(late.ptr(), 1, LocalVector<uint8_t>({ uint8_t(SceneMultiplayer::NETWORK_COMMAND_SYS), uint8_t(SceneMultiplayer::SYS_COMMAND_AUTH) }));
+		world.poll();
+		CHECK(server->get_peer_ids().has(3005));
+		REQUIRE(sink.packets.size() == 1);
+		CHECK(sink.packets[0] == PackedByteArray({ 9 }));
+		late->close();
 	}
 
 	SUBCASE("Authentication still runs after the version") {
@@ -3352,6 +3395,8 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Physics queries see rewound charact
 	world.poll(1);
 	REQUIRE(hits(Vector2(300, 0)));
 	REQUIRE_FALSE(hits(Vector2(100, 0)));
+	const Vector2 velocity = ps->body_get_state(server->get_rid(), PhysicsServer2D::BODY_STATE_LINEAR_VELOCITY);
+	REQUIRE(velocity.x > 0);
 
 	REQUIRE(server_mp->rewind(past) == 1);
 	CHECK(server->get_position() == Vector2(100, 0));
@@ -3361,6 +3406,7 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Physics queries see rewound charact
 	CHECK(hits(Vector2(300, 0)));
 	CHECK_FALSE(hits(Vector2(100, 0)));
 	CHECK(ps->body_get_mode(server->get_rid()) == PhysicsServer2D::BODY_MODE_KINEMATIC);
+	CHECK_MESSAGE(Vector2(ps->body_get_state(server->get_rid(), PhysicsServer2D::BODY_STATE_LINEAR_VELOCITY)) == velocity, "Rewinding must not change the body's velocity, which platforms pass on to characters.");
 
 	move(Vector2(320, 0));
 	physics_tick();

@@ -694,6 +694,13 @@ void GodotPhysicsServer3D::body_set_state(RID p_body, BodyState p_state, const V
 	body->set_state(p_state, p_variant);
 }
 
+void GodotPhysicsServer3D::body_teleport(RID p_body, const Transform3D &p_transform) {
+	GodotBody3D *body = body_owner.get_or_null(p_body);
+	ERR_FAIL_NULL(body);
+
+	body->teleport(p_transform);
+}
+
 Variant GodotPhysicsServer3D::body_get_state(RID p_body, BodyState p_state) const {
 	GodotBody3D *body = body_owner.get_or_null(p_body);
 	ERR_FAIL_NULL_V(body, Variant());

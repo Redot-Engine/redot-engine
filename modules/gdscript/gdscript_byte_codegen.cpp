@@ -904,10 +904,30 @@ void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const S
 			// A struct from decoded data may not match its static layout, so check the field's type.
 			Address raw(Address::TEMPORARY, add_temporary(GDScriptDataType()));
 			write_get(raw, get_name_constant_address(p_name), p_source);
-			// Struct fields only store the container's builtin type, as the fast path returns them.
-			Address checked = p_target;
-			checked.type.container_element_types.clear();
-			write_assign_with_conversion(checked, raw);
+			const bool typed_array = p_target.type.builtin_type == Variant::ARRAY && p_target.type.has_container_element_type(0);
+			const bool typed_dictionary = p_target.type.builtin_type == Variant::DICTIONARY && p_target.type.has_container_element_types();
+			if (typed_array || typed_dictionary) {
+				// Struct fields store untyped containers: convert, checking every element.
+				Vector<Address> args;
+				args.push_back(raw);
+				auto add_element_type = [&](const GDScriptDataType &p_type) {
+					args.push_back(Address(Address::CONSTANT, get_constant_pos(int(p_type.builtin_type))));
+					args.push_back(Address(Address::CONSTANT, get_constant_pos(p_type.native_type)));
+					args.push_back(Address(Address::CONSTANT, get_constant_pos(Variant(p_type.script_type))));
+				};
+				if (typed_array) {
+					add_element_type(p_target.type.get_container_element_type(0));
+				} else {
+					add_element_type(p_target.type.get_container_element_type_or_variant(0));
+					add_element_type(p_target.type.get_container_element_type_or_variant(1));
+				}
+				Address converted(Address::TEMPORARY, add_temporary(GDScriptDataType()));
+				write_construct(converted, p_target.type.builtin_type, args);
+				write_assign_with_conversion(p_target, converted);
+				pop_temporary();
+			} else {
+				write_assign_with_conversion(p_target, raw);
+			}
 			pop_temporary();
 		}
 		if (skip_pos >= 0) {

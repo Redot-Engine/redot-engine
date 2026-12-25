@@ -260,6 +260,7 @@ public:
 	virtual void body_reset_mass_properties(RID p_body) override;
 
 	virtual void body_set_state(RID p_body, PhysicsServer3D::BodyState p_state, const Variant &p_value) override;
+	virtual void body_teleport(RID p_body, const Transform3D &p_transform) override;
 	virtual Variant body_get_state(RID p_body, PhysicsServer3D::BodyState p_state) const override;
 
 	virtual void body_apply_central_impulse(RID p_body, const Vector3 &p_impulse) override;

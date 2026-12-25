@@ -184,6 +184,7 @@ public:
 	virtual ~JoltBody3D() override;
 
 	void set_transform(Transform3D p_transform);
+	void teleport(Transform3D p_transform);
 
 	Variant get_state(PhysicsServer3D::BodyState p_state) const;
 	void set_state(PhysicsServer3D::BodyState p_state, const Variant &p_value);

@@ -240,6 +240,7 @@ public:
 	FUNC1(body_reset_mass_properties, RID);
 
 	FUNC3(body_set_state, RID, BodyState, const Variant &);
+	FUNC2(body_teleport, RID, const Transform3D &);
 	FUNC2RC(Variant, body_get_state, RID, BodyState);
 
 	FUNC2(body_apply_torque_impulse, RID, const Vector3 &);

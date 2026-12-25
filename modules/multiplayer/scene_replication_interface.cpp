@@ -360,7 +360,7 @@ void SceneReplicationInterface::on_network_process() {
 		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(*I);
 		const ObjectID sid = *I;
 		++I;
-		if (!sync || !sync->process_correction(usec)) {
+		if (!sync || !sync->process_correction(sync_clock_usec)) {
 			correcting_syncs.erase(sid);
 		}
 	}
@@ -438,8 +438,11 @@ void SceneReplicationInterface::on_network_process() {
 			if (st.needed) {
 				st.needed = false;
 				MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(st.oid);
-				if (sync) {
+				// A getter may have restarted this synchronizer on another slot.
+				if (sync && sync->get_replication_slot() == slot) {
 					_prepare_send_state(sync, st);
+				} else {
+					st.due = false;
 				}
 			}
 		}
@@ -455,7 +458,11 @@ void SceneReplicationInterface::on_network_process() {
 			}
 			for (const uint32_t slot : job.slots) {
 				SyncSendState &st = send_states[slot];
-				if (st.tick == network_tick && (st.states[0] || st.states[1]) && !get_id_as<MultiplayerSynchronizer>(st.oid)) {
+				if (st.tick != network_tick) {
+					continue;
+				}
+				const MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(st.oid);
+				if (!sync || sync->get_replication_slot() != slot) {
 					st.states[0] = st.states[1] = nullptr;
 					st.due = false;
 				}
@@ -1084,10 +1091,14 @@ Error SceneReplicationInterface::_update_spawn_visibility(int p_peer, const Obje
 			} else if (_send_raw(generic.ptr(), generic.size(), pid, true) != OK) {
 				continue;
 			}
+			PeerInfo *pi = peers_info.getptr(pid);
+			if (!pi) {
+				continue; // A property getter disconnected this peer.
+			}
 			if (predicted && pid == predicted_peer) {
 				spawner->clear_spawn_prediction(p_oid);
 			}
-			peers_info[pid].spawn_nodes.insert(p_oid);
+			pi->spawn_nodes.insert(p_oid);
 		}
 	}
 	return OK;
@@ -1675,6 +1686,7 @@ void SceneReplicationInterface::_prepare_send_state(MultiplayerSynchronizer *p_s
 	Node *node = p_sync->get_root_node();
 	ERR_FAIL_NULL(node);
 	SceneReplicationConfig *cfg = p_sync->get_replication_config_ptr();
+	ERR_FAIL_NULL(cfg);
 	r_state.net_id = p_sync->get_net_id();
 	r_state.input_authority = p_sync->get_input_authority();
 	if (r_state.input_authority) {

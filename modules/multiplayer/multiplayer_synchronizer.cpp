@@ -543,12 +543,19 @@ void MultiplayerSynchronizer::clear_lag_history() {
 
 // Transform notifications are skipped for nodes whose global transform is already dirty,
 // so collision objects are moved on the physics server directly.
-template <typename T>
-static void _move_body(T *p_server, RID p_body, const Variant &p_transform, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic, ObjectID p_id) {
+template <typename T, typename X>
+static void _move_body(T *p_server, RID p_body, const X &p_transform, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic, ObjectID p_id) {
 	if (r_kinematic && p_server->body_get_mode(p_body) == T::BODY_MODE_KINEMATIC) {
-		// Kinematic moves apply at the next physics step; static moves apply immediately.
-		r_kinematic->push_back({ p_id, p_server->body_get_state(p_body, T::BODY_STATE_TRANSFORM) });
-		p_server->body_set_mode(p_body, T::BODY_MODE_STATIC);
+		// Kinematic moves apply at the next physics step, so move the body for queries now.
+		bool saved = false;
+		for (const MultiplayerSynchronizer::RewoundKinematic &k : *r_kinematic) {
+			saved = saved || k.body == p_id;
+		}
+		if (!saved) {
+			r_kinematic->push_back({ p_id, p_server->body_get_state(p_body, T::BODY_STATE_TRANSFORM) });
+		}
+		p_server->body_teleport(p_body, p_transform);
+		return;
 	}
 	p_server->body_set_state(p_body, T::BODY_STATE_TRANSFORM, p_transform);
 }
@@ -587,11 +594,11 @@ static void _flush_transforms(Node *p_node, LocalVector<MultiplayerSynchronizer:
 	}
 }
 
-template <typename T>
-static void _restore_kinematic(T *p_server, RID p_body, const Variant &p_transform) {
-	p_server->body_set_state(p_body, T::BODY_STATE_TRANSFORM, p_transform);
-	p_server->body_set_mode(p_body, T::BODY_MODE_KINEMATIC);
-	p_server->body_set_state(p_body, T::BODY_STATE_TRANSFORM, p_transform);
+template <typename T, typename X>
+static void _restore_kinematic(T *p_server, RID p_body, const X &p_transform) {
+	if (p_server->body_get_mode(p_body) == T::BODY_MODE_KINEMATIC) {
+		p_server->body_teleport(p_body, p_transform);
+	}
 }
 
 void MultiplayerSynchronizer::_restore_kinematic_bodies() {
@@ -599,12 +606,12 @@ void MultiplayerSynchronizer::_restore_kinematic_bodies() {
 		Object *obj = ObjectDB::get_instance(k.body);
 #ifndef PHYSICS_2D_DISABLED
 		if (CollisionObject2D *co = Object::cast_to<CollisionObject2D>(obj)) {
-			_restore_kinematic(PhysicsServer2D::get_singleton(), co->get_rid(), k.physics_transform);
+			_restore_kinematic(PhysicsServer2D::get_singleton(), co->get_rid(), Transform2D(k.physics_transform));
 		}
 #endif
 #if !defined(_3D_DISABLED) && !defined(PHYSICS_3D_DISABLED)
 		if (CollisionObject3D *co = Object::cast_to<CollisionObject3D>(obj)) {
-			_restore_kinematic(PhysicsServer3D::get_singleton(), co->get_rid(), k.physics_transform);
+			_restore_kinematic(PhysicsServer3D::get_singleton(), co->get_rid(), Transform3D(k.physics_transform));
 		}
 #endif
 	}

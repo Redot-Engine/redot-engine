@@ -8,7 +8,7 @@
 		This implementation supports RPCs via [method Node.rpc] and [method Node.rpc_id] and requires [method MultiplayerAPI.rpc] to be passed a [Node] (it will fail for other object types).
 		This implementation additionally provide [SceneTree] replication via the [MultiplayerSpawner] and [MultiplayerSynchronizer] nodes, and the [SceneReplicationConfig] resource.
 		[b]Note:[/b] The high-level multiplayer API protocol is an implementation detail and isn't meant to be used by non-Godot servers. It may change without notice.
-		[b]Note:[/b] On connection, peers exchange a protocol version and are admitted only when it matches. Peers running an incompatible engine build are disconnected with an error instead of failing later with malformed packets. A peer that sends no version, such as one running an older engine build, is disconnected after [member auth_timeout] (or 3 seconds when it is [code]0.0[/code]).
+		[b]Note:[/b] On connection, peers exchange a protocol version and are admitted only when it matches. Peers running an incompatible engine build are disconnected with an error instead of failing later with malformed packets. A peer that sends no version, such as one running an older engine build, is disconnected after [member auth_timeout], or after 3 seconds when [member auth_timeout] is [code]0.0[/code] and no [member auth_callback] is set. Admission therefore takes about one round trip after the [MultiplayerPeer] connects: wait for [signal MultiplayerAPI.connected_to_server] or [signal MultiplayerAPI.peer_connected] before sending RPCs.
 		[b]Note:[/b] When exporting to Android, make sure to enable the [code]INTERNET[/code] permission in the Android export preset before exporting the project or using one-click deploy. Otherwise, network communication of any kind will be blocked by Android.
 	</description>
 	<tutorials>
@@ -115,12 +115,14 @@
 				@rpc("any_peer")
 				func fire(view_time: float, origin: Vector3, direction: Vector3):
 					var mp := multiplayer as SceneMultiplayer
+					var shooter := get_node(str(multiplayer.get_remote_sender_id()))
 					mp.rewind(view_time, [shooter])
 					var hit = get_world_3d().direct_space_state.intersect_ray(
 							PhysicsRayQueryParameters3D.create(origin, origin + direction * 100.0))
 					mp.restore()
 				[/codeblock]
 				The client gets [code]view_time[/code] from [method MultiplayerSynchronizer.get_view_time]. See also [method rewind_call], which restores automatically.
+				[b]Note:[/b] When physics runs on a separate thread ([member ProjectSettings.physics/2d/run_on_separate_thread] or [member ProjectSettings.physics/3d/run_on_separate_thread]), physics queries keep seeing the live positions until the next physics step.
 			</description>
 		</method>
 		<method name="rewind_call">
@@ -134,6 +136,7 @@
 				@rpc("any_peer")
 				func fire(view_time: float, origin: Vector3, direction: Vector3):
 					var mp := multiplayer as SceneMultiplayer
+					var shooter := get_node(str(multiplayer.get_remote_sender_id()))
 					var cast := func():
 						return get_world_3d().direct_space_state.intersect_ray(
 								PhysicsRayQueryParameters3D.create(origin, origin + direction * 100.0))
@@ -189,7 +192,7 @@
 			The callback to execute when receiving authentication data sent via [method send_auth]. If the [Callable] is empty (default), peers will be automatically accepted as soon as they connect. A peer that sends a malformed packet or more than 256 packets while authenticating is disconnected.
 		</member>
 		<member name="auth_timeout" type="float" setter="set_auth_timeout" getter="get_auth_timeout" default="3.0">
-			If set to a value greater than [code]0.0[/code], the maximum duration in seconds peers can stay in the authenticating state, after which the authentication will automatically fail. See the [signal peer_authenticating] and [signal peer_authentication_failed] signals.
+			If set to a value greater than [code]0.0[/code], the maximum duration in seconds peers can stay in the authenticating state, after which the authentication will automatically fail. See the [signal peer_authenticating] and [signal peer_authentication_failed] signals. It also limits how long a new peer can take to send its protocol version.
 		</member>
 		<member name="lag_compensation_window" type="float" setter="set_lag_compensation_window" getter="get_lag_compensation_window" default="0.0">
 			How far back in time, in seconds, [method rewind] can go. When greater than [code]0[/code], each [MultiplayerSynchronizer] this peer has authority over records the properties it synchronizes with [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS] every time they are sent. Requests older than this are clamped, which also limits how far a client can rewind the server. [code]0[/code] disables recording.

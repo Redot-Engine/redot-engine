@@ -126,6 +126,7 @@ private:
 		bool remote = false;
 		bool auth = false;
 		bool version = false;
+		bool version_sent = false;
 		uint64_t time = 0;
 		uint32_t packets = 0;
 		int early_bytes = 0;
@@ -260,7 +261,7 @@ protected:
 	void _admit_peer(int p_id);
 	bool _admit_pending(int p_id);
 	bool _handle_pending_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode);
-	void _send_version(int p_to);
+	Error _send_version(int p_to);
 	void _del_peer(int p_id);
 	void _update_status();
 

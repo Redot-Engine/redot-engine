@@ -323,6 +323,7 @@ public:
 	PhysicsServer3D::BodyMode get_mode() const;
 
 	void set_state(PhysicsServer3D::BodyState p_state, const Variant &p_variant);
+	void teleport(const Transform3D &p_transform);
 	Variant get_state(PhysicsServer3D::BodyState p_state) const;
 
 	_FORCE_INLINE_ void set_continuous_collision_detection(bool p_enable) { continuous_cd = p_enable; }

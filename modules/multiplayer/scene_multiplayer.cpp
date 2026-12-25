@@ -185,6 +185,12 @@ Error SceneMultiplayer::poll() {
 		}
 	}
 	if (pending_peers.size()) {
+		// Some peers report connections before they can send, so retry the version.
+		for (KeyValue<int, PendingPeer> &E : pending_peers) {
+			if (!E.value.version_sent) {
+				E.value.version_sent = _send_version(E.key) == OK;
+			}
+		}
 		LocalVector<int> expired;
 		const uint64_t time = OS::get_singleton()->get_ticks_msec();
 		for (const KeyValue<int, PendingPeer> &pending : pending_peers) {
@@ -271,33 +277,20 @@ bool SceneMultiplayer::_handle_packet(int p_sender, const uint8_t *p_packet, int
 bool SceneMultiplayer::_handle_pending_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode) {
 	PendingPeer &pending = pending_peers[p_sender];
 	const bool sys = p_len >= 2 && (p_packet[0] & CMD_MASK) == NETWORK_COMMAND_SYS;
+	const bool handshake = sys && (p_packet[1] == SYS_COMMAND_VERSION || p_packet[1] == SYS_COMMAND_AUTH);
+	if (!handshake && p_mode != MultiplayerPeer::TRANSFER_MODE_RELIABLE) {
+		// Unreliable traffic can overtake a resent handshake packet, and may be dropped anyway.
+		return true;
+	}
 	if (++pending.packets > MAX_AUTH_PACKETS) {
 		print_verbose(vformat("Disconnecting peer %d: too many packets before admission.", p_sender));
 		multiplayer_peer->disconnect_peer(p_sender);
 		return true;
 	}
-	if (!pending.version) {
-		if (sys && p_packet[1] == SYS_COMMAND_VERSION) {
-			const uint32_t version = p_len == SYS_CMD_SIZE ? decode_uint32(&p_packet[2]) : 0;
-			if (version != PROTOCOL_VERSION) {
-				ERR_PRINT(vformat("Disconnecting peer %d: it uses multiplayer protocol version %d, this build uses %d. All peers must run compatible engine builds.", p_sender, version, PROTOCOL_VERSION));
-				multiplayer_peer->disconnect_peer(p_sender);
-				return true;
-			}
-			pending.version = true;
-			if (!pending.auth || (pending.local && pending.remote)) {
-				return _admit_pending(p_sender);
-			}
-			return true;
-		}
-		if (sys && p_packet[1] == SYS_COMMAND_AUTH) {
-			ERR_PRINT(vformat("Disconnecting peer %d: it sent no multiplayer protocol version. It is likely running an incompatible engine build.", p_sender));
-			multiplayer_peer->disconnect_peer(p_sender);
-			return true;
-		}
-		// The remote admitted us before its version packet arrived (e.g. it was lost and resent).
+	if (!handshake && (!pending.version || pending.local)) {
+		// The remote admitted us before its last handshake packet arrived (e.g. it was lost and resent).
 		if (pending.early_bytes + p_len > MAX_EARLY_BYTES) {
-			print_verbose(vformat("Disconnecting peer %d: too much traffic before its protocol version.", p_sender));
+			print_verbose(vformat("Disconnecting peer %d: too much traffic before admission.", p_sender));
 			multiplayer_peer->disconnect_peer(p_sender);
 			return true;
 		}
@@ -310,6 +303,24 @@ bool SceneMultiplayer::_handle_pending_packet(int p_sender, const uint8_t *p_pac
 		early.channel = p_channel;
 		early.mode = p_mode;
 		pending.early_bytes += p_len;
+		return true;
+	}
+	if (!pending.version) {
+		if (p_packet[1] == SYS_COMMAND_VERSION) {
+			const uint32_t version = p_len == SYS_CMD_SIZE ? decode_uint32(&p_packet[2]) : 0;
+			if (version != PROTOCOL_VERSION) {
+				ERR_PRINT(vformat("Disconnecting peer %d: it uses multiplayer protocol version %d, this build uses %d. All peers must run compatible engine builds.", p_sender, version, PROTOCOL_VERSION));
+				multiplayer_peer->disconnect_peer(p_sender);
+				return true;
+			}
+			pending.version = true;
+			if (!pending.auth || (pending.local && pending.remote)) {
+				return _admit_pending(p_sender);
+			}
+			return true;
+		}
+		ERR_PRINT(vformat("Disconnecting peer %d: it sent no multiplayer protocol version. It is likely running an incompatible engine build.", p_sender));
+		multiplayer_peer->disconnect_peer(p_sender);
 		return true;
 	}
 	if (!sys || p_packet[1] != SYS_COMMAND_AUTH) {
@@ -361,14 +372,14 @@ bool SceneMultiplayer::_admit_pending(int p_id) {
 	return last_connection_status == MultiplayerPeer::CONNECTION_CONNECTED;
 }
 
-void SceneMultiplayer::_send_version(int p_to) {
+Error SceneMultiplayer::_send_version(int p_to) {
 	uint8_t buf[SYS_CMD_SIZE];
 	buf[0] = NETWORK_COMMAND_SYS;
 	buf[1] = SYS_COMMAND_VERSION;
 	encode_uint32(PROTOCOL_VERSION, &buf[2]);
 	multiplayer_peer->set_transfer_channel(0);
 	multiplayer_peer->set_transfer_mode(MultiplayerPeer::TRANSFER_MODE_RELIABLE);
-	_send(p_to, buf, sizeof(buf));
+	return _send(p_to, buf, sizeof(buf));
 }
 
 void SceneMultiplayer::_simulate_packet(int p_sender, const uint8_t *p_packet, int p_len, int p_channel, MultiplayerPeer::TransferMode p_mode) {
@@ -994,7 +1005,7 @@ void SceneMultiplayer::_add_peer(int p_id) {
 	pending = PendingPeer();
 	pending.auth = auth;
 	pending.time = OS::get_singleton()->get_ticks_msec();
-	_send_version(p_id);
+	pending.version_sent = _send_version(p_id) == OK;
 	if (auth) {
 		emit_signal(SNAME("peer_authenticating"), p_id);
 	}

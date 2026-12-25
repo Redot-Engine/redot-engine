@@ -324,6 +324,7 @@ public:
 	PhysicsServer2D::BodyMode get_mode() const;
 
 	void set_state(PhysicsServer2D::BodyState p_state, const Variant &p_variant);
+	void teleport(const Transform2D &p_transform);
 	Variant get_state(PhysicsServer2D::BodyState p_state) const;
 
 	_FORCE_INLINE_ void set_continuous_collision_detection_mode(PhysicsServer2D::CCDMode p_mode) { continuous_cd_mode = p_mode; }
