@@ -272,6 +272,7 @@ Error ResourceUID::save_to_cache() {
 	f->seek(0);
 	if (f->get_error() != OK) {
 		cache_entries = 0; // Force a full rewrite on the next call instead of appending to a partial file.
+		changed = true; // The cache was not persisted; keep it dirty so update_cache() performs that rewrite.
 		return ERR_FILE_CANT_WRITE;
 	}
 
