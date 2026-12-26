@@ -4044,14 +4044,25 @@ String _convert_expression(const String &p_expr) {
 	expr = _convert_interpolated(expr);
 	expr = _convert_ternary(expr);
 
+	expr = expr.replace("Object.FindFirstObjectByType<", "FindFirstObjectByType<");
+	expr = expr.replace("Object.FindAnyObjectByType<", "FindAnyObjectByType<");
+	expr = expr.replace("Object.FindObjectsByType<", "FindObjectsByType<");
+	expr = expr.replace("Object.FindObjectOfType<", "FindObjectOfType<");
+	expr = expr.replace("Object.FindObjectsOfType<", "FindObjectsOfType<");
 	expr = _convert_generic_call(expr, "GetComponentInChildren", "find_child", true);
 	expr = _convert_generic_call(expr, "GetComponentInParent", "get_node_or_null");
 	expr = _convert_generic_call(expr, "GetComponent", "get_node_or_null");
 	expr = _convert_generic_call(expr, "FindObjectOfType", "get_tree().get_first_node_in_group");
+	expr = _convert_generic_call(expr, "FindFirstObjectByType", "_redot_find_first_object");
+	expr = _convert_generic_call(expr, "FindAnyObjectByType", "_redot_find_first_object");
+	expr = _convert_generic_call(expr, "FindObjectsByType", "_redot_find_objects_by_type");
 	expr = _convert_components_call(expr, "GetComponentsInChildren", "_redot_components_in_children");
 	expr = _convert_components_call(expr, "GetComponentsInParent", "_redot_components_in_children");
 	expr = _convert_components_call(expr, "GetComponents", "_redot_components_in_children");
 	expr = _strip_generic_arguments(expr);
+	expr = expr.replace("Object.FindFirstObjectByType(", "_redot_find_first_object(");
+	expr = expr.replace("Object.FindAnyObjectByType(", "_redot_find_first_object(");
+	expr = expr.replace("Object.FindObjectsByType(", "_redot_find_objects_by_type(");
 	expr = _strip_casts(expr);
 	// C# out/ref parameters have no GDScript equivalent; pass the variable and
 	// let the generated method mutate it directly. The declaration (`out ulong
@@ -4173,6 +4184,8 @@ String _convert_expression(const String &p_expr) {
 	expr = _rewrite_static_call_to_method(expr, "Vector4.Lerp", "lerp");
 	expr = _rewrite_static_call_to_method(expr, "Vector3.SqrMagnitude", "length_squared");
 	expr = _rewrite_static_call_to_method(expr, "Vector2.SqrMagnitude", "length_squared");
+	expr = _rewrite_static_call_to_method(expr, "Vector3.ClampMagnitude", "limit_length");
+	expr = _rewrite_static_call_to_method(expr, "Vector2.ClampMagnitude", "limit_length");
 	expr = _rewrite_static_call_to_method(expr, "Quaternion.Inverse", "inverse");
 	expr = expr.replace("Quaternion.FromToRotation(", "Quaternion(");
 	expr = expr.replace("Color.HSVToRGB(", "Color.from_hsv(");
@@ -4427,7 +4440,7 @@ String _convert_expression(const String &p_expr) {
 	expr = _strip_named_arguments(expr);
 	expr = _replace_length_access(expr);
 	expr = _replace_member_access(expr, ".Count", ".size()");
-	expr = expr.replace(".Contains(", ".has(");
+	expr = _rewrite_method_call(expr, "Contains", "_redot_contains");
 	expr = expr.replace(".Clear()", ".clear()");
 	expr = expr.replace(".Add(", ".append(");
 	expr = expr.replace(".AddRange(", ".append_array(");
@@ -4445,7 +4458,7 @@ String _convert_expression(const String &p_expr) {
 	expr = expr.replace(".TrimStart()", ".strip_edges(true, false)");
 	expr = expr.replace(".IndexOf(", ".find(");
 	expr = expr.replace(".LastIndexOf(", ".rfind(");
-	expr = expr.replace(".CopyTo(", ".assign(");
+	expr = _rewrite_method_call(expr, "CopyTo", "_redot_copy_to");
 	expr = expr.replace(".CompareTo(", ".compare_to(");
 	expr = expr.replace(".Sort(", ".sort_custom(");
 	expr = expr.replace(".ToLowerInvariant()", ".to_lower()");
@@ -8774,7 +8787,14 @@ String _declare_unknown_symbols(const String &p_code) {
 
 	for (int t = 0; t < tokens.size(); t++) {
 		const String &text = tokens[t].text;
-		if (text.is_empty() || text[0] == '_') {
+		if (text.is_empty() || text.begins_with("_redot_") || text.begins_with("_Redot") || text == "_") {
+			continue;
+		}
+		// Unknown underscore-prefixed variables can be inherited fields (for
+		// example a base class `protected IntPtr _nativeHandle`). Declare them
+		// as dynamic stand-ins, but leave underscore-prefixed calls alone because
+		// those are usually engine virtual methods.
+		if (text[0] == '_' && called_names.has(text)) {
 			continue;
 		}
 		if (declared.has(text) || seen.has(text) || keywords.has(text)) {
@@ -9564,7 +9584,7 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 
 	code = _normalize_numeric_literals(code);
 
-	const bool needs_helpers = code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_gameobject") || code.contains("_redot_destroy") || code.contains("_redot_find_shader") || code.contains("_redot_material") || code.contains("_redot_file_stem") || code.contains("_redot_build_index") || code.contains("_redot_load_scene") || code.contains("_redot_dont_destroy_on_load") || code.contains("_RedotStringBuilder") || code.contains("_redot_invoke") || code.contains("_redot_raycast") || code.contains("_RedotRaycastHit") || code.contains("_redot_prefs_") || code.contains("_redot_set_parent") || code.contains("_redot_set_active") || code.contains("_redot_find_child") || code.contains("_redot_rotate") || code.contains("_redot_translate") || code.contains("_redot_look_at") || code.contains("_redot_inverse_transform_direction") || code.contains("_redot_is_child_of") || code.contains("_redot_components_in_children") || code.contains("_redot_vector3_distance") || code.contains("_redot_vector3_lerp") || code.contains("_redot_vector3_move_towards") || code.contains("_redot_vector2_move_towards") || code.contains("_redot_project_on_plane") || code.contains("_redot_quaternion_slerp") || code.contains("_redot_random_rotation") || code.contains("_redot_format") || code.contains("_redot_len") || code.contains("_redot_set_len") || code.contains("_redot_array_copy") || code.contains("_redot_typeof") || code.contains("_redot_mod") || code.contains("_redot_list") || code.contains("_redot_cross") || code.contains("_redot_dot") || code.contains("_redot_color_lerp") || code.contains("_redot_texture2d") || code.contains("_redot_button_down") || code.contains("_redot_button_up") || code.contains("_redot_start_coroutine") || code.contains("_redot_angle_axis") || code.contains("_redot_shader_keyword") || code.contains("_redot_smooth_damp") || code.contains("_redot_vector2_angle") || code.contains("_redot_vector3_angle") || code.contains("_redot_screen_point_to_ray") || code.contains("_redot_touch_count") || code.contains("_redot_get_touch") || code.contains("_redot_simulate_mouse_with_touches") || code.contains("RenderSettings") || code.contains("QualitySettings") || code.contains("LightType") || code.contains("FogMode") || code.contains("LightShadows");
+	const bool needs_helpers = code.contains("_redot_is_empty") || code.contains("_redot_instantiate") || code.contains("_redot_find_objects") || code.contains("_redot_find_first_object") || code.contains("_redot_find_objects_by_type") || code.contains("_redot_contains") || code.contains("_redot_copy_to") || code.contains("_redot_gameobject") || code.contains("_redot_destroy") || code.contains("_redot_find_shader") || code.contains("_redot_material") || code.contains("_redot_file_stem") || code.contains("_redot_build_index") || code.contains("_redot_load_scene") || code.contains("_redot_dont_destroy_on_load") || code.contains("_RedotStringBuilder") || code.contains("_redot_invoke") || code.contains("_redot_raycast") || code.contains("_RedotRaycastHit") || code.contains("_redot_prefs_") || code.contains("_redot_set_parent") || code.contains("_redot_set_active") || code.contains("_redot_find_child") || code.contains("_redot_rotate") || code.contains("_redot_translate") || code.contains("_redot_look_at") || code.contains("_redot_inverse_transform_direction") || code.contains("_redot_is_child_of") || code.contains("_redot_components_in_children") || code.contains("_redot_vector3_distance") || code.contains("_redot_vector3_lerp") || code.contains("_redot_vector3_move_towards") || code.contains("_redot_vector2_move_towards") || code.contains("_redot_project_on_plane") || code.contains("_redot_quaternion_slerp") || code.contains("_redot_random_rotation") || code.contains("_redot_format") || code.contains("_redot_len") || code.contains("_redot_set_len") || code.contains("_redot_array_copy") || code.contains("_redot_typeof") || code.contains("_redot_mod") || code.contains("_redot_list") || code.contains("_redot_cross") || code.contains("_redot_dot") || code.contains("_redot_color_lerp") || code.contains("_redot_texture2d") || code.contains("_redot_button_down") || code.contains("_redot_button_up") || code.contains("_redot_start_coroutine") || code.contains("_redot_angle_axis") || code.contains("_redot_shader_keyword") || code.contains("_redot_smooth_damp") || code.contains("_redot_vector2_angle") || code.contains("_redot_vector3_angle") || code.contains("_redot_screen_point_to_ray") || code.contains("_redot_touch_count") || code.contains("_redot_get_touch") || code.contains("_redot_simulate_mouse_with_touches") || code.contains("RenderSettings") || code.contains("QualitySettings") || code.contains("LightType") || code.contains("FogMode") || code.contains("LightShadows");
 	if (needs_helpers) {
 		code += "# Compatibility helpers used by converted Unity calls.\n";
 		if (code.contains("_RedotStringBuilder")) {
@@ -9987,6 +10007,46 @@ UnityScriptConverter::Result UnityScriptConverter::convert(const String &p_cshar
 		if (code.contains("_redot_find_objects")) {
 			code += "func _redot_find_objects(_include_inactive = true) -> Array:\n";
 			code += "\treturn get_tree().root.find_children(\"*\", \"\", true, false)\n\n";
+		}
+		if (code.contains("_redot_find_first_object")) {
+			code += "func _redot_find_first_object(type_name = \"\"):\n";
+			code += "\tif not is_inside_tree():\n\t\treturn null\n";
+			code += "\tvar wanted = str(type_name)\n";
+			code += "\tfor node in get_tree().root.find_children(\"*\", \"\", true, false):\n";
+			code += "\t\tif wanted.is_empty() or node.get_class() == wanted or node.name == wanted:\n\t\t\treturn node\n";
+			code += "\t\tvar script = node.get_script()\n";
+			code += "\t\tif script != null and script.has_method(\"get_global_name\") and str(script.get_global_name()) == wanted:\n\t\t\treturn node\n";
+			code += "\treturn null\n\n";
+		}
+		if (code.contains("_redot_find_objects_by_type")) {
+			code += "func _redot_find_objects_by_type(type_name = \"\") -> Array:\n";
+			code += "\tvar found = []\n";
+			code += "\tif not is_inside_tree():\n\t\treturn found\n";
+			code += "\tvar wanted = str(type_name)\n";
+			code += "\tfor node in get_tree().root.find_children(\"*\", \"\", true, false):\n";
+			code += "\t\tif wanted.is_empty() or node.get_class() == wanted or node.name == wanted:\n\t\t\tfound.append(node)\n";
+			code += "\t\t\tcontinue\n";
+			code += "\t\tvar script = node.get_script()\n";
+			code += "\t\tif script != null and script.has_method(\"get_global_name\") and str(script.get_global_name()) == wanted:\n\t\t\tfound.append(node)\n";
+			code += "\treturn found\n\n";
+		}
+		if (code.contains("_redot_contains")) {
+			code += "func _redot_contains(container, value) -> bool:\n";
+			code += "\tif container == null:\n\t\treturn false\n";
+			code += "\tif container is String or container is StringName:\n\t\treturn str(container).contains(str(value))\n";
+			code += "\treturn container.has(value)\n\n";
+		}
+		if (code.contains("_redot_copy_to")) {
+			code += "func _redot_copy_to(source, a = null, b = null, c = null, d = null):\n";
+			code += "\tif source == null:\n\t\treturn\n";
+			code += "\tvar source_index = 0\n\tvar destination = a\n\tvar destination_index = 0\n\tvar count = source.size()\n";
+			code += "\tif d != null:\n\t\tsource_index = int(a)\n\t\tdestination = b\n\t\tdestination_index = int(c)\n\t\tcount = int(d)\n";
+			code += "\telif c == null and b != null:\n\t\tdestination_index = int(b)\n";
+			code += "\tif destination == null:\n\t\treturn\n";
+			code += "\tvar needed = destination_index + count\n";
+			code += "\tif destination is Array and destination.size() < needed:\n\t\tdestination.resize(needed)\n";
+			code += "\tvar n = mini(count, source.size() - source_index)\n";
+			code += "\tfor i in range(maxi(0, n)):\n\t\tdestination[destination_index + i] = source[source_index + i]\n\n";
 		}
 		if (code.contains("_redot_gameobject")) {
 			code += "# Unity GameObject stand-in: a plain Node3D carrying the requested name.\n";
