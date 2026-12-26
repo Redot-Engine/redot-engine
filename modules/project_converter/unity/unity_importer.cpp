@@ -133,8 +133,6 @@ static String _finalize_script_code(UnityScriptConverter::Result &r_converted, b
 	if (UnityScriptConverter::is_valid_gdscript(r_converted.code, &error)) {
 		return r_converted.code;
 	}
-	ProjectImportUtils::ensure_dir(p_output_path.get_base_dir());
-	FileAccess::open(p_output_path + ".raw", FileAccess::WRITE)->store_string(r_converted.code);
 	const String first_error = error;
 	String stub = UnityScriptConverter::make_stub(r_converted);
 	String stub_error;
