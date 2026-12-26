@@ -32,22 +32,30 @@
 
 #pragma once
 
+/**
+ * @file scene_tree_dock.h
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
+#include "editor/docks/editor_dock.h"
 #include "editor/scene/scene_tree_editor.h"
 #include "editor/script/script_create_dialog.h"
-#include "scene/gui/box_container.h"
 #include "scene/resources/animation.h"
 
 class CheckBox;
 class EditorData;
 class EditorSelection;
+class HBoxContainer;
 class MenuButton;
 class RenameDialog;
 class ReparentDialog;
 class ShaderCreateDialog;
 class TextureRect;
+class VBoxContainer;
 
-class SceneTreeDock : public VBoxContainer {
-	GDCLASS(SceneTreeDock, VBoxContainer);
+class SceneTreeDock : public EditorDock {
+	GDCLASS(SceneTreeDock, EditorDock);
 
 	enum Tool {
 		TOOL_NEW,
@@ -158,7 +166,7 @@ class SceneTreeDock : public VBoxContainer {
 	EditorFileDialog *new_scene_from_dialog = nullptr;
 
 	enum FilterMenuItems {
-		FILTER_BY_TYPE = 64, // Used in the same menus as the Tool enum.
+		FILTER_BY_TYPE = 64, ///< Used in the same menus as the Tool enum.
 		FILTER_BY_GROUP,
 	};
 

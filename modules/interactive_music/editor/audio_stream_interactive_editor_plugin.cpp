@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file audio_stream_interactive_editor_plugin.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "audio_stream_interactive_editor_plugin.h"
 
 #include "../audio_stream_interactive.h"
@@ -412,7 +418,7 @@ void EditorInspectorPluginAudioStreamInteractive::parse_end(Object *p_object) {
 
 EditorInspectorPluginAudioStreamInteractive::EditorInspectorPluginAudioStreamInteractive() {
 	audio_stream_interactive_transition_editor = memnew(AudioStreamInteractiveTransitionEditor);
-	EditorNode::get_singleton()->get_gui_base()->add_child(audio_stream_interactive_transition_editor);
+	EditorCore::get_singleton()->get_shell()->get_gui_base()->add_child(audio_stream_interactive_transition_editor);
 }
 
 AudioStreamInteractiveEditorPlugin::AudioStreamInteractiveEditorPlugin() {

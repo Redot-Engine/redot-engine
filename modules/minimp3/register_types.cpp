@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file register_types.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "register_types.h"
 
 #include "audio_stream_mp3.h"
@@ -55,7 +61,7 @@ void initialize_minimp3_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
 		GDREGISTER_CLASS(ResourceImporterMP3);
 
-		EditorNode::add_init_callback(_editor_init);
+		EditorPluginManager::add_init_callback(_editor_init);
 	}
 #endif
 }

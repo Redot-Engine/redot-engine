@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file gradient_editor_plugin.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "gradient_editor_plugin.h"
 
 #include "core/os/keyboard.h"
@@ -550,7 +556,7 @@ void GradientEdit::_notification(int p_what) {
 			RID ae = get_accessibility_element();
 			ERR_FAIL_COND(ae.is_null());
 
-			//TODO
+			/// @todo
 			DisplayServer::get_singleton()->accessibility_update_set_role(ae, DisplayServer::AccessibilityRole::ROLE_STATIC_TEXT);
 			DisplayServer::get_singleton()->accessibility_update_set_value(ae, TTR(vformat("The %s is not accessible at this time.", "Gradient editor")));
 		} break;
@@ -585,7 +591,7 @@ GradientEdit::GradientEdit() {
 	picker->connect("color_changed", callable_mp(this, &GradientEdit::_color_changed));
 
 	popup = memnew(PopupPanel);
-	popup->connect("about_to_popup", callable_mp(EditorNode::get_singleton(), &EditorNode::setup_color_picker).bind(picker));
+	popup->connect("about_to_popup", callable_mp(EditorCore::get_singleton(), &EditorCore::setup_color_picker).bind(picker));
 
 	add_child(popup, false, INTERNAL_MODE_FRONT);
 	popup->add_child(picker);

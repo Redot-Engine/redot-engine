@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file cast_2d_editor_plugin.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "cast_2d_editor_plugin.h"
 
 #include "editor/editor_node.h"
@@ -165,5 +171,5 @@ void Cast2DEditorPlugin::make_visible(bool p_visible) {
 
 Cast2DEditorPlugin::Cast2DEditorPlugin() {
 	cast_2d_editor = memnew(Cast2DEditor);
-	EditorNode::get_singleton()->get_gui_base()->add_child(cast_2d_editor);
+	EditorCore::get_singleton()->get_shell()->get_gui_base()->add_child(cast_2d_editor);
 }

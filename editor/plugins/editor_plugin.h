@@ -32,7 +32,14 @@
 
 #pragma once
 
+/**
+ * @file editor_plugin.h
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "core/io/config_file.h"
+#include "editor/docks/editor_dock_manager.h"
 #include "editor/inspector/editor_context_menu_plugin.h"
 #include "scene/3d/camera_3d.h"
 #include "scene/gui/control.h"
@@ -41,6 +48,7 @@ class Node3D;
 class Button;
 class PopupMenu;
 class EditorDebuggerPlugin;
+class EditorDock;
 class EditorExport;
 class EditorExportPlugin;
 class EditorExportPlatform;
@@ -87,15 +95,16 @@ public:
 	};
 
 	enum DockSlot {
-		DOCK_SLOT_LEFT_UL,
-		DOCK_SLOT_LEFT_BL,
-		DOCK_SLOT_LEFT_UR,
-		DOCK_SLOT_LEFT_BR,
-		DOCK_SLOT_RIGHT_UL,
-		DOCK_SLOT_RIGHT_BL,
-		DOCK_SLOT_RIGHT_UR,
-		DOCK_SLOT_RIGHT_BR,
-		DOCK_SLOT_MAX
+		DOCK_SLOT_NONE = EditorDockManager::DOCK_SLOT_NONE,
+		DOCK_SLOT_LEFT_UL = EditorDockManager::DOCK_SLOT_LEFT_UL,
+		DOCK_SLOT_LEFT_BL = EditorDockManager::DOCK_SLOT_LEFT_BL,
+		DOCK_SLOT_LEFT_UR = EditorDockManager::DOCK_SLOT_LEFT_UR,
+		DOCK_SLOT_LEFT_BR = EditorDockManager::DOCK_SLOT_LEFT_BR,
+		DOCK_SLOT_RIGHT_UL = EditorDockManager::DOCK_SLOT_RIGHT_UL,
+		DOCK_SLOT_RIGHT_BL = EditorDockManager::DOCK_SLOT_RIGHT_BL,
+		DOCK_SLOT_RIGHT_UR = EditorDockManager::DOCK_SLOT_RIGHT_UR,
+		DOCK_SLOT_RIGHT_BR = EditorDockManager::DOCK_SLOT_RIGHT_BR,
+		DOCK_SLOT_MAX = EditorDockManager::DOCK_SLOT_MAX
 	};
 
 	enum AfterGUIInput {
@@ -142,19 +151,22 @@ protected:
 	Button *_add_control_to_bottom_panel_compat_88081(Control *p_control, const String &p_title);
 	void _add_control_to_dock_compat_88081(DockSlot p_slot, Control *p_control);
 	static void _bind_compatibility_methods();
+
+	void add_control_to_dock(DockSlot p_slot, Control *p_control, const Ref<Shortcut> &p_shortcut = nullptr);
+	void remove_control_from_docks(Control *p_control);
+	void set_dock_tab_icon(Control *p_control, const Ref<Texture2D> &p_icon);
 #endif
 
 public:
-	//TODO: send a resource for editing to the editor node?
+	/// @todo Send a resource for editing to the editor node?
 
 	void add_control_to_container(CustomControlContainer p_location, Control *p_control);
 	void remove_control_from_container(CustomControlContainer p_location, Control *p_control);
 	Button *add_control_to_bottom_panel(Control *p_control, const String &p_title, const Ref<Shortcut> &p_shortcut = nullptr);
-	void add_control_to_dock(DockSlot p_slot, Control *p_control, const Ref<Shortcut> &p_shortcut = nullptr);
-	void remove_control_from_docks(Control *p_control);
 	void remove_control_from_bottom_panel(Control *p_control);
 
-	void set_dock_tab_icon(Control *p_control, const Ref<Texture2D> &p_icon);
+	void add_dock(EditorDock *p_dock);
+	void remove_dock(EditorDock *p_dock);
 
 	void add_tool_menu_item(const String &p_name, const Callable &p_callable);
 	void add_tool_submenu_item(const String &p_name, PopupMenu *p_submenu);
@@ -188,22 +200,22 @@ public:
 	virtual void set_plugin_version(const String &p_version);
 	virtual bool has_main_screen() const;
 	virtual void make_visible(bool p_visible);
-	virtual void selected_notify() {} //notify that it was raised by the user, not the editor
+	virtual void selected_notify() {} ///< Notify that it was raised by the user, not the editor
 	virtual void edit(Object *p_object);
 	virtual bool handles(Object *p_object) const;
 	virtual bool can_auto_hide() const;
-	virtual Dictionary get_state() const; //save editor state so it can't be reloaded when reloading scene
-	virtual void set_state(const Dictionary &p_state); //restore editor state (likely was saved with the scene)
-	virtual void clear(); // clear any temporary data in the editor, reset it (likely new scene or load another scene)
+	virtual Dictionary get_state() const; ///< Save editor state so it can't be reloaded when reloading scene
+	virtual void set_state(const Dictionary &p_state); ///< Restore editor state (likely was saved with the scene)
+	virtual void clear(); ///< Clear any temporary data in the editor, reset it (likely new scene or load another scene)
 	virtual String get_unsaved_status(const String &p_for_scene = "") const;
-	virtual void save_external_data(); // if editor references external resources/scenes, save them
-	virtual void apply_changes(); // if changes are pending in editor, apply them
+	virtual void save_external_data(); ///< If editor references external resources/scenes, save them
+	virtual void apply_changes(); ///< If changes are pending in editor, apply them
 	virtual void get_breakpoints(List<String> *p_breakpoints);
 	virtual bool get_remove_list(List<Node *> *p_list);
 	virtual void set_window_layout(Ref<ConfigFile> p_layout);
 	virtual void get_window_layout(Ref<ConfigFile> p_layout);
-	virtual void edited_scene_changed() {} // if changes are pending in editor, apply them
-	virtual bool build(); // builds with external tools. Returns true if safe to continue running scene.
+	virtual void edited_scene_changed() {} ///< If changes are pending in editor, apply them
+	virtual bool build(); ///< Builds with external tools. Returns true if safe to continue running scene.
 
 	EditorInterface *get_editor_interface();
 	ScriptCreateDialog *get_script_create_dialog();
@@ -211,6 +223,7 @@ public:
 	void add_undo_redo_inspector_hook_callback(Callable p_callable);
 	void remove_undo_redo_inspector_hook_callback(Callable p_callable);
 
+	/// Updates the overlays of the 2D viewport or, if in 3D mode, of every 3D viewport.
 	int update_overlays() const;
 
 	void queue_save_layout();
@@ -254,7 +267,11 @@ public:
 	void add_context_menu_plugin(EditorContextMenuPlugin::ContextMenuSlot p_slot, const Ref<EditorContextMenuPlugin> &p_plugin);
 	void remove_context_menu_plugin(const Ref<EditorContextMenuPlugin> &p_plugin);
 
+	/// Called when the plugin gets enabled in project settings, after it's added to the tree.
+	/// You can implement it to register autoloads.
 	void enable_plugin();
+	/// Last function called when the plugin gets disabled in project settings.
+	/// Implement it to cleanup things from the project, such as unregister autoloads.
 	void disable_plugin();
 };
 

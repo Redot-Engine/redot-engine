@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file resource_format_binary.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "resource_format_binary.h"
 
 #include "core/config/project_settings.h"
@@ -37,6 +43,9 @@
 #include "core/io/file_access_compressed.h"
 #include "core/io/missing_resource.h"
 #include "core/object/script_language.h"
+#include "core/variant/struct.h"
+#include "core/variant/struct_info.h"
+#include "core/variant/variant_internal.h"
 #include "core/version.h"
 #include "scene/property_utils.h"
 #include "scene/resources/packed_scene.h"
@@ -44,8 +53,19 @@
 //#define print_bl(m_what) print_line(m_what)
 #define print_bl(m_what) (void)(m_what)
 
+// Other engines reuse Redot's resource extensions for their own text assets
+// (Unity `.anim` clips, for example), so binary-only entry points must look at
+// the file magic instead of trusting the extension.
+static bool _has_binary_resource_magic(Ref<FileAccess> p_f) {
+	uint8_t header[4] = { 0, 0, 0, 0 };
+	p_f->get_buffer(header, 4);
+	p_f->seek(0);
+	return header[0] == 'R' && header[1] == 'S' &&
+			((header[2] == 'C' && header[3] == 'C') || (header[2] == 'R' && header[3] == 'C'));
+}
+
+// Numbering must be different from variant, in case new variant types are added (variant must be always contiguous for jumptable optimization)
 enum {
-	//numbering must be different from variant, in case new variant types are added (variant must be always contiguous for jumptable optimization)
 	VARIANT_NIL = 1,
 	VARIANT_BOOL = 2,
 	VARIANT_INT = 3,
@@ -88,6 +108,7 @@ enum {
 	VARIANT_VECTOR4I = 51,
 	VARIANT_PROJECTION = 52,
 	VARIANT_PACKED_VECTOR4_ARRAY = 53,
+	VARIANT_STRUCT = 54,
 	OBJECT_EMPTY = 0,
 	OBJECT_EXTERNAL_RESOURCE = 1,
 	OBJECT_INTERNAL_RESOURCE = 2,
@@ -506,6 +527,53 @@ Error ResourceLoaderBinary::parse_variant(Variant &r_v) {
 				a[i] = val;
 			}
 			r_v = a;
+
+		} break;
+		case VARIANT_STRUCT: {
+			Variant id_v;
+			Error err = parse_variant(id_v);
+			ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error parsing struct id.");
+			const String id = id_v;
+			if (id.is_empty()) {
+				r_v = Struct();
+				break;
+			}
+			uint32_t version = f->get_32();
+			ERR_FAIL_COND_V_MSG(version != StructInfo::SERIALIZATION_VERSION, ERR_FILE_CORRUPT, "Unsupported struct schema version.");
+			uint32_t field_count = f->get_32();
+			StructInfoBuilder b;
+			b.set_logical_type_id(StringName(id));
+			for (uint32_t i = 0; i < field_count; i++) {
+				StructInfo::Field field;
+				Variant v;
+				err = parse_variant(v);
+				ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error parsing struct field name.");
+				field.name = StringName(String(v));
+				err = parse_variant(v);
+				ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error parsing struct field type.");
+				field.type = StructInfo::type_from_token(String(v));
+				ERR_FAIL_COND_V_MSG(field.type == Variant::VARIANT_MAX, ERR_FILE_CORRUPT, "Unknown struct field type token.");
+				field.is_typed = f->get_32() != 0;
+				err = parse_variant(v);
+				ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error parsing struct field class_name.");
+				field.class_name = StringName(String(v));
+				err = parse_variant(v);
+				ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error parsing struct field struct_type_id.");
+				field.struct_type_id = StringName(String(v));
+				err = parse_variant(field.default_value);
+				ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error parsing struct field default.");
+				b.add_field(field);
+			}
+			Ref<StructInfo> info = b.build();
+			ERR_FAIL_COND_V(info.is_null(), ERR_FILE_CORRUPT);
+			Struct s(info);
+			for (uint32_t i = 0; i < field_count; i++) {
+				Variant val;
+				err = parse_variant(val);
+				ERR_FAIL_COND_V_MSG(err, ERR_FILE_CORRUPT, "Error parsing struct value.");
+				ERR_FAIL_COND_V_MSG(!s.try_set_member(i, val), ERR_FILE_CORRUPT, "Struct value incompatible with its field schema.");
+			}
+			r_v = s;
 
 		} break;
 		case VARIANT_PACKED_BYTE_ARRAY: {
@@ -936,6 +1004,9 @@ String ResourceLoaderBinary::get_unicode_string() {
 }
 
 void ResourceLoaderBinary::get_classes_used(Ref<FileAccess> p_f, HashSet<StringName> *p_classes) {
+	if (!_has_binary_resource_magic(p_f)) {
+		return;
+	}
 	open(p_f, false, true);
 	if (error) {
 		return;
@@ -951,6 +1022,9 @@ void ResourceLoaderBinary::get_classes_used(Ref<FileAccess> p_f, HashSet<StringN
 }
 
 void ResourceLoaderBinary::get_dependencies(Ref<FileAccess> p_f, List<String> *p_dependencies, bool p_add_types) {
+	if (!_has_binary_resource_magic(p_f)) {
+		return;
+	}
 	open(p_f, false, true);
 	if (error) {
 		return;
@@ -1589,6 +1663,9 @@ ResourceUID::ID ResourceFormatLoaderBinary::get_resource_uid(const String &p_pat
 	if (f.is_null()) {
 		return ResourceUID::INVALID_ID; //could not read
 	}
+	if (!_has_binary_resource_magic(f)) {
+		return ResourceUID::INVALID_ID;
+	}
 
 	ResourceLoaderBinary loader;
 	loader.local_path = ProjectSettings::get_singleton()->localize_path(p_path);
@@ -1916,6 +1993,31 @@ void ResourceFormatSaverBinaryInstance::write_variant(Ref<FileAccess> f, const V
 			}
 
 		} break;
+		case Variant::STRUCT: {
+			f->store_32(VARIANT_STRUCT);
+			const Struct &s = *VariantInternal::get_struct(&p_property);
+			const Ref<StructInfo> info = s.get_info();
+			const int field_count = info.is_valid() ? info->get_field_count() : 0;
+
+			write_variant(f, info.is_valid() ? String(info->get_logical_type_id()) : String(), resource_map, external_resources, string_map);
+			if (info.is_null()) {
+				break;
+			}
+			f->store_32(StructInfo::SERIALIZATION_VERSION);
+			f->store_32(uint32_t(field_count));
+			for (int i = 0; i < field_count; i++) {
+				write_variant(f, String(info->get_field_name(i)), resource_map, external_resources, string_map);
+				write_variant(f, String(StructInfo::type_to_token(info->get_field_type(i))), resource_map, external_resources, string_map);
+				f->store_32(info->is_field_typed(i) ? 1 : 0);
+				write_variant(f, String(info->get_field_class_name(i)), resource_map, external_resources, string_map);
+				write_variant(f, String(info->get_field_struct_type_id(i)), resource_map, external_resources, string_map);
+				write_variant(f, Struct::_make_serializable(info->_get_field_default_raw(i)), resource_map, external_resources, string_map);
+			}
+			for (int i = 0; i < field_count; i++) {
+				write_variant(f, s.get_member_serializable(i), resource_map, external_resources, string_map);
+			}
+
+		} break;
 		case Variant::PACKED_BYTE_ARRAY: {
 			f->store_32(VARIANT_PACKED_BYTE_ARRAY);
 			Vector<uint8_t> arr = p_property;
@@ -2111,6 +2213,18 @@ void ResourceFormatSaverBinaryInstance::_find_resources(const Variant &p_variant
 			for (const KeyValue<Variant, Variant> &kv : d) {
 				_find_resources(kv.key);
 				_find_resources(kv.value);
+			}
+		} break;
+		case Variant::STRUCT: {
+			const Struct &s = *VariantInternal::get_struct(&p_variant);
+			const Ref<StructInfo> info = s.get_info();
+			if (info.is_valid()) {
+				for (int i = 0; i < info->get_field_count(); i++) {
+					_find_resources(info->_get_field_default_raw(i));
+				}
+			}
+			for (int i = 0; i < s.get_field_count(); i++) {
+				_find_resources(s.get_member(i));
 			}
 		} break;
 		case Variant::NODE_PATH: {

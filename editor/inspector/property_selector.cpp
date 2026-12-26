@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file property_selector.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "property_selector.h"
 
 #include "editor/doc/editor_help.h"
@@ -127,7 +133,7 @@ void PropertySelector::_update_search() {
 				if (E.name == "Script Variables") {
 					icon = search_options->get_editor_theme_icon(SNAME("Script"));
 				} else {
-					icon = EditorNode::get_singleton()->get_class_icon(E.name);
+					icon = EditorCore::get_singleton()->get_class_icon(E.name);
 				}
 				category->set_icon(0, icon);
 				continue;
@@ -191,7 +197,7 @@ void PropertySelector::_update_search() {
 				List<MethodInfo> script_methods;
 				script_ref->get_script_method_list(&script_methods);
 
-				methods.push_back(MethodInfo("*Script Methods")); // TODO: Split by inheritance.
+				methods.push_back(MethodInfo("*Script Methods")); /// @todo Split by inheritance.
 
 				for (const MethodInfo &mi : script_methods) {
 					if (mi.name.begins_with("@")) {
@@ -233,7 +239,7 @@ void PropertySelector::_update_search() {
 					icon = search_options->get_editor_theme_icon(SNAME("Script"));
 					script_methods = true;
 				} else {
-					icon = EditorNode::get_singleton()->get_class_icon(rep);
+					icon = EditorCore::get_singleton()->get_class_icon(rep);
 				}
 				category->set_icon(0, icon);
 

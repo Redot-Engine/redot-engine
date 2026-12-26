@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file project_settings.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "project_settings.h"
 
 #include "core/core_bind.h" // For Compression enum.
@@ -59,6 +65,12 @@ String ProjectSettings::get_project_data_dir_name() const {
 }
 
 String ProjectSettings::get_project_data_path() const {
+	if (!foreign_project_root.is_empty()) {
+		// Foreign projects are opened in place and must not gain a `.godot`
+		// directory. Keep their import/cache data in the user data folder,
+		// keyed by the project root so multiple foreign projects can be open.
+		return "user://redot_foreign_projects/" + foreign_project_root.md5_text() + "/" + PROJECT_DATA_DIR_NAME_SUFFIX;
+	}
 	return "res://" + get_project_data_dir_name();
 }
 
@@ -71,8 +83,7 @@ String ProjectSettings::get_imported_files_path() const {
 }
 
 #ifdef TOOLS_ENABLED
-// Returns the features that a project must have when opened with this build of Redot.
-// This is used by the project manager to provide the initial_settings for config/features.
+
 const PackedStringArray ProjectSettings::get_required_features() {
 	PackedStringArray features;
 	features.append(REDOT_VERSION_BRANCH);
@@ -83,7 +94,6 @@ const PackedStringArray ProjectSettings::get_required_features() {
 	return features;
 }
 
-// Returns the features supported by this build of Redot. Includes all required features.
 const PackedStringArray ProjectSettings::_get_supported_features() {
 	PackedStringArray features = get_required_features();
 #ifdef MODULE_MONO_ENABLED
@@ -106,7 +116,6 @@ const PackedStringArray ProjectSettings::_get_supported_features() {
 	return features;
 }
 
-// Returns the features that this project needs but this build of Redot lacks.
 const PackedStringArray ProjectSettings::get_unsupported_features(const PackedStringArray &p_project_features) {
 	PackedStringArray unsupported_features;
 	PackedStringArray supported_features = singleton->_get_supported_features();
@@ -123,7 +132,6 @@ const PackedStringArray ProjectSettings::get_unsupported_features(const PackedSt
 	return unsupported_features;
 }
 
-// Returns the features that both this project has and this build of Redot has, ensuring required features exist.
 const PackedStringArray ProjectSettings::_trim_to_supported_features(const PackedStringArray &p_project_features) {
 	// Remove unsupported features if present.
 	PackedStringArray features = PackedStringArray(p_project_features);
@@ -571,6 +579,9 @@ bool ProjectSettings::_load_resource_pack(const String &p_pack, bool p_replace_f
 		// This pack may have declared new global classes (make sure they are picked up).
 		refresh_global_class_list();
 
+		// This pack may have declared new global structs (make sure they are picked up).
+		refresh_global_struct_list();
+
 		// This pack may have defined new UIDs, make sure they are cached.
 		ResourceUID::get_singleton()->load_from_cache(false);
 	}
@@ -602,33 +613,96 @@ void ProjectSettings::_convert_to_last_version(int p_from_version) {
 #endif // DISABLE_DEPRECATED
 }
 
-/*
- * This method is responsible for loading a project.godot file and/or data file
- * using the following merit order:
- *  - If using NetworkClient, try to lookup project file or fail.
- *  - If --main-pack was passed by the user (`p_main_pack`), load it or fail.
- *  - Search for project PCKs automatically. For each step we try loading a potential
- *    PCK, and if it doesn't work, we proceed to the next step. If any step succeeds,
- *    we try loading the project settings, and abort if it fails. Steps:
- *    o Bundled PCK in the executable.
- *    o [macOS only] PCK with same basename as the binary in the .app resource dir.
- *    o PCK with same basename as the binary in the binary's directory. We handle both
- *      changing the extension to '.pck' (e.g. 'win_game.exe' -> 'win_game.pck') and
- *      appending '.pck' to the binary name (e.g. 'linux_game' -> 'linux_game.pck').
- *    o PCK with the same basename as the binary in the current working directory.
- *      Same as above for the two possible PCK file names.
- *  - On Android, look for 'assets.sparsepck' and try loading it, if it doesn't work,
- *    proceed to the next step.
- *  - On relevant platforms (Android/iOS), lookup project file in OS resource path.
- *    If found, load it or fail.
- *  - Lookup project file in passed `p_path` (--path passed by the user), i.e. we
- *    are running from source code.
- *    If not found and `p_upwards` is true (--upwards passed by the user), look for
- *    project files in parent folders up to the system root (used to run a game
- *    from command line while in a subfolder).
- *    If a project file is found, load it or fail.
- *    If nothing was found, error out.
- */
+bool ProjectSettings::detect_foreign_project(const String &p_dir, String *r_engine) {
+	Ref<DirAccess> d = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+	if (d.is_null()) {
+		return false;
+	}
+	if (d->change_dir(p_dir) != OK) {
+		return false;
+	}
+
+	// Unity keeps its project metadata under `ProjectSettings/` and its
+	// assets under `Assets/`. Either marker is enough to recognize a project,
+	// which also covers projects where only one of them is present.
+	const bool unity_marker = d->file_exists("ProjectSettings/ProjectVersion.txt") ||
+			(d->dir_exists("ProjectSettings") && d->dir_exists("Assets")) ||
+			(d->dir_exists("Assets") && d->file_exists("Packages/manifest.json"));
+	if (unity_marker) {
+		if (r_engine) {
+			*r_engine = "unity";
+		}
+		return true;
+	}
+
+	return false;
+}
+
+Error ProjectSettings::_load_foreign_project(const String &p_dir) {
+	String engine;
+	if (!detect_foreign_project(p_dir, &engine)) {
+		return ERR_FILE_NOT_FOUND;
+	}
+
+	resource_path = p_dir.replace_char('\\', '/');
+	if (!resource_path.is_empty() && resource_path[resource_path.length() - 1] == '/') {
+		resource_path = resource_path.substr(0, resource_path.length() - 1);
+	}
+
+	foreign_project_root = resource_path;
+	foreign_project_engine = engine;
+
+	// Seed the settings the engine and editor need. These are runtime-only:
+	// saving is disabled for foreign projects, so nothing is written back.
+	set_setting("application/config/name", resource_path.get_file());
+	set_setting("application/config/description", vformat("Imported %s project, opened directly from its original folder.", engine.capitalize()));
+	set_setting("application/config/foreign_project_engine", engine);
+	set_setting("application/config/foreign_project_root", resource_path);
+	set_setting("application/config/use_hidden_project_data_directory", true);
+	set_setting("application/run/main_scene", "");
+	set_setting("application/config/icon", "");
+	// Blender source files cannot be imported without the Blender executable,
+	// and the import support query would otherwise block every other asset in
+	// the foreign project from being imported.
+	set_setting("filesystem/import/blender/enabled", false);
+#ifdef TOOLS_ENABLED
+	set_setting("application/config/features", get_required_features());
+#endif
+
+	if (engine == "unity") {
+		// Unity's Y-up, metre-based 3D world maps well to these defaults.
+		set_setting("rendering/renderer/rendering_method", "forward_plus");
+		set_setting("physics/3d/default_gravity", 9.81);
+
+		// Pick the first enabled scene from Unity's build settings so that
+		// "Play" works immediately. The scene is loaded through the Unity
+		// resource loader; no conversion is written to disk.
+		const String build_settings = resource_path.path_join("ProjectSettings/EditorBuildSettings.asset");
+		Error read_err = OK;
+		const String text = FileAccess::get_file_as_string(build_settings, &read_err);
+		if (read_err == OK) {
+			const Vector<String> lines = text.replace("\r\n", "\n").split("\n");
+			bool enabled = false;
+			for (const String &line : lines) {
+				const String trimmed = line.strip_edges();
+				if (trimmed.begins_with("- enabled:")) {
+					enabled = trimmed.substr(10).strip_edges() == "1";
+				} else if (enabled && trimmed.begins_with("path:")) {
+					const String scene_path = trimmed.substr(5).strip_edges();
+					// Build settings often point at scenes that were deleted or
+					// never committed; only pick a scene that really exists.
+					if (!scene_path.is_empty() && FileAccess::exists(resource_path.path_join(scene_path))) {
+						set_setting("application/run/main_scene", "res://" + scene_path);
+						break;
+					}
+				}
+			}
+		}
+	}
+
+	return OK;
+}
+
 Error ProjectSettings::_setup(const String &p_path, const String &p_main_pack, bool p_upwards, bool p_ignore_override) {
 	if (!OS::get_singleton()->get_resource_dir().is_empty()) {
 		// OS will call ProjectSettings->get_resource_path which will be empty if not overridden!
@@ -768,6 +842,13 @@ Error ProjectSettings::_setup(const String &p_path, const String &p_main_pack, b
 			break;
 		}
 
+		// A folder without a `project.godot` may still be a project from
+		// another engine which Redot can open directly.
+		if (err != OK && _load_foreign_project(current_dir) == OK) {
+			found = true;
+			break;
+		}
+
 		if (p_upwards) {
 			// Try to load settings ascending through parent directories
 			d->change_dir("..");
@@ -864,8 +945,8 @@ Error ProjectSettings::_load_settings_text(const String &p_path) {
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ, &err);
 
 	if (f.is_null()) {
-		// FIXME: Above 'err' error code is ERR_FILE_CANT_OPEN if the file is missing
-		// This needs to be streamlined if we want decent error reporting
+		/// @todo FIXME: Above 'err' error code is ERR_FILE_CANT_OPEN if the file is missing
+		/// This needs to be streamlined if we want decent error reporting
 		return ERR_FILE_NOT_FOUND;
 	}
 
@@ -886,7 +967,7 @@ Error ProjectSettings::_load_settings_text(const String &p_path) {
 		next_tag.fields.clear();
 		next_tag.name = String();
 
-		err = VariantParser::parse_tag_assign_eof(&stream, lines, error_text, next_tag, assign, value, nullptr, true);
+		err = VariantParser::parse_tag_assign_eof(&stream, lines, error_text, next_tag, assign, value, nullptr, true, true);
 		if (err == ERR_FILE_EOF) {
 			// If we're loading a project.godot from source code, we can operate some
 			// ProjectSettings conversions if need be.
@@ -970,6 +1051,10 @@ void ProjectSettings::clear(const String &p_name) {
 }
 
 Error ProjectSettings::save() {
+	if (is_foreign_project()) {
+		// Never write a `project.godot` into another engine's project.
+		return ERR_UNAUTHORIZED;
+	}
 	Error error = save_custom(get_resource_path().path_join("project.godot"));
 	if (error == OK) {
 		last_save_time = FileAccess::get_modified_time(get_resource_path().path_join("project.godot"));
@@ -1088,7 +1173,7 @@ Error ProjectSettings::_save_settings_text(const String &p_file, const RBMap<Str
 			}
 
 			String vstr;
-			VariantWriter::write_to_string(value, vstr);
+			VariantWriter::write_to_string(value, vstr, nullptr, nullptr, true, true);
 			file->store_string(F.property_name_encode() + "=" + vstr + "\n");
 		}
 	}
@@ -1120,6 +1205,14 @@ bool _csproj_exists(const String &p_root_dir) {
 
 Error ProjectSettings::save_custom(const String &p_path, const CustomMap &p_custom, const Vector<String> &p_custom_features, bool p_merge_with_current) {
 	ERR_FAIL_COND_V_MSG(p_path.is_empty(), ERR_INVALID_PARAMETER, "Project settings save path cannot be empty.");
+
+	if (is_foreign_project()) {
+		const String normalized = p_path.replace_char('\\', '/');
+		if (normalized.begins_with(foreign_project_root + "/") || normalized == foreign_project_root) {
+			ERR_PRINT(vformat("Refusing to write project settings into the imported project at '%s'.", foreign_project_root));
+			return ERR_UNAUTHORIZED;
+		}
+	}
 
 #ifdef TOOLS_ENABLED
 	PackedStringArray project_features = get_setting("application/config/features");
@@ -1317,7 +1410,6 @@ Variant ProjectSettings::get_setting(const String &p_setting, const Variant &p_d
 }
 
 void ProjectSettings::refresh_global_class_list() {
-	// This is called after mounting a new PCK file to pick up class changes.
 	is_global_class_list_loaded = false; // Make sure we read from the freshly mounted PCK.
 	Array script_classes = get_global_class_list();
 	for (int i = 0; i < script_classes.size(); i++) {
@@ -1363,6 +1455,48 @@ void ProjectSettings::store_global_class_list(const Array &p_classes) {
 	cf->save(get_global_class_list_path());
 
 	global_class_list = p_classes;
+}
+
+void ProjectSettings::refresh_global_struct_list() {
+	is_global_struct_list_loaded = false; // Make sure we read from the freshly mounted PCK.
+	Array structs = get_global_struct_list();
+	for (int i = 0; i < structs.size(); i++) {
+		Dictionary c = structs[i];
+		if (!c.has("struct") || !c.has("language") || !c.has("path")) {
+			continue;
+		}
+		ScriptServer::add_global_struct(c["struct"], c["language"], c["path"]);
+	}
+}
+
+TypedArray<Dictionary> ProjectSettings::get_global_struct_list() {
+	if (is_global_struct_list_loaded) {
+		return global_struct_list;
+	}
+
+	Ref<ConfigFile> cf;
+	cf.instantiate();
+	if (cf->load(get_global_struct_list_path()) == OK) {
+		global_struct_list = cf->get_value("", "list", Array());
+	}
+
+	// A project may legitimately have no structs, so a missing cache is not an error.
+	is_global_struct_list_loaded = true;
+
+	return global_struct_list;
+}
+
+String ProjectSettings::get_global_struct_list_path() const {
+	return get_project_data_path().path_join("global_struct_cache.cfg");
+}
+
+void ProjectSettings::store_global_struct_list(const Array &p_structs) {
+	Ref<ConfigFile> cf;
+	cf.instantiate();
+	cf->set_value("", "list", p_structs);
+	cf->save(get_global_struct_list_path());
+
+	global_struct_list = p_structs;
 }
 
 bool ProjectSettings::has_custom_feature(const String &p_feature) const {
@@ -1512,6 +1646,10 @@ void ProjectSettings::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("save_custom", "file"), &ProjectSettings::_save_custom_bnd);
 
+	ClassDB::bind_method(D_METHOD("is_foreign_project"), &ProjectSettings::is_foreign_project);
+	ClassDB::bind_method(D_METHOD("get_foreign_project_root"), &ProjectSettings::get_foreign_project_root);
+	ClassDB::bind_method(D_METHOD("get_foreign_project_engine"), &ProjectSettings::get_foreign_project_engine);
+
 	ADD_SIGNAL(MethodInfo("settings_changed"));
 }
 
@@ -1539,9 +1677,6 @@ void ProjectSettings::_add_builtin_input_map() {
 }
 
 ProjectSettings::ProjectSettings() {
-	// Initialization of engine variables should be done in the setup() method,
-	// so that the values can be overridden from project.redot or project.binary.
-
 	CRASH_COND_MSG(singleton != nullptr, "Instantiating a new ProjectSettings singleton is not supported.");
 	singleton = this;
 
@@ -1564,6 +1699,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_BASIC("application/config/version", "");
 	GLOBAL_DEF_INTERNAL(PropertyInfo(Variant::STRING, "application/config/tags"), PackedStringArray());
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::STRING, "application/run/main_scene", PROPERTY_HINT_FILE, "*.tscn,*.scn,*.res"), "");
+	GLOBAL_DEF_RST("application/run/disable_modified_security_assistance", false);
 	GLOBAL_DEF("application/run/disable_stdout", false);
 	GLOBAL_DEF("application/run/disable_stderr", false);
 	GLOBAL_DEF("application/run/print_header", true);
@@ -1576,6 +1712,8 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF("application/run/main_loop_type", "SceneTree");
 	GLOBAL_DEF("application/config/auto_accept_quit", true);
 	GLOBAL_DEF("application/config/quit_on_go_back", true);
+
+	GLOBAL_DEF_BASIC("application/boot_splash/bg_color", Color(0.14, 0.14, 0.14));
 
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "accessibility/general/accessibility_support", PROPERTY_HINT_ENUM, "Auto (When Screen Reader is Running),Always Active,Disabled"), 0);
 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "accessibility/general/updates_per_second", PROPERTY_HINT_RANGE, "1,100,1"), 60);
@@ -1608,7 +1746,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "display/window/size/window_width_override", PROPERTY_HINT_RANGE, "0,7680,1,or_greater"), 0); // 8K resolution
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "display/window/size/window_height_override", PROPERTY_HINT_RANGE, "0,4320,1,or_greater"), 0); // 8K resolution
 
-	GLOBAL_DEF("display/window/energy_saving/keep_screen_on", true);
+	GLOBAL_DEF("display/window/energy_saving/keep_screen_on", false);
 	GLOBAL_DEF("animation/warnings/check_invalid_track_paths", true);
 	GLOBAL_DEF("animation/warnings/check_angle_interpolation_type_conflicting", true);
 
@@ -1653,6 +1791,8 @@ ProjectSettings::ProjectSettings() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "debug/settings/profiler/max_functions", PROPERTY_HINT_RANGE, "128,65535,1"), 16384);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "debug/settings/profiler/max_timestamp_query_elements", PROPERTY_HINT_RANGE, "256,65535,1"), 256);
+	GLOBAL_DEF("debug/gdscript/warnings/show_experimental_struct_warning", true);
+	GLOBAL_DEF("debug/gdscript/warnings/show_experimental_trait_warning", true); // @todo: remove experimental tag in 27.1-rc.1
 
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "compression/formats/zstd/long_distance_matching"), Compression::zstd_long_distance_matching);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "compression/formats/zstd/compression_level", PROPERTY_HINT_RANGE, "1,22,1"), Compression::zstd_level);
@@ -1735,6 +1875,14 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF("navigation/baking/thread_model/baking_use_multiple_threads", true);
 	GLOBAL_DEF("navigation/baking/thread_model/baking_use_high_priority_threads", true);
 #endif // !defined(NAVIGATION_2D_DISABLED) || !defined(NAVIGATION_3D_DISABLED)
+#ifndef NAVIGATION_2D_DISABLED
+	GLOBAL_DEF("navigation/2d/warnings/navmesh_edge_merge_errors", true);
+	GLOBAL_DEF("navigation/2d/warnings/navmesh_cell_size_mismatch", true);
+#endif // NAVIGATION_2D_DISABLED
+#ifndef NAVIGATION_3D_DISABLED
+	GLOBAL_DEF("navigation/3d/warnings/navmesh_edge_merge_errors", true);
+	GLOBAL_DEF("navigation/3d/warnings/navmesh_cell_size_mismatch", true);
+#endif // NAVIGATION_3D_DISABLED
 
 	ProjectSettings::get_singleton()->add_hidden_prefix("input/");
 }

@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file csg_gizmos.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "csg_gizmos.h"
 
 #include "editor/editor_node.h"
@@ -505,5 +511,5 @@ EditorPluginCSG::EditorPluginCSG() {
 	Node3DEditor::get_singleton()->add_gizmo_plugin(gizmo_plugin);
 
 	csg_shape_editor = memnew(CSGShapeEditor);
-	EditorNode::get_singleton()->get_gui_base()->add_child(csg_shape_editor);
+	EditorCore::get_singleton()->get_shell()->get_gui_base()->add_child(csg_shape_editor);
 }

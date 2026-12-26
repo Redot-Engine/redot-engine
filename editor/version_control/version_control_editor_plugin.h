@@ -32,6 +32,12 @@
 
 #pragma once
 
+/**
+ * @file version_control_editor_plugin.h
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor/plugins/editor_plugin.h"
 #include "editor/version_control/editor_vcs_interface.h"
 #include "scene/gui/check_button.h"
@@ -40,6 +46,8 @@
 #include "scene/gui/rich_text_label.h"
 #include "scene/gui/text_edit.h"
 #include "scene/gui/tree.h"
+
+class EditorDock;
 
 class VersionControlEditorPlugin : public EditorPlugin {
 	GDCLASS(VersionControlEditorPlugin, EditorPlugin)
@@ -100,7 +108,7 @@ private:
 	HashMap<EditorVCSInterface::ChangeType, Color> change_type_to_color;
 	HashMap<EditorVCSInterface::ChangeType, Ref<Texture>> change_type_to_icon;
 
-	VBoxContainer *version_commit_dock = nullptr;
+	EditorDock *version_commit_dock = nullptr;
 	Tree *staged_files = nullptr;
 	Tree *unstaged_files = nullptr;
 	Tree *commit_list = nullptr;

@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file register_types.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "register_types.h"
 
 #include "remote_debugger_peer_websocket.h"
@@ -77,7 +83,7 @@ void initialize_websocket_module(ModuleInitializationLevel p_level) {
 
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
-		EditorNode::add_init_callback(&_editor_init_callback);
+		EditorPluginManager::add_init_callback(&_editor_init_callback);
 	}
 #endif
 }
