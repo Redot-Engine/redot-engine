@@ -7730,8 +7730,8 @@ String _normalize_numeric_literals(const String &p_code) {
 	int i = 0;
 	while (i < length) {
 		const char32_t c = p_code[i];
-		const bool digit = c >= '0' && c <= '9';
-		const bool starts_number = digit || (c == '.' && i + 1 < length && p_code[i + 1] >= '0' && p_code[i + 1] <= '9');
+		const bool is_digit = c >= '0' && c <= '9';
+		const bool starts_number = is_digit || (c == '.' && i + 1 < length && p_code[i + 1] >= '0' && p_code[i + 1] <= '9');
 		if (!starts_number) {
 			out += c;
 			i++;
@@ -7754,19 +7754,19 @@ String _normalize_numeric_literals(const String &p_code) {
 			uint64_t value = 0;
 			int digits = 0;
 			while (j < length) {
-				const char32_t h = p_code[j];
-				int digit = -1;
+				char32_t h = p_code[j];
+				int hex_digit = -1;
 				if (h >= '0' && h <= '9') {
-					digit = h - '0';
+					hex_digit = h - '0';
 				} else if (h >= 'a' && h <= 'f') {
-					digit = h - 'a' + 10;
+					hex_digit = h - 'a' + 10;
 				} else if (h >= 'A' && h <= 'F') {
-					digit = h - 'A' + 10;
+					hex_digit = h - 'A' + 10;
 				}
-				if (digit < 0) {
+				if (hex_digit < 0) {
 					break;
 				}
-				value = value * 16 + digit;
+				value = value * 16 + hex_digit;
 				digits++;
 				j++;
 			}
@@ -7839,12 +7839,12 @@ String _normalize_numeric_literals(const String &p_code) {
 					if (number[k] == '_') {
 						continue;
 					}
-					const uint64_t digit = number[k] - '0';
-					if (value > (0xFFFFFFFFFFFFFFFFULL - digit) / 10) {
+					const uint64_t decimal_digit = number[k] - '0';
+					if (value > (0xFFFFFFFFFFFFFFFFULL - decimal_digit) / 10) {
 						overflow = true;
 						break;
 					}
-					value = value * 10 + digit;
+					value = value * 10 + decimal_digit;
 				}
 				if (overflow) {
 					out += number;
