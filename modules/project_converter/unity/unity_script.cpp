@@ -2529,15 +2529,36 @@ bool _looks_like_cast_type(const String &p_inner) {
 	if (inner.is_empty()) {
 		return false;
 	}
-	while (inner.ends_with("?") || inner.ends_with("[]")) {
-		inner = inner.substr(0, inner.length() - (inner.ends_with("?") ? 1 : 2)).strip_edges();
+	while (inner.ends_with("?") || inner.ends_with("[]") || inner.ends_with("*")) {
+		inner = inner.substr(0, inner.length() - (inner.ends_with("[]") ? 2 : 1)).strip_edges();
+	}
+	if (inner.is_empty()) {
+		return false;
+	}
+	if (inner.ends_with(">")) {
+		int angle = 0;
+		int open = -1;
+		for (int i = inner.length() - 1; i >= 0; i--) {
+			if (inner[i] == '>') {
+				angle++;
+			} else if (inner[i] == '<') {
+				angle--;
+				if (angle == 0) {
+					open = i;
+					break;
+				}
+			}
+		}
+		if (open > 0) {
+			inner = inner.substr(0, open).strip_edges();
+		}
 	}
 	if (inner.is_empty()) {
 		return false;
 	}
 	static const char *const primitives[] = {
-		"bool", "byte", "char", "decimal", "double", "float", "int", "long",
-		"object", "sbyte", "short", "string", "uint", "ulong", "ushort"
+		"bool", "byte", "char", "decimal", "double", "dynamic", "float", "int", "long",
+		"nint", "nuint", "object", "sbyte", "short", "string", "uint", "ulong", "ushort", "void"
 	};
 	for (const char *primitive : primitives) {
 		if (inner == primitive) {
@@ -6203,8 +6224,12 @@ String _strip_object_initializers(const String &p_source) {
 				}
 			}
 		}
-		if (c == 'n' && p_source.substr(i, 4) == "new " && (i == 0 || !_is_identifier_char(p_source[i - 1]))) {
-			int j = i + 4;
+		if (c == 'n' && p_source.substr(i, 3) == "new" && (i == 0 || !_is_identifier_char(p_source[i - 1])) &&
+				i + 3 < p_source.length() && (p_source[i + 3] == ' ' || p_source[i + 3] == '\t' || p_source[i + 3] == '\n' || p_source[i + 3] == '\r')) {
+			int j = i + 3;
+			while (j < p_source.length() && (p_source[j] == ' ' || p_source[j] == '\t' || p_source[j] == '\n' || p_source[j] == '\r')) {
+				j++;
+			}
 			int angle = 0;
 			int brace = -1;
 			bool ok = true;
@@ -6384,17 +6409,53 @@ String _strip_object_initializers(const String &p_source) {
 							out += "[" + _strip_object_initializers(inner) + "]";
 						}
 					} else {
-						String type_name = raw_type.substr(4).strip_edges();
-						String ctor_args;
-						const int paren = type_name.find("(");
-						if (paren != -1) {
-							const int paren_end = _find_matching_paren(type_name, paren);
-							if (paren_end != -1) {
-								ctor_args = type_name.substr(paren + 1, paren_end - paren - 1).strip_edges();
-								type_name = type_name.substr(0, paren).strip_edges();
+						String type_name = raw_type.substr(3).strip_edges();
+						if (type_name.is_empty()) {
+							// C# anonymous object (`new { key = value }`) maps to a
+							// GDScript Dictionary literal; keys become strings.
+							String dict = "{";
+							bool first_entry = true;
+							const Array entries = _split_top_level_types(inner, ',');
+							for (int e = 0; e < entries.size(); e++) {
+								String entry = _strip_code_comments(String(entries[e])).strip_edges();
+								if (entry.is_empty()) {
+									continue;
+								}
+								const int entry_equals = _find_top_level(entry, '=');
+								String key;
+								String value;
+								if (entry_equals != -1) {
+									key = entry.substr(0, entry_equals).strip_edges();
+									value = entry.substr(entry_equals + 1).strip_edges();
+								} else {
+									key = entry;
+									value = entry;
+								}
+								if (key.begins_with("[") && key.ends_with("]")) {
+									key = key.substr(1, key.length() - 2).strip_edges();
+								} else if (key.is_valid_identifier()) {
+									key = "\"" + key + "\"";
+								}
+								if (!first_entry) {
+									dict += ", ";
+								}
+								dict += key + ": " + _strip_object_initializers(value);
+								first_entry = false;
 							}
+							dict += "}";
+							out += dict;
+						} else {
+							String ctor_args;
+							const int paren = type_name.find("(");
+							if (paren != -1) {
+								const int paren_end = _find_matching_paren(type_name, paren);
+								if (paren_end != -1) {
+									ctor_args = type_name.substr(paren + 1, paren_end - paren - 1).strip_edges();
+									type_name = type_name.substr(0, paren).strip_edges();
+								}
+							}
+							out += type_name + ".new(" + ctor_args + ")";
 						}
-						out += type_name + ".new(" + ctor_args + ")";
 					}
 					i = close + 1;
 					continue;
