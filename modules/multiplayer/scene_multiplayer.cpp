@@ -146,7 +146,8 @@ Error SceneMultiplayer::poll() {
 		_profile_bandwidth("in", len);
 #endif
 
-		if ((_is_simulating() || simulated_head < simulated_packets.size()) && connected_peers.has(sender)) {
+		// Replays were recorded after simulation, so they are delivered as recorded.
+		if (!replay && (_is_simulating() || simulated_head < simulated_packets.size()) && connected_peers.has(sender)) {
 			_simulate_packet(sender, packet, len, channel, mode);
 			continue;
 		}
@@ -184,13 +185,19 @@ Error SceneMultiplayer::poll() {
 			}
 		}
 	}
-	if (pending_peers.size()) {
+	if (version_unsent.size()) {
 		// Some peers report connections before they can send, so retry the version.
-		for (KeyValue<int, PendingPeer> &E : pending_peers) {
-			if (!E.value.version_sent) {
-				E.value.version_sent = _send_version(E.key) == OK;
+		LocalVector<int> sent;
+		for (const int P : version_unsent) {
+			if ((!pending_peers.has(P) && !connected_peers.has(P)) || _send_version(P) == OK) {
+				sent.push_back(P);
 			}
 		}
+		for (const int P : sent) {
+			version_unsent.erase(P);
+		}
+	}
+	if (pending_peers.size()) {
 		LocalVector<int> expired;
 		const uint64_t time = OS::get_singleton()->get_ticks_msec();
 		for (const KeyValue<int, PendingPeer> &pending : pending_peers) {
@@ -432,6 +439,7 @@ void SceneMultiplayer::set_simulated_packet_loss(float p_ratio) {
 void SceneMultiplayer::clear() {
 	last_connection_status = MultiplayerPeer::CONNECTION_DISCONNECTED;
 	pending_peers.clear();
+	version_unsent.clear();
 	connected_peers.clear();
 	peer_clocks.clear();
 	peer_stats.clear();
@@ -1005,7 +1013,9 @@ void SceneMultiplayer::_add_peer(int p_id) {
 	pending = PendingPeer();
 	pending.auth = auth;
 	pending.time = OS::get_singleton()->get_ticks_msec();
-	pending.version_sent = _send_version(p_id) == OK;
+	if (_send_version(p_id) != OK) {
+		version_unsent.insert(p_id);
+	}
 	if (auth) {
 		emit_signal(SNAME("peer_authenticating"), p_id);
 	}
@@ -1040,6 +1050,7 @@ void SceneMultiplayer::_admit_peer(int p_id) {
 }
 
 void SceneMultiplayer::_del_peer(int p_id) {
+	version_unsent.erase(p_id);
 	if (pending_peers.has(p_id)) {
 		const bool auth = pending_peers[p_id].auth;
 		pending_peers.erase(p_id);

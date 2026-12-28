@@ -122,7 +122,7 @@
 					mp.restore()
 				[/codeblock]
 				The client gets [code]view_time[/code] from [method MultiplayerSynchronizer.get_view_time]. See also [method rewind_call], which restores automatically.
-				[b]Note:[/b] When physics runs on a separate thread ([member ProjectSettings.physics/2d/run_on_separate_thread] or [member ProjectSettings.physics/3d/run_on_separate_thread]), physics queries keep seeing the live positions until the next physics step.
+				[b]Note:[/b] When physics runs on a separate thread ([member ProjectSettings.physics/2d/run_on_separate_thread] or [member ProjectSettings.physics/3d/run_on_separate_thread]), rewound [Area2D] and [Area3D] nodes reach physics queries only at the next physics step. Physics bodies are moved immediately.
 			</description>
 		</method>
 		<method name="rewind_call">

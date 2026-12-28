@@ -55,6 +55,31 @@ public:
 };
 
 #ifndef PHYSICS_2D_DISABLED
+TEST_CASE("[SceneTree][PhysicsServer2D] Teleporting a kinematic body keeps its derived state current") {
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	if (Object::cast_to<PhysicsServer2DDummy>(ps)) {
+		return; // No physics engine in this build.
+	}
+	const RID space = ps->space_create();
+	ps->space_set_active(space, true);
+	const RID shape = ps->circle_shape_create();
+	ps->shape_set_data(shape, 1.0);
+	const RID body = ps->body_create();
+	ps->body_set_mode(body, PhysicsServer2D::BODY_MODE_KINEMATIC);
+	ps->body_add_shape(body, shape);
+	ps->body_set_space(body, space);
+	ps->body_set_param(body, PhysicsServer2D::BODY_PARAM_CENTER_OF_MASS, Vector2(1, 0));
+	ps->body_set_state(body, PhysicsServer2D::BODY_STATE_TRANSFORM, Transform2D());
+	ps->space_step(space, 0.016, TypedArray<RID>());
+
+	ps->body_teleport(body, Transform2D(Math::PI / 2, Vector2(5, 0)));
+	CHECK(Transform2D(ps->body_get_state(body, PhysicsServer2D::BODY_STATE_TRANSFORM)).get_origin().is_equal_approx(Vector2(5, 0)));
+	CHECK(ps->body_get_direct_state(body)->get_center_of_mass().is_equal_approx(Vector2(0, 1)));
+	ps->free(body);
+	ps->free(shape);
+	ps->free(space);
+}
+
 TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
 	if (Object::cast_to<PhysicsServer2DDummy>(ps)) {
@@ -277,7 +302,8 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 	}
 
 	SUBCASE("Other bodies that stay asleep keep their velocity") {
-		const RID a = make_body(Vector3(0, 0, 0), Vector3(0.09, 0, 0));
+		// Slower than every engine's sleep threshold, so the whole island can fall asleep within the step.
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(0.02, 0, 0));
 		const RID b = make_body(Vector3(1.9, 0, 0), Vector3());
 		ps->body_set_state(b, PhysicsServer3D::BODY_STATE_SLEEPING, true);
 		TypedArray<RID> only_a;
@@ -287,6 +313,7 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		ps->space_step(space, 1.0, only_a);
 		CHECK(bool(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_SLEEPING)));
 		CHECK(Vector3(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_LINEAR_VELOCITY)) == Vector3());
+		CHECK_MESSAGE(pos(b) == Vector3(1.9, 0, 0), "Engines that zero the velocity of sleeping bodies must still restore the position.");
 		ps->free(a);
 		ps->free(b);
 	}

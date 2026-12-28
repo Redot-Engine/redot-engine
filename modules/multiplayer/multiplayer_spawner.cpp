@@ -230,11 +230,14 @@ void MultiplayerSpawner::_notification(int p_what) {
 		case NOTIFICATION_EXIT_TREE: {
 			_update_spawn_node();
 
+			const Ref<MultiplayerAPI> mp = get_multiplayer();
 			for (const KeyValue<ObjectID, SpawnInfo> &E : tracked_nodes) {
 				Node *node = ObjectDB::get_instance<Node>(E.key);
 				ERR_CONTINUE(!node);
 				node->disconnect(SceneStringName(tree_exiting), callable_mp(this, &MultiplayerSpawner::_node_exit));
-				get_multiplayer()->object_configuration_remove(node, this);
+				if (mp.is_valid()) {
+					mp->object_configuration_remove(node, this);
+				}
 			}
 			tracked_nodes.clear();
 		} break;
@@ -293,7 +296,10 @@ void MultiplayerSpawner::_node_exit(ObjectID p_id) {
 	ERR_FAIL_NULL(node);
 	if (tracked_nodes.has(p_id)) {
 		tracked_nodes.erase(p_id);
-		get_multiplayer()->object_configuration_remove(node, this);
+		const Ref<MultiplayerAPI> mp = get_multiplayer();
+		if (mp.is_valid()) {
+			mp->object_configuration_remove(node, this);
+		}
 	}
 }
 

@@ -907,7 +907,25 @@ void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const S
 			const bool typed_array = p_target.type.builtin_type == Variant::ARRAY && p_target.type.has_container_element_type(0);
 			const bool typed_dictionary = p_target.type.builtin_type == Variant::DICTIONARY && p_target.type.has_container_element_types();
 			if (typed_array || typed_dictionary) {
-				// Struct fields store untyped containers: convert, checking every element.
+				// Decoded containers keep their element types and are used as is. Untyped ones are
+				// converted, checking every element. Anything else (such as null) is assigned as usual.
+				GDScriptDataType bool_type;
+				bool_type.has_type = true;
+				bool_type.kind = GDScriptDataType::BUILTIN;
+				bool_type.builtin_type = Variant::BOOL;
+				GDScriptDataType any_container = bool_type;
+				any_container.builtin_type = p_target.type.builtin_type;
+				GDScriptDataType declared = p_target.type;
+				declared.is_nullable = false;
+
+				Address is_typed(Address::TEMPORARY, add_temporary(bool_type));
+				write_type_test(is_typed, raw, declared);
+				write_if(is_typed);
+				write_assign_with_conversion(p_target, raw);
+				write_else();
+				Address is_container(Address::TEMPORARY, add_temporary(bool_type));
+				write_type_test(is_container, raw, any_container);
+				write_if(is_container);
 				Vector<Address> args;
 				args.push_back(raw);
 				auto add_element_type = [&](const GDScriptDataType &p_type) {
@@ -924,6 +942,12 @@ void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const S
 				Address converted(Address::TEMPORARY, add_temporary(GDScriptDataType()));
 				write_construct(converted, p_target.type.builtin_type, args);
 				write_assign_with_conversion(p_target, converted);
+				pop_temporary();
+				write_else();
+				write_assign_with_conversion(p_target, raw);
+				write_endif();
+				pop_temporary();
+				write_endif();
 				pop_temporary();
 			} else {
 				write_assign_with_conversion(p_target, raw);

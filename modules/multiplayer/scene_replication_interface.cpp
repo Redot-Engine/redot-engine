@@ -431,6 +431,7 @@ void SceneReplicationInterface::on_network_process() {
 #endif
 		}
 	}
+	sending_syncs = true;
 	const uint64_t prepared_version = topology_version;
 	for (uint32_t i = 0; i < job_count; i++) {
 		for (const uint32_t slot : send_jobs[i].slots) {
@@ -497,6 +498,12 @@ void SceneReplicationInterface::on_network_process() {
 		}
 #endif
 		_send_delta(job.peer, job.syncs, usec);
+	}
+	sending_syncs = false;
+	if (pending_delta_compression >= 0) {
+		const bool enabled = pending_delta_compression == 1;
+		pending_delta_compression = -1;
+		set_sync_delta_compression(enabled);
 	}
 	_send_inputs();
 	_send_sync_acks();
@@ -1518,15 +1525,79 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_d
 void SceneReplicationInterface::_send_delta(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec) {
 	PeerInfo *info = peers_info.getptr(p_peer);
 	ERR_FAIL_NULL(info);
-	MAKE_ROOM(/* header */ 1 + /* element */ 4 + 8 + 4 + delta_mtu);
-	uint8_t *ptr = packet_cache.ptrw();
-	ptr[0] = SceneMultiplayer::NETWORK_COMMAND_SYNC | (1 << SceneMultiplayer::CMD_FLAG_0_SHIFT);
-	int ofs = 1;
+	// Property getters run below and may disconnect peers, free synchronizers or send other packets,
+	// so build into a separate buffer and look things up again when the topology changed.
+	LocalVector<uint8_t> &out = delta_packet;
+	out.resize(1);
+	out[0] = SceneMultiplayer::NETWORK_COMMAND_SYNC | (1 << SceneMultiplayer::CMD_FLAG_0_SHIFT);
 	for (const ObjectID &oid : p_synchronizers) {
 		MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(oid);
 		ERR_CONTINUE(!sync || !sync->get_replication_config_ptr() || !_has_authority(sync));
 		const uint32_t slot = sync->get_replication_slot();
 		ERR_CONTINUE(slot == UINT32_MAX);
+		uint64_t version = topology_version;
+		auto revalidate = [&]() {
+			if (topology_version == version) {
+				return true;
+			}
+			version = topology_version;
+			info = peers_info.getptr(p_peer);
+			sync = get_id_as<MultiplayerSynchronizer>(oid);
+			return info && sync && sync->get_replication_slot() == slot && sync->get_replication_config_ptr();
+		};
+		const uint64_t last_usec = slot < info->last_watch_usecs.size() ? info->last_watch_usecs[slot] : 0;
+		uint64_t indexes = sync->get_delta_indexes(p_usec, last_usec);
+		if (!revalidate()) {
+			if (!info) {
+				return;
+			}
+			continue;
+		}
+		if (!indexes) {
+			continue; // Nothing to update.
+		}
+		SceneReplicationConfig *cfg = sync->get_replication_config_ptr();
+		if (cfg->has_conditions()) {
+			indexes &= cfg->get_watch_mask(sync->get_audience_for(p_peer));
+		}
+		if (indexes) {
+			const EncodedState *es = _get_delta_state(sync, indexes);
+			if (!revalidate()) {
+				if (!info) {
+					return;
+				}
+				continue;
+			}
+			if (!es) {
+				continue;
+			}
+			const int size = es->data.size();
+			ERR_CONTINUE_MSG(size > delta_mtu, vformat("Synchronizer delta bigger than MTU will not be sent (%d > %d): %s", size, delta_mtu, sync->get_path()));
+			if (size) {
+				if (int(out.size()) + 4 + 8 + 4 + size > delta_mtu) {
+					// Send what we got, and reset write.
+					_send_raw(out.ptr(), out.size(), p_peer, true);
+					out.resize(1);
+					if (!revalidate()) {
+						if (!info) {
+							return;
+						}
+						continue;
+					}
+				}
+				const int ofs = out.size();
+				out.resize(ofs + 4 + 8 + 4 + size);
+				uint8_t *ptr = out.ptr();
+				int w = ofs;
+				w += encode_uint32(sync->get_net_id(), &ptr[w]);
+				w += encode_uint64(indexes, &ptr[w]);
+				w += encode_uint32(size, &ptr[w]);
+				memcpy(&ptr[w], es->data.ptr(), size);
+			}
+#ifdef DEBUG_ENABLED
+			_profile_node_data("delta_out", oid, size);
+#endif
+		}
 		if (slot >= info->last_watch_usecs.size()) {
 			const uint32_t old_size = info->last_watch_usecs.size();
 			info->last_watch_usecs.resize(slot + 1);
@@ -1534,47 +1605,11 @@ void SceneReplicationInterface::_send_delta(int p_peer, const LocalVector<Object
 				info->last_watch_usecs[i] = 0;
 			}
 		}
-		uint64_t &last_usec = info->last_watch_usecs[slot];
-		uint64_t indexes = sync->get_delta_indexes(p_usec, last_usec);
-		if (!indexes) {
-			continue; // Nothing to update.
-		}
-		SceneReplicationConfig *cfg = sync->get_replication_config_ptr();
-		if (cfg->has_conditions()) {
-			indexes &= cfg->get_watch_mask(sync->get_audience_for(p_peer));
-			if (!indexes) {
-				last_usec = p_usec;
-				continue;
-			}
-		}
-
-		const EncodedState *es = _get_delta_state(sync, indexes);
-		if (!es) {
-			continue;
-		}
-		const int size = es->data.size();
-		ERR_CONTINUE_MSG(size > delta_mtu, vformat("Synchronizer delta bigger than MTU will not be sent (%d > %d): %s", size, delta_mtu, sync->get_path()));
-
-		if (ofs + 4 + 8 + 4 + size > delta_mtu) {
-			// Send what we got, and reset write.
-			_send_raw(packet_cache.ptr(), ofs, p_peer, true);
-			ofs = 1;
-		}
-		if (size) {
-			ofs += encode_uint32(sync->get_net_id(), &ptr[ofs]);
-			ofs += encode_uint64(indexes, &ptr[ofs]);
-			ofs += encode_uint32(size, &ptr[ofs]);
-			memcpy(&ptr[ofs], es->data.ptr(), size);
-			ofs += size;
-		}
-#ifdef DEBUG_ENABLED
-		_profile_node_data("delta_out", oid, size);
-#endif
-		last_usec = p_usec;
+		info->last_watch_usecs[slot] = p_usec;
 	}
-	if (ofs > 1) {
+	if (out.size() > 1) {
 		// Got some left over to send.
-		_send_raw(packet_cache.ptr(), ofs, p_peer, true);
+		_send_raw(out.ptr(), out.size(), p_peer, true);
 	}
 }
 
@@ -2278,6 +2313,11 @@ int SceneReplicationInterface::get_sync_bandwidth_limit() const {
 }
 
 void SceneReplicationInterface::set_sync_delta_compression(bool p_enabled) {
+	if (sending_syncs) {
+		// Sync states being sent point into the caches, so apply after this tick.
+		pending_delta_compression = p_enabled ? 1 : 0;
+		return;
+	}
 	sync_delta_compression = p_enabled;
 	sync_state_cache.clear();
 	sync_state_cache_owner.clear();
@@ -2289,7 +2329,7 @@ void SceneReplicationInterface::set_sync_delta_compression(bool p_enabled) {
 }
 
 bool SceneReplicationInterface::is_sync_delta_compression_enabled() const {
-	return sync_delta_compression;
+	return pending_delta_compression >= 0 ? pending_delta_compression == 1 : sync_delta_compression;
 }
 
 void SceneReplicationInterface::set_max_delta_packet_size(int p_size) {
@@ -2339,6 +2379,20 @@ int SceneReplicationInterface::rewind(double p_time, const HashSet<ObjectID> &p_
 		}
 	}
 	return count;
+}
+
+bool SceneReplicationInterface::has_rewound() const {
+	if (!rewound_syncs.is_empty()) {
+		return true;
+	}
+	// MultiplayerSynchronizer.rewind() can also be called directly.
+	for (const ObjectID &sid : sync_nodes) {
+		const MultiplayerSynchronizer *sync = get_id_as<MultiplayerSynchronizer>(sid);
+		if (sync && sync->is_rewound()) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void SceneReplicationInterface::restore() {

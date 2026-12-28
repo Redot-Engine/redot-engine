@@ -307,13 +307,18 @@ void GodotBody2D::_shapes_changed() {
 }
 
 void GodotBody2D::teleport(const Transform2D &p_transform) {
-	if (mode != PhysicsServer2D::BODY_MODE_KINEMATIC || first_time_kinematic) {
+	if (mode != PhysicsServer2D::BODY_MODE_KINEMATIC) {
 		set_state(PhysicsServer2D::BODY_STATE_TRANSFORM, p_transform);
 		return;
 	}
-	// Keeps new_transform, so the pending kinematic motion and velocity are unchanged.
-	_set_transform(p_transform);
-	_set_inv_transform(get_transform().affine_inverse());
+	if (first_time_kinematic) {
+		set_state(PhysicsServer2D::BODY_STATE_TRANSFORM, p_transform);
+	} else {
+		// Keeps new_transform, so the pending kinematic motion and velocity are unchanged.
+		_set_transform(p_transform);
+		_set_inv_transform(get_transform().affine_inverse());
+	}
+	_update_transform_dependent();
 }
 
 void GodotBody2D::set_state(PhysicsServer2D::BodyState p_state, const Variant &p_variant) {

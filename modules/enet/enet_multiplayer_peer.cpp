@@ -434,15 +434,20 @@ Error ENetMultiplayerPeer::put_packet(const uint8_t *p_buffer, int p_buffer_size
 	} else {
 		if (target_peer <= 0) {
 			int exclude = Math::abs(target_peer);
+			// Flushing releases sent unreliable packets, so send to every peer first.
+			LocalVector<int> sent_hosts;
 			for (KeyValue<int, Ref<ENetPacketPeer>> &E : peers) {
 				if (E.key == exclude) {
 					continue;
 				}
 				E.value->send(channel, packet);
 				ERR_CONTINUE(!hosts.has(E.key));
-				_queue_flush(E.key);
+				sent_hosts.push_back(E.key);
 			}
 			_destroy_unused(packet);
+			for (const int host : sent_hosts) {
+				_queue_flush(host);
+			}
 		} else {
 			peers[target_peer]->send(channel, packet);
 			_destroy_unused(packet);

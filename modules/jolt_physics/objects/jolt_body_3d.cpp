@@ -616,8 +616,8 @@ void JoltBody3D::teleport(Transform3D p_transform) {
 	Vector3 new_scale;
 	JoltMath::decompose(p_transform, new_scale);
 	if (!scale.is_equal_approx(new_scale)) {
-		set_transform(p_transform);
-		return;
+		scale = new_scale;
+		_shapes_changed();
 	}
 	// Keeps kinematic_transform, so the pending kinematic motion and velocity are unchanged.
 	space->get_body_iface().SetPositionAndRotation(jolt_body->GetID(), to_jolt_r(p_transform.origin), to_jolt(p_transform.basis), JPH::EActivation::DontActivate);

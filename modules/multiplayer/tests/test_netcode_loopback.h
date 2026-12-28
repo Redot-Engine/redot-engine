@@ -47,6 +47,11 @@
 #include "core/variant/struct.h"
 #include "core/variant/struct_info.h"
 #include "scene/3d/node_3d.h"
+#ifndef PHYSICS_3D_DISABLED
+#include "scene/3d/physics/character_body_3d.h"
+#include "scene/3d/physics/collision_shape_3d.h"
+#include "scene/resources/3d/sphere_shape_3d.h"
+#endif
 #include "scene/main/multiplayer_peer.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -61,9 +66,6 @@
 #endif
 
 #include "modules/modules_enabled.gen.h"
-#ifdef MODULE_ENET_ENABLED
-#include "modules/enet/enet_multiplayer_peer.h"
-#endif
 
 #ifndef _3D_DISABLED
 
@@ -92,6 +94,7 @@ public:
 	uint64_t bytes_sent = 0;
 	uint64_t packets_sent = 0;
 	bool drop_unreliable = false;
+	bool refuse_send = false;
 	bool relay = false;
 	Vector<uint8_t> last_sent;
 	int capture_command = -1;
@@ -112,6 +115,7 @@ public:
 	}
 
 	void deliver(int p_from, const uint8_t *p_buffer, int p_size, TransferMode p_mode, int p_channel) {
+		ERR_FAIL_COND(p_size < 0);
 		Packet p;
 		p.from = p_from;
 		p.mode = p_mode;
@@ -134,6 +138,10 @@ public:
 		return OK;
 	}
 	virtual Error put_packet(const uint8_t *p_buffer, int p_buffer_size) override {
+		ERR_FAIL_COND_V(p_buffer_size < 0, ERR_INVALID_PARAMETER);
+		if (refuse_send) {
+			return ERR_UNAVAILABLE;
+		}
 		const TransferMode mode = get_transfer_mode();
 		last_sent.resize(p_buffer_size);
 		memcpy(last_sent.ptrw(), p_buffer, p_buffer_size);
@@ -1573,9 +1581,10 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Network simulation keeps reliable p
 
 #ifdef MODULE_ENET_ENABLED
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Unique ID queries after the peer closed do not error") {
-	Ref<ENetMultiplayerPeer> peer;
-	peer.instantiate();
-	REQUIRE(peer->create_client("127.0.0.1", 9) == OK);
+	// Created by name: ENet headers must not be included here (see modules/enet/tests).
+	Ref<MultiplayerPeer> peer = Object::cast_to<MultiplayerPeer>(ClassDB::instantiate("ENetMultiplayerPeer"));
+	REQUIRE(peer.is_valid());
+	REQUIRE(int(peer->call("create_client", "127.0.0.1", 9)) == OK);
 	Ref<SceneMultiplayer> mp;
 	mp.instantiate();
 	mp->set_multiplayer_peer(peer);
@@ -2631,6 +2640,36 @@ protected:
 			memdelete(n);
 			kicks++;
 		}
+		if (mp && kick_all) {
+			kick_all = false;
+			for (const int peer : mp->get_peer_ids()) {
+				mp->disconnect_peer(peer);
+			}
+			kicks++;
+		}
+		if (mp && toggle_delta) {
+			toggle_delta = false;
+			mp->set_sync_delta_compression(!mp->is_sync_delta_compression_enabled());
+			kicks++;
+		}
+		if (restart_parent) {
+			// Each node's synchronizer stops, a new one takes its slot, and it restarts on a new slot.
+			Node *parent = restart_parent;
+			restart_parent = nullptr;
+			for (uint32_t i = 0; i < restart_nodes.size(); i++) {
+				Node *n = restart_nodes[i];
+				parent->remove_child(n);
+				KickingNode3D *taker = memnew(KickingNode3D);
+				taker->set_name(vformat("Taker%d", i));
+				MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+				sync->set_name("Sync");
+				sync->set_replication_config(restart_config);
+				taker->add_child(sync);
+				parent->add_child(taker);
+				parent->add_child(n);
+			}
+			kicks++;
+		}
 		r_ret = 0;
 		return true;
 	}
@@ -2639,8 +2678,129 @@ public:
 	SceneMultiplayer *mp = nullptr;
 	mutable int kick_peer = 0;
 	mutable Node *free_node = nullptr;
+	mutable bool kick_all = false;
+	mutable bool toggle_delta = false;
+	mutable Node *restart_parent = nullptr;
+	LocalVector<Node *> restart_nodes;
+	Ref<SceneReplicationConfig> restart_config;
 	mutable int kicks = 0;
 };
+
+static Ref<SceneReplicationConfig> _make_kick_config() {
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	cfg->add_property(NodePath(".:position"));
+	cfg->add_property(NodePath(".:kick"));
+	cfg->property_set_replication_mode(NodePath(".:position"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	cfg->property_set_replication_mode(NodePath(".:kick"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	return cfg;
+}
+
+static KickingNode3D *_add_kicking(Node *p_parent, const String &p_name, const Ref<SceneReplicationConfig> &p_config) {
+	KickingNode3D *n = memnew(KickingNode3D);
+	n->set_name(p_name);
+	p_parent->add_child(n);
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(p_config);
+	n->add_child(sync);
+	return n;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] A property getter that moves synchronizers to new slots during sync is safe") {
+	if (!ClassDB::class_exists("KickingNode3D")) {
+		GDREGISTER_CLASS(KickingNode3D);
+	}
+	LoopbackWorld world(2);
+	Ref<SceneReplicationConfig> cfg = _make_kick_config();
+	KickingNode3D *server = nullptr;
+	LocalVector<Node *> others;
+	for (uint32_t i = 0; i < world.endpoints.size(); i++) {
+		KickingNode3D *player = _add_kicking(world.endpoints[i].root, "Player", cfg);
+		for (int k = 0; k < 7; k++) {
+			Node *other = _add_kicking(world.endpoints[i].root, vformat("Other%d", k), cfg);
+			if (i == 0) {
+				others.push_back(other);
+			}
+		}
+		if (i == 0) {
+			server = player;
+		}
+	}
+	ERR_PRINT_OFF;
+	world.poll();
+	server->restart_config = cfg;
+	server->restart_nodes = others;
+	server->restart_parent = world.endpoints[0].root;
+	for (int i = 0; i < 4; i++) {
+		server->set_position(Vector3(i, 0, 0));
+		world.poll();
+	}
+	ERR_PRINT_ON;
+	CHECK(server->kicks == 1);
+	for (int c = 1; c <= 2; c++) {
+		Node3D *client = Object::cast_to<Node3D>(world.endpoints[c].root->get_node(NodePath("Player")));
+		CHECK(client->get_position() == Vector3(3, 0, 0));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Toggling delta compression from a property getter during sync is safe") {
+	if (!ClassDB::class_exists("KickingNode3D")) {
+		GDREGISTER_CLASS(KickingNode3D);
+	}
+	LoopbackWorld world(2);
+	Ref<SceneReplicationConfig> cfg = _make_kick_config();
+	KickingNode3D *server = nullptr;
+	for (uint32_t i = 0; i < world.endpoints.size(); i++) {
+		KickingNode3D *player = _add_kicking(world.endpoints[i].root, "Player", cfg);
+		_add_kicking(world.endpoints[i].root, "Other", cfg);
+		if (i == 0) {
+			server = player;
+		}
+	}
+	SceneMultiplayer *mp = world.endpoints[0].mp.ptr();
+	world.poll();
+	const bool before = mp->is_sync_delta_compression_enabled();
+	server->mp = mp;
+	server->toggle_delta = true;
+	ERR_PRINT_OFF;
+	for (int i = 0; i < 4; i++) {
+		server->set_position(Vector3(i, 0, 0));
+		world.poll();
+	}
+	ERR_PRINT_ON;
+	CHECK(server->kicks == 1);
+	CHECK(mp->is_sync_delta_compression_enabled() == !before);
+	for (int c = 1; c <= 2; c++) {
+		Node3D *client = Object::cast_to<Node3D>(world.endpoints[c].root->get_node(NodePath("Player")));
+		CHECK(client->get_position() == Vector3(3, 0, 0));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] The protocol version is resent when the transport could not send it") {
+	LoopbackWorld world(0);
+	LoopbackWorld::Endpoint client;
+	client.root = memnew(Node);
+	client.root->set_name("Net1");
+	SceneTree::get_singleton()->get_root()->add_child(client.root);
+	client.mp.instantiate();
+	client.peer.instantiate();
+	client.peer->id = 1001;
+	client.mp->set_multiplayer_peer(client.peer);
+	SceneTree::get_singleton()->set_multiplayer(client.mp, client.root->get_path());
+	world.endpoints.push_back(client);
+
+	world.endpoints[0].peer->refuse_send = true;
+	ERR_PRINT_OFF;
+	LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), client.peer.ptr());
+	world.poll();
+	ERR_PRINT_ON;
+	CHECK_FALSE(client.mp->get_peer_ids().has(1));
+	world.endpoints[0].peer->refuse_send = false;
+	world.poll();
+	CHECK_MESSAGE(client.mp->get_peer_ids().has(1), "The server must send its version once the transport can.");
+	CHECK(world.endpoints[0].mp->get_peer_ids().has(1001));
+}
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree] A property getter that disconnects a peer during sync is safe") {
 	if (!ClassDB::class_exists("KickingNode3D")) {
@@ -2897,6 +3057,15 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] rewind_call restores after the call
 	CHECK_MESSAGE(probe.calls == 2, "rewind_call must not run while already rewound.");
 	server_mp->restore();
 	CHECK(server->get_position() == Vector3(5, 0, 0));
+
+	MultiplayerSynchronizer *sync = _sync_of(server);
+	REQUIRE(sync->rewind(past));
+	ERR_PRINT_OFF;
+	CHECK(server_mp->rewind_call(past, look) == Variant());
+	ERR_PRINT_ON;
+	CHECK_MESSAGE(probe.calls == 2, "rewind_call must not run while a synchronizer was rewound directly.");
+	sync->restore();
+	CHECK(server->get_position() == Vector3(5, 0, 0));
 }
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Disabling network simulation keeps queued packets in order") {
@@ -3025,6 +3194,8 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Replay seek status and reloading th
 	REQUIRE(replay->load(_one_packet_replay()) == OK);
 	CHECK_FALSE(replay->consume_restart());
 	replay->set_paused(true);
+	// Replays are delivered as recorded, even with the network simulator on.
+	mp->set_simulated_packet_loss(0.1);
 	mp->set_multiplayer_peer(replay);
 	SceneTree::get_singleton()->set_multiplayer(mp, root->get_path());
 	ReplayProbe probe;
@@ -3413,6 +3584,146 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Physics queries see rewound charact
 	CHECK_MESSAGE(hits(Vector2(320, 0)), "The body must keep moving as a kinematic body after a restore.");
 }
 #endif // PHYSICS_2D_DISABLED
+
+#ifndef PHYSICS_3D_DISABLED
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Physics queries see rewound 3D character bodies") {
+	LoopbackWorld world(1);
+	SceneMultiplayer *server_mp = world.endpoints[0].mp.ptr();
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	cfg->add_property(NodePath(".:position"));
+	cfg->property_set_replication_mode(NodePath(".:position"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	CharacterBody3D *server = nullptr;
+	for (int i = 0; i < 2; i++) {
+		CharacterBody3D *body = memnew(CharacterBody3D);
+		body->set_name("Hitbox3D");
+		CollisionShape3D *shape = memnew(CollisionShape3D);
+		Ref<SphereShape3D> sphere;
+		sphere.instantiate();
+		sphere->set_radius(0.5);
+		shape->set_shape(sphere);
+		body->add_child(shape);
+		MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+		sync->set_name("Sync");
+		sync->set_replication_config(cfg);
+		body->add_child(sync);
+		world.endpoints[i].root->add_child(body);
+		if (i == 0) {
+			server = body;
+		}
+	}
+	server_mp->set_lag_compensation_window(1.0);
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	auto physics_tick = [&]() {
+		ps->step(1.0 / 60.0);
+		ps->flush_queries();
+	};
+	auto move = [&](const Vector3 &p_position) {
+		server->set_position(p_position);
+		server->force_update_transform();
+		ps->body_set_state(server->get_rid(), PhysicsServer3D::BODY_STATE_TRANSFORM, server->get_global_transform());
+	};
+	auto hits = [&](const Vector3 &p_point) {
+		PhysicsDirectSpaceState3D *state = ps->space_get_direct_state(server->get_world_3d()->get_space());
+		PhysicsDirectSpaceState3D::PointParameters params;
+		params.position = p_point;
+		PhysicsDirectSpaceState3D::ShapeResult results[8];
+		const int count = state->intersect_point(params, results, 8);
+		for (int i = 0; i < count; i++) {
+			if (results[i].collider_id == server->get_instance_id()) {
+				return true;
+			}
+		}
+		return false;
+	};
+	world.poll();
+	move(Vector3(10, 0, 0));
+	physics_tick();
+	OS::get_singleton()->delay_usec(5000);
+	world.poll(1);
+	OS::get_singleton()->delay_usec(30000);
+	const double past = OS::get_singleton()->get_ticks_usec() / 1000000.0;
+	OS::get_singleton()->delay_usec(30000);
+	move(Vector3(30, 0, 0));
+	physics_tick();
+	world.poll(1);
+	REQUIRE(hits(Vector3(30, 0, 0)));
+	REQUIRE_FALSE(hits(Vector3(10, 0, 0)));
+	const Vector3 velocity = ps->body_get_state(server->get_rid(), PhysicsServer3D::BODY_STATE_LINEAR_VELOCITY);
+
+	REQUIRE(server_mp->rewind(past) == 1);
+	CHECK(server->get_position() == Vector3(10, 0, 0));
+	CHECK_MESSAGE(hits(Vector3(10, 0, 0)), "Queries made while rewound must test the rewound position.");
+	CHECK_FALSE(hits(Vector3(30, 0, 0)));
+	server_mp->restore();
+	CHECK(hits(Vector3(30, 0, 0)));
+	CHECK_FALSE(hits(Vector3(10, 0, 0)));
+	CHECK(ps->body_get_mode(server->get_rid()) == PhysicsServer3D::BODY_MODE_KINEMATIC);
+	CHECK(Vector3(ps->body_get_state(server->get_rid(), PhysicsServer3D::BODY_STATE_LINEAR_VELOCITY)).is_equal_approx(velocity));
+
+	move(Vector3(32, 0, 0));
+	physics_tick();
+	CHECK_MESSAGE(hits(Vector3(32, 0, 0)), "The body must keep moving as a kinematic body after a restore.");
+}
+#endif // PHYSICS_3D_DISABLED
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Submitted inputs keep their own copy of containers") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const int client_id = world.endpoints[1].peer->id;
+	MultiplayerSynchronizer *server_sync = _sync_of(world.add_synced(0, "Player", cfg));
+	MultiplayerSynchronizer *client_sync = _sync_of(world.add_synced(1, "Player", cfg));
+	server_sync->set_input_authority(client_id);
+	client_sync->set_input_authority(client_id);
+	world.poll();
+	Dictionary input;
+	input["move"] = 1;
+	client_sync->submit_input(input);
+	input["move"] = 0;
+	world.poll();
+	const Variant got = server_sync->pop_input();
+	REQUIRE(got.get_type() == Variant::DICTIONARY);
+	CHECK(int(Dictionary(got)["move"]) == 1);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] A property getter that disconnects peers during on-change sync is safe") {
+	if (!ClassDB::class_exists("KickingNode3D")) {
+		GDREGISTER_CLASS(KickingNode3D);
+	}
+	for (int clients : { 3, 20 }) {
+		LoopbackWorld world(clients);
+		Ref<SceneReplicationConfig> cfg;
+		cfg.instantiate();
+		cfg->add_property(NodePath(".:position"));
+		cfg->add_property(NodePath(".:kick"));
+		cfg->property_set_replication_mode(NodePath(".:position"), SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+		cfg->property_set_replication_mode(NodePath(".:kick"), SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+		KickingNode3D *server = nullptr;
+		for (uint32_t i = 0; i < world.endpoints.size(); i++) {
+			// Synchronizers are visited in the order they were added: the getter runs first, and the
+			// delta pass keeps going after it.
+			KickingNode3D *n = _add_kicking(world.endpoints[i].root, "Player", cfg);
+			if (i == 0) {
+				server = n;
+			}
+			for (int k = 0; k < 6; k++) {
+				_add_kicking(world.endpoints[i].root, vformat("Other%d", k), cfg);
+			}
+		}
+		ERR_PRINT_OFF;
+		world.poll();
+		server->mp = world.endpoints[0].mp.ptr();
+		// Disconnecting everyone also removes the peer whose delta is being built.
+		server->kick_all = true;
+		for (int i = 0; i < 4; i++) {
+			server->set_position(Vector3(i, 0, 0));
+			world.poll();
+		}
+		ERR_PRINT_ON;
+		CHECK(server->kicks == 1);
+		CHECK(world.endpoints[0].mp->get_peer_ids().is_empty());
+	}
+}
 
 } // namespace TestNetcodeLoopback
 

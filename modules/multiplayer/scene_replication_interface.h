@@ -249,11 +249,14 @@ private:
 	SceneMultiplayer *multiplayer = nullptr;
 	SceneCacheInterface *multiplayer_cache = nullptr;
 	PackedByteArray packet_cache;
+	LocalVector<uint8_t> delta_packet;
 	uint64_t network_tick = 0;
 	int sync_bandwidth_limit = 0;
 	bool sync_delta_compression = true;
 	uint32_t sync_slot_count = 0;
 	uint64_t topology_version = 0;
+	bool sending_syncs = false;
+	int8_t pending_delta_compression = -1;
 	LocalVector<uint32_t> free_sync_slots;
 	HashMap<ObjectID, StateHistory> sync_history;
 	HashMap<ObjectID, StateHistory> sync_history_owner;
@@ -351,7 +354,7 @@ public:
 	void set_lag_compensation_window(double p_seconds);
 	double get_lag_compensation_window() const;
 	int rewind(double p_time, const HashSet<ObjectID> &p_exclude);
-	bool has_rewound() const { return !rewound_syncs.is_empty(); }
+	bool has_rewound() const;
 	void restore();
 	void notify_input_submitted(MultiplayerSynchronizer *p_sync);
 

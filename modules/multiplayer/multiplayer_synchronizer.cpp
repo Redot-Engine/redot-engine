@@ -543,10 +543,25 @@ void MultiplayerSynchronizer::clear_lag_history() {
 
 // Transform notifications are skipped for nodes whose global transform is already dirty,
 // so collision objects are moved on the physics server directly.
+enum class FlushMode {
+	SYNC,
+	REWIND,
+	RESTORE,
+};
+
 template <typename T, typename X>
-static void _move_body(T *p_server, RID p_body, const X &p_transform, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic, ObjectID p_id) {
-	if (r_kinematic && p_server->body_get_mode(p_body) == T::BODY_MODE_KINEMATIC) {
-		// Kinematic moves apply at the next physics step, so move the body for queries now.
+static void _move_body(T *p_server, RID p_body, const X &p_transform, FlushMode p_mode, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic, ObjectID p_id) {
+	if (p_mode == FlushMode::SYNC) {
+		p_server->body_set_state(p_body, T::BODY_STATE_TRANSFORM, p_transform);
+		return;
+	}
+	// Queries made while rewound must see the new pose now, also when physics runs on a thread.
+	if (p_server->body_get_mode(p_body) == T::BODY_MODE_KINEMATIC) {
+		if (p_mode == FlushMode::RESTORE) {
+			// The pose was restored already; the live transform is the pending kinematic motion again.
+			p_server->body_set_state(p_body, T::BODY_STATE_TRANSFORM, p_transform);
+			return;
+		}
 		bool saved = false;
 		for (const MultiplayerSynchronizer::RewoundKinematic &k : *r_kinematic) {
 			saved = saved || k.body == p_id;
@@ -554,13 +569,11 @@ static void _move_body(T *p_server, RID p_body, const X &p_transform, LocalVecto
 		if (!saved) {
 			r_kinematic->push_back({ p_id, p_server->body_get_state(p_body, T::BODY_STATE_TRANSFORM) });
 		}
-		p_server->body_teleport(p_body, p_transform);
-		return;
 	}
-	p_server->body_set_state(p_body, T::BODY_STATE_TRANSFORM, p_transform);
+	p_server->body_teleport(p_body, p_transform);
 }
 
-static void _flush_transforms(Node *p_node, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic = nullptr, int p_depth = 0) {
+static void _flush_transforms(Node *p_node, FlushMode p_mode = FlushMode::SYNC, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic = nullptr, int p_depth = 0) {
 	if (CanvasItem *ci = Object::cast_to<CanvasItem>(p_node)) {
 		ci->force_update_transform();
 #ifndef PHYSICS_2D_DISABLED
@@ -568,7 +581,7 @@ static void _flush_transforms(Node *p_node, LocalVector<MultiplayerSynchronizer:
 			if (Object::cast_to<Area2D>(co)) {
 				PhysicsServer2D::get_singleton()->area_set_transform(co->get_rid(), co->get_global_transform());
 			} else {
-				_move_body(PhysicsServer2D::get_singleton(), co->get_rid(), co->get_global_transform(), r_kinematic, co->get_instance_id());
+				_move_body(PhysicsServer2D::get_singleton(), co->get_rid(), co->get_global_transform(), p_mode, r_kinematic, co->get_instance_id());
 			}
 		}
 #endif
@@ -581,7 +594,7 @@ static void _flush_transforms(Node *p_node, LocalVector<MultiplayerSynchronizer:
 			if (Object::cast_to<Area3D>(co)) {
 				PhysicsServer3D::get_singleton()->area_set_transform(co->get_rid(), co->get_global_transform());
 			} else {
-				_move_body(PhysicsServer3D::get_singleton(), co->get_rid(), co->get_global_transform(), r_kinematic, co->get_instance_id());
+				_move_body(PhysicsServer3D::get_singleton(), co->get_rid(), co->get_global_transform(), p_mode, r_kinematic, co->get_instance_id());
 			}
 		}
 #endif
@@ -589,7 +602,7 @@ static void _flush_transforms(Node *p_node, LocalVector<MultiplayerSynchronizer:
 #endif
 	if (p_depth < 8) {
 		for (int i = 0; i < p_node->get_child_count(); i++) {
-			_flush_transforms(p_node->get_child(i), r_kinematic, p_depth + 1);
+			_flush_transforms(p_node->get_child(i), p_mode, r_kinematic, p_depth + 1);
 		}
 	}
 }
@@ -663,7 +676,7 @@ bool MultiplayerSynchronizer::rewind(double p_time) {
 		}
 		k++;
 	}
-	_flush_transforms(node, &rewound_kinematic);
+	_flush_transforms(node, FlushMode::REWIND, &rewound_kinematic);
 	return true;
 }
 
@@ -677,7 +690,7 @@ void MultiplayerSynchronizer::restore() {
 		set_state(replication_config->get_sync_properties(), node, rewind_saved);
 		_restore_kinematic_bodies();
 		if (node->is_inside_tree()) {
-			_flush_transforms(node);
+			_flush_transforms(node, FlushMode::RESTORE);
 		}
 	}
 	_restore_kinematic_bodies();
@@ -716,7 +729,7 @@ int MultiplayerSynchronizer::submit_input(const Variant &p_input) {
 		pending_inputs.remove_at(0);
 	}
 	const uint32_t seq = next_input_seq++;
-	pending_inputs.push_back({ seq, p_input });
+	pending_inputs.push_back({ seq, _copy_container(p_input) });
 	if (!inputs_dirty) {
 		inputs_dirty = true;
 		SceneMultiplayer *mp = Object::cast_to<SceneMultiplayer>(get_multiplayer().ptr());
@@ -828,7 +841,7 @@ void MultiplayerSynchronizer::queue_input(uint32_t p_seq, const Variant &p_input
 		last_processed_input = input_queue[0].seq;
 		input_queue.remove_at(0);
 	}
-	input_queue.push_back({ p_seq, p_input });
+	input_queue.push_back({ p_seq, _copy_container(p_input) });
 }
 
 struct RollbackBody {
@@ -922,7 +935,7 @@ Error MultiplayerSynchronizer::reconcile(const List<NodePath> &p_properties, Obj
 	LocalVector<Variant> replay;
 	replay.reserve(pending_inputs.size());
 	for (const InputEntry &pending : pending_inputs) {
-		replay.push_back(pending.input);
+		replay.push_back(_copy_container(pending.input));
 	}
 	for (const Variant &input : replay) {
 		emit_signal(SNAME("replay_input"), input);

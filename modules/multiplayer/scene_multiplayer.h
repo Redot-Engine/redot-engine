@@ -126,7 +126,6 @@ private:
 		bool remote = false;
 		bool auth = false;
 		bool version = false;
-		bool version_sent = false;
 		uint64_t time = 0;
 		uint32_t packets = 0;
 		int early_bytes = 0;
@@ -146,6 +145,7 @@ private:
 	Ref<MultiplayerPeer> multiplayer_peer;
 	MultiplayerPeer::ConnectionStatus last_connection_status = MultiplayerPeer::CONNECTION_DISCONNECTED;
 	HashMap<int, PendingPeer> pending_peers; ///< `true` if locally finalized.
+	HashSet<int> version_unsent; ///< Peers whose transport could not take our protocol version yet.
 	Callable auth_callback;
 	uint64_t auth_timeout = 3000;
 	int max_auth_pending = 64;
