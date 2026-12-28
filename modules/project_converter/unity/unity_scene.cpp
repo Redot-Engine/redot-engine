@@ -77,6 +77,8 @@
 
 #include "../import/engine_importer.h"
 #include "unity_animation.h"
+#include "unity_csharp.h"
+#include "unity_csharp_script.h"
 #include "unity_material.h"
 #include "unity_script.h"
 
@@ -164,6 +166,8 @@ struct DocumentSet {
 struct PendingReference {
 	Node *node = nullptr;
 	String field;
+	Vector<Variant> path;
+	bool csharp_metadata = false;
 	int64_t target = 0;
 };
 
@@ -174,10 +178,12 @@ struct BuildContext {
 	Node *root = nullptr;
 	int prefab_depth = 0;
 	bool has_current_camera = false;
+	bool csharp_direct_open_warned = false;
 
 	HashMap<String, Ref<Material>> material_cache;
 	HashMap<String, Ref<Mesh>> mesh_cache;
 	HashMap<String, Ref<GDScript>> script_cache;
+	HashMap<String, Ref<Script>> csharp_script_cache;
 	HashMap<String, String> script_class_cache;
 	HashMap<String, String> script_base_cache;
 	HashSet<String> prefab_stack;
@@ -308,6 +314,15 @@ Ref<AudioStream> _load_audio_stream(const String &p_path) {
 	return stream;
 }
 
+// Resource path an asset will have in the destination project when baking.
+String _bake_res_path(BuildContext &ctx, const String &p_path) {
+	const String localized = ctx.project->localize(p_path);
+	if (localized.begins_with("res://")) {
+		return ctx.options.target_prefix + localized.substr(6);
+	}
+	return localized;
+}
+
 Variant _load_asset_reference(BuildContext &ctx, const String &p_guid) {
 	if (p_guid.is_empty() || ctx.project.is_null()) {
 		return Variant();
@@ -326,24 +341,57 @@ Variant _load_asset_reference(BuildContext &ctx, const String &p_guid) {
 		// the project is open in place or being baked.
 		const Ref<Image> image = Image::load_from_file(path);
 		if (image.is_valid()) {
+			const String res_path = ctx.options.direct_open ? String() : _bake_res_path(ctx, path);
+			if (!res_path.is_empty() && ResourceCache::has(res_path)) {
+				const Ref<Resource> cached = ResourceCache::get_ref(res_path);
+				if (cached.is_valid() && Object::cast_to<Texture2D>(cached.ptr())) {
+					return Variant(cached.ptr());
+				}
+			}
 			Ref<ImageTexture> texture;
 			texture.instantiate();
 			texture->set_image(image);
+			// Give the texture the path it will have in the destination
+			// project so saving the scene references the imported asset
+			// instead of embedding the pixels in the scene file.
+			if (!res_path.is_empty()) {
+				texture->set_path(res_path);
+			}
 			return Variant(static_cast<Object *>(texture.ptr()));
 		}
 		return Variant();
 	}
 	if (extension == "ttf" || extension == "otf" || extension == "woff" || extension == "woff2") {
+		const String res_path = ctx.options.direct_open ? String() : _bake_res_path(ctx, path);
+		if (!res_path.is_empty() && ResourceCache::has(res_path)) {
+			const Ref<Resource> cached = ResourceCache::get_ref(res_path);
+			if (cached.is_valid() && Object::cast_to<Font>(cached.ptr())) {
+				return Variant(cached.ptr());
+			}
+		}
 		Ref<FontFile> font;
 		font.instantiate();
 		if (font->load_dynamic_font(path) == OK) {
+			if (!res_path.is_empty()) {
+				font->set_path(res_path);
+			}
 			return Variant(static_cast<Object *>(font.ptr()));
 		}
 		return Variant();
 	}
 	if (extension == "wav" || extension == "mp3" || extension == "ogg") {
+		const String res_path = ctx.options.direct_open ? String() : _bake_res_path(ctx, path);
+		if (!res_path.is_empty() && ResourceCache::has(res_path)) {
+			const Ref<Resource> cached = ResourceCache::get_ref(res_path);
+			if (cached.is_valid() && Object::cast_to<AudioStream>(cached.ptr())) {
+				return Variant(cached.ptr());
+			}
+		}
 		const Ref<AudioStream> stream = _load_audio_stream(path);
 		if (stream.is_valid()) {
+			if (!res_path.is_empty()) {
+				stream->set_path(res_path);
+			}
 			return Variant(static_cast<Object *>(stream.ptr()));
 		}
 		return Variant();
@@ -364,7 +412,7 @@ Variant _load_asset_reference(BuildContext &ctx, const String &p_guid) {
 	return Variant();
 }
 
-Variant _convert_serialized_value(BuildContext &ctx, const Variant &p_value, const DocumentSet &p_docs, const String &p_field, Node *p_node, Vector<PendingReference> &r_pending) {
+Variant _convert_serialized_value(BuildContext &ctx, const Variant &p_value, const DocumentSet &p_docs, const String &p_field, Node *p_node, Vector<PendingReference> &r_pending, const Vector<Variant> &p_path = Vector<Variant>(), bool p_csharp_metadata = false) {
 	switch (p_value.get_type()) {
 		case Variant::DICTIONARY: {
 			const Dictionary d = p_value;
@@ -378,6 +426,8 @@ Variant _convert_serialized_value(BuildContext &ctx, const Variant &p_value, con
 					PendingReference pending;
 					pending.node = p_node;
 					pending.field = p_field;
+					pending.path = p_path;
+					pending.csharp_metadata = p_csharp_metadata;
 					pending.target = id;
 					r_pending.push_back(pending);
 				}
@@ -401,7 +451,11 @@ Variant _convert_serialized_value(BuildContext &ctx, const Variant &p_value, con
 			const Array array = p_value;
 			Array converted;
 			for (int i = 0; i < array.size(); i++) {
-				converted.push_back(_convert_serialized_value(ctx, array[i], p_docs, p_field, p_node, r_pending));
+				Vector<Variant> child_path = p_path;
+				if (p_csharp_metadata) {
+					child_path.push_back(i);
+				}
+				converted.push_back(_convert_serialized_value(ctx, array[i], p_docs, p_field, p_node, r_pending, child_path, p_csharp_metadata));
 			}
 			return converted;
 		}
@@ -410,13 +464,125 @@ Variant _convert_serialized_value(BuildContext &ctx, const Variant &p_value, con
 	}
 }
 
+void _set_nested_value(Variant &r_root, const Vector<Variant> &p_path, int p_index, const Variant &p_value) {
+	if (p_index >= p_path.size()) {
+		r_root = p_value;
+		return;
+	}
+	const Variant &key = p_path[p_index];
+	if (r_root.get_type() == Variant::DICTIONARY) {
+		Dictionary dict = r_root;
+		Variant child = dict.get(key, Variant());
+		_set_nested_value(child, p_path, p_index + 1, p_value);
+		dict[key] = child;
+		r_root = dict;
+	} else if (r_root.get_type() == Variant::ARRAY) {
+		Array array = r_root;
+		const int index = int(key);
+		if (index >= 0 && index < array.size()) {
+			Variant child = array[index];
+			_set_nested_value(child, p_path, p_index + 1, p_value);
+			array[index] = child;
+			r_root = array;
+		}
+	}
+}
+
 String _script_file_name(const String &p_class_name, const String &p_guid) {
 	const String base = p_class_name.is_empty() ? String("UnityScript") : p_class_name;
 	return vformat("%s_%s.gd", base, p_guid.substr(0, MIN(8, p_guid.length())));
 }
 
-Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_base_type) {
+Ref<Script> _get_csharp_script(BuildContext &ctx, const String &p_guid, String &r_base_type, String &r_godot_base, String &r_class_name) {
 	r_base_type = String();
+	r_godot_base = String();
+	r_class_name = String();
+	if (p_guid.is_empty() || ctx.project.is_null() || !ctx.options.convert_scripts) {
+		return Ref<Script>();
+	}
+
+	const UnityScriptInfo *info = ctx.options.csharp_scripts.getptr(p_guid);
+	if (!info) {
+		const String path = ctx.project->get_path_for_guid(p_guid);
+		if (path.is_empty() || path.get_extension().to_lower() != "cs") {
+			return Ref<Script>();
+		}
+		Error read_err = OK;
+		const String source = FileAccess::get_file_as_string(path, &read_err);
+		if (read_err != OK) {
+			ctx.warn(vformat("Could not read C# script '%s'.", path), path);
+			return Ref<Script>();
+		}
+		const UnityCSharpConverter::Result converted = UnityCSharpConverter::convert(source, path.get_file().get_basename());
+		UnityScriptInfo built;
+		built.class_name = converted.class_name;
+		built.base_type = converted.is_scriptable_object ? "Resource" : "Node";
+		built.godot_base = converted.godot_base;
+		built.source_path = path;
+		built.editor_script = converted.editor_script || converted.skipped;
+		if (!converted.success && !converted.editor_script) {
+			for (const String &warning : converted.warnings) {
+				ctx.warn(warning, path);
+			}
+		}
+		// On-demand conversion is used by single-file conversion and direct-open
+		// metadata analysis. Baked projects pre-populate the index in the importer,
+		// which keeps scripts in mirrored folders.
+		if (!ctx.options.direct_open && converted.success && !built.editor_script &&
+				!ctx.options.script_dir.is_empty() && !ctx.options.script_res_dir.is_empty()) {
+			const String file_name = (built.class_name.is_empty() ? path.get_file().get_basename().validate_filename() : built.class_name.validate_filename()) + ".cs";
+			built.absolute_path = ctx.options.script_dir.path_join(file_name);
+			built.res_path = ctx.options.script_res_dir.path_join(file_name);
+			Error err = ProjectImportUtils::ensure_dir(built.absolute_path.get_base_dir());
+			if (err == OK) {
+				err = ProjectImportUtils::write_text(built.absolute_path, converted.code);
+			}
+			if (err != OK) {
+				ctx.warn(vformat("Could not write converted C# script for '%s'.", path), path);
+				built.res_path = String();
+			}
+		}
+		ctx.options.csharp_scripts[p_guid] = built;
+		info = ctx.options.csharp_scripts.getptr(p_guid);
+	}
+
+	r_class_name = info->class_name;
+	r_godot_base = info->godot_base;
+	r_base_type = info->base_type.is_empty() ? String("Node") : info->base_type;
+
+	if (info->editor_script || info->class_name.is_empty()) {
+		return Ref<Script>();
+	}
+	if (ctx.options.direct_open) {
+		// Source scripts live inside the Unity folder and are never modified or
+		// compiled in place; the scene still carries serialized metadata.
+		if (!ctx.csharp_direct_open_warned) {
+			ctx.csharp_direct_open_warned = true;
+			ctx.warn("C# scripts are kept as metadata when opening a Unity project in place; bake the project to run converted C# scripts.");
+		}
+		return Ref<Script>();
+	}
+	if (info->res_path.is_empty()) {
+		return Ref<Script>();
+	}
+
+	if (const Ref<Script> *cached = ctx.csharp_script_cache.getptr(p_guid)) {
+		return *cached;
+	}
+	Ref<UnityCSharpScriptProxy> proxy;
+	proxy.instantiate();
+	proxy->configure(info->class_name, info->base_type);
+	proxy->set_path(info->res_path);
+	ctx.csharp_script_cache[p_guid] = proxy;
+	ctx.script_class_cache[p_guid] = info->class_name;
+	ctx.script_base_cache[p_guid] = info->base_type;
+	ctx.result->script_count++;
+	return proxy;
+}
+
+Ref<Script> _get_script_gdscript(BuildContext &ctx, const String &p_guid, String &r_base_type, String &r_class_name) {
+	r_base_type = String();
+	r_class_name = String();
 	if (p_guid.is_empty() || ctx.project.is_null()) {
 		return Ref<GDScript>();
 	}
@@ -425,6 +591,10 @@ Ref<GDScript> _get_script(BuildContext &ctx, const String &p_guid, String &r_bas
 		const String *base = ctx.script_base_cache.getptr(p_guid);
 		if (base) {
 			r_base_type = *base;
+		}
+		const String *cls = ctx.script_class_cache.getptr(p_guid);
+		if (cls) {
+			r_class_name = *cls;
 		}
 		return *cached;
 	}
@@ -783,10 +953,17 @@ public:
 			if (!target || !*target) {
 				continue;
 			}
-			if (reference.node == *target) {
+			if (reference.node == *target && !reference.csharp_metadata) {
 				continue;
 			}
-			reference.node->set(reference.field, reference.node->get_path_to(*target));
+			const NodePath path_to_target = reference.node->get_path_to(*target);
+			if (reference.csharp_metadata) {
+				Variant fields_variant = reference.node->get_meta("unity_fields", Dictionary());
+				_set_nested_value(fields_variant, reference.path, 0, path_to_target);
+				reference.node->set_meta("unity_fields", fields_variant);
+			} else {
+				reference.node->set(reference.field, path_to_target);
+			}
 		}
 		pending.clear();
 	}
@@ -837,7 +1014,9 @@ public:
 		bool is_ui = node_type == "Control";
 		bool has_rigidbody = false;
 		bool has_character_controller = false;
-		Ref<GDScript> attached_script;
+		Ref<Script> attached_script;
+		String attached_class_name;
+		bool attached_is_csharp = false;
 		String script_base;
 		String ui_widget_type;
 		int ui_widget_priority = 0;
@@ -850,18 +1029,37 @@ public:
 			} else if (component->class_id == UNITY_CLASS_MONOBEHAVIOUR) {
 				const String guid = UnityYaml::ref_guid(component->body.get("m_Script", Variant()));
 				if (!guid.is_empty()) {
-					String base;
-					Ref<GDScript> script = _get_script(ctx, guid, base);
-					if (script.is_valid()) {
-						attached_script = script;
-						script_base = base;
-						if (ClassDB::class_exists(base) && _inherits_or_is(base, "Node")) {
-							node_type = base;
-							is_ui = _inherits_or_is(base, "Control");
+					if (ctx.options.script_target == UnityScriptTarget::GDSCRIPT) {
+						String base;
+						String cls;
+						Ref<Script> script = _get_script_gdscript(ctx, guid, base, cls);
+						if (script.is_valid()) {
+							attached_script = script;
+							attached_class_name = cls;
+							script_base = base;
+							if (ClassDB::class_exists(base) && _inherits_or_is(base, "Node")) {
+								node_type = base;
+								is_ui = _inherits_or_is(base, "Control");
+							}
+						}
+					} else {
+						String base_type;
+						String godot_base;
+						String cls;
+						Ref<Script> script = _get_csharp_script(ctx, guid, base_type, godot_base, cls);
+						if (!godot_base.is_empty() && ClassDB::class_exists(godot_base) && _inherits_or_is(godot_base, "Node")) {
+							node_type = godot_base;
+							is_ui = _inherits_or_is(godot_base, "Control");
+						}
+						if (script.is_valid()) {
+							attached_script = script;
+							attached_class_name = cls;
+							attached_is_csharp = true;
+							script_base = base_type;
 						}
 					}
 				}
-				if (node_type == "Control") {
+				if (is_ui) {
 					// Unity UI components are MonoBehaviours from a package, so
 					// they have no convertible script. Their serialized fields
 					// still identify the concrete widget; pick the most specific
@@ -958,6 +1156,9 @@ public:
 
 		if (attached_script.is_valid()) {
 			node->set_script(attached_script);
+			if (attached_is_csharp && !attached_class_name.is_empty()) {
+				node->set_meta("unity_class", attached_class_name);
+			}
 		}
 
 		// Components.
@@ -1124,6 +1325,26 @@ private:
 
 	void apply_monobehaviour(BuildContext &p_ctx, Node *p_node, const UnityYamlDocument *p_component, Vector<PendingReference> &r_pending) {
 		const Dictionary body = p_component->body;
+		if (p_ctx.options.script_target == UnityScriptTarget::CSHARP) {
+			const String guid = UnityYaml::ref_guid(body.get("m_Script", Variant()));
+			const UnityScriptInfo *info = p_ctx.options.csharp_scripts.getptr(guid);
+			if (!info || info->editor_script || info->class_name.is_empty()) {
+				return;
+			}
+			Dictionary fields = p_node->has_meta("unity_fields") ? Dictionary(p_node->get_meta("unity_fields")) : Dictionary();
+			const Array keys = body.keys();
+			for (int i = 0; i < keys.size(); i++) {
+				const String key = keys[i];
+				if (key.begins_with("m_") || key == "serializedVersion") {
+					continue;
+				}
+				Vector<Variant> path;
+				path.push_back(key);
+				fields[key] = _convert_serialized_value(p_ctx, body[key], docs, key, p_node, r_pending, path, true);
+			}
+			p_node->set_meta("unity_fields", fields);
+			return;
+		}
 		const Array keys = body.keys();
 		for (int i = 0; i < keys.size(); i++) {
 			const String key = keys[i];

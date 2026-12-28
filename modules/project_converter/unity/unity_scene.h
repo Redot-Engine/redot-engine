@@ -33,10 +33,23 @@
 #pragma once
 
 #include "core/string/ustring.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/vector.h"
 #include "scene/resources/packed_scene.h"
 
+#include "unity_csharp.h"
 #include "unity_project.h"
+
+/// Result of converting one Unity C# script in a baked project.
+struct UnityScriptInfo {
+	String class_name;
+	String base_type; // Native Godot base of the compatibility class (Node/Resource).
+	String godot_base; // Node type hint for the scene builder (e.g. Button); may be empty.
+	String res_path; // res:// path of the converted .cs script.
+	String absolute_path; // Absolute path of the generated .cs script, used for on-demand script targets.
+	String source_path;
+	bool editor_script = false;
+};
 
 /// Options controlling how a Unity scene or prefab is materialized.
 struct UnitySceneOptions {
@@ -50,6 +63,13 @@ struct UnitySceneOptions {
 	String script_res_dir;
 	/// Whether to convert C# scripts.
 	bool convert_scripts = true;
+	/// Script language emitted for Unity C# scripts. C# is the default; GDScript
+	/// is only used when explicitly requested.
+	UnityScriptTarget script_target = UnityScriptTarget::CSHARP;
+	/// Converted C# script index keyed by Unity GUID. Populated by the importer
+	/// during baking; the scene builder also converts missing scripts on demand
+	/// (for single-file conversion and direct-open metadata).
+	HashMap<String, UnityScriptInfo> csharp_scripts;
 	/// True when the source project is opened in place. Source assets can then
 	/// be referenced by their original paths; when baking, meshes are imported
 	/// in the destination project and materials must be embedded.
@@ -80,7 +100,7 @@ public:
 
 	/// Converts a single MonoBehaviour C# file into GDScript source, rewriting
 	/// constructs that would not compile in isolation (unknown base classes,
-	/// `class_name` collisions).
+	/// `class_name` collisions). Kept for the explicit GDScript option.
 	static String convert_script_source(const String &p_csharp, const String &p_expected_class, String *r_class_name = nullptr);
 
 	static void clear_cache();

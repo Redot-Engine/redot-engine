@@ -49,6 +49,9 @@
 #include "scene/resources/packed_scene.h"
 
 #include "unity_animation.h"
+#include "unity_compat.h"
+#include "unity_csharp.h"
+#include "unity_csharp_script.h"
 #include "unity_material.h"
 #include "unity_project.h"
 #include "unity_scene.h"
@@ -63,10 +66,10 @@
 
 namespace {
 
-// Unity-only source formats that cannot be opened by Redot as-is. C# sources
-// and managed plugins are deliberately *not* listed: Redot supports C#, so the
-// original .cs/.dll files are copied into the converted project alongside the
-// generated GDScript so both paths remain available.
+// Unity-only source formats that cannot be opened by Redot as-is. C# scripts
+// are converted into the destination project's Scripts/ folder (against the
+// bundled UnityEngine compatibility layer by default, or GDScript when
+// requested), and managed plugin DLLs are copied so they can be referenced.
 const char *const UNITY_ONLY_EXTENSIONS[] = {
 	"js", "unity", "prefab", "mat", "shader", "cginc", "hlsl", "shadergraph",
 	"shadersubgraph", "asset", "controller", "anim", "overridecontroller", "physicmaterial",
@@ -119,6 +122,12 @@ void _copy_assets(Ref<UnityProject> p_project, const String &p_target, Ref<Proje
 		if (_is_unity_only(extension)) {
 			continue;
 		}
+		// Original C# scripts and assembly definitions are replaced by the
+		// converted scripts under Scripts/; copying them would compile the
+		// unmodified Unity sources a second time.
+		if (extension == "cs" || extension == "asmdef" || extension == "asmref") {
+			continue;
+		}
 		if (ProjectImportUtils::copy_file(asset.absolute_path, destination) == OK) {
 			p_report->add_converted();
 		} else {
@@ -156,8 +165,137 @@ static String _finalize_script_code(UnityScriptConverter::Result &r_converted, b
 	return stub;
 }
 
-void _convert_scripts(Ref<UnityProject> p_project, const String &p_scripts_dir, Ref<ProjectImportReport> p_report) {
+UnityScriptTarget _script_target_from_options(const Dictionary &p_options, Ref<ProjectImportReport> p_report) {
+	const Variant raw = p_options.get("script_language", Variant());
+	if (raw.get_type() == Variant::NIL || String(raw).strip_edges().is_empty()) {
+		return UnityScriptTarget::CSHARP;
+	}
+	const String language = String(raw).strip_edges().to_lower();
+	if (language == "gdscript" || language == "gd" || language == "gds") {
+		return UnityScriptTarget::GDSCRIPT;
+	}
+	if (language == "csharp" || language == "c#" || language == "cs" || language == "dotnet") {
+		return UnityScriptTarget::CSHARP;
+	}
+	if (p_report.is_valid()) {
+		p_report->warning(vformat("Unknown script_language option '%s'; using C#.", language));
+	}
+	return UnityScriptTarget::CSHARP;
+}
+
+String _script_relative_path(const String &p_assets_relative) {
+	String relative = p_assets_relative.replace_char('\\', '/');
+	if (relative.begins_with("Assets/")) {
+		relative = relative.substr(7);
+	}
+	if (relative.begins_with("Scripts/")) {
+		relative = relative.substr(8);
+	}
+	return relative;
+}
+
+void _convert_scripts(Ref<UnityProject> p_project, const String &p_scripts_dir, UnityScriptTarget p_target, HashMap<String, UnityScriptInfo> &r_csharp_scripts, Ref<ProjectImportReport> p_report) {
 	const HashMap<String, UnityProject::AssetInfo> &assets = p_project->get_assets();
+
+	if (p_target == UnityScriptTarget::CSHARP) {
+		struct ScriptEntry {
+			String guid;
+			const UnityProject::AssetInfo *asset = nullptr;
+		};
+		Vector<ScriptEntry> scripts;
+		for (const KeyValue<String, UnityProject::AssetInfo> &entry : assets) {
+			if (entry.value.absolute_path.get_extension().to_lower() == "cs") {
+				ScriptEntry script_entry;
+				script_entry.guid = entry.key;
+				script_entry.asset = &entry.value;
+				scripts.push_back(script_entry);
+			}
+		}
+		for (int i = 1; i < scripts.size(); i++) {
+			const ScriptEntry entry = scripts[i];
+			int j = i - 1;
+			while (j >= 0 && scripts[j].asset->relative_path > entry.asset->relative_path) {
+				scripts.write[j + 1] = scripts[j];
+				j--;
+			}
+			scripts.write[j + 1] = entry;
+		}
+
+		HashSet<String> written_files;
+		for (const ScriptEntry &entry : scripts) {
+			const UnityProject::AssetInfo &asset = *entry.asset;
+			Error err = OK;
+			const String source = FileAccess::get_file_as_string(asset.absolute_path, &err);
+			if (err != OK) {
+				p_report->warning("Could not read C# script.", asset.absolute_path);
+				continue;
+			}
+			UnityCSharpConverter::Result converted = UnityCSharpConverter::convert(source, asset.absolute_path.get_file().get_basename());
+			if (converted.editor_script || converted.skipped) {
+				for (const String &warning : converted.warnings) {
+					p_report->info(warning, asset.absolute_path);
+				}
+				p_report->info(vformat("Skipped editor-only C# script '%s'.", asset.relative_path.replace_char('\\', '/')), asset.absolute_path);
+				p_report->add_skipped();
+				continue;
+			}
+			if (!converted.success || converted.class_name.is_empty()) {
+				for (const String &warning : converted.warnings) {
+					p_report->warning(warning, asset.absolute_path);
+				}
+				p_report->warning("C# script could not be converted and was skipped.", asset.absolute_path);
+				p_report->add_skipped();
+				continue;
+			}
+
+			const String relative = _script_relative_path(asset.relative_path);
+			String directory = relative.get_base_dir();
+			if (directory == "." || directory == "/") {
+				directory = String();
+			}
+			String output_dir = p_scripts_dir;
+			String output_res_dir = "res://Scripts";
+			if (!directory.is_empty()) {
+				output_dir = output_dir.path_join(directory);
+				output_res_dir += "/" + directory;
+			}
+			// Godot's C# integration requires the file basename to match the
+			// primary class name, so rename when Unity's file name differs.
+			const String file_name = converted.class_name.validate_filename() + ".cs";
+			String output_path = output_dir.path_join(file_name);
+			String output_res_path = output_res_dir + "/" + file_name;
+			if (written_files.has(output_res_path.to_lower())) {
+				// Preserve companion files (for example partial classes split
+				// across files) instead of overwriting the first script.
+				const String fallback_name = asset.absolute_path.get_file().get_basename().validate_filename() + ".cs";
+				output_path = output_dir.path_join(fallback_name);
+				output_res_path = output_res_dir + "/" + fallback_name;
+				p_report->warning(vformat("Another C# script already generated '%s'; kept '%s' under its source file name.", file_name, fallback_name), asset.absolute_path);
+			}
+			written_files.insert(output_res_path.to_lower());
+
+			if (ProjectImportUtils::write_text(output_path, converted.code) != OK) {
+				p_report->warning("Could not write converted C# script.", asset.absolute_path);
+				continue;
+			}
+			p_report->add_converted();
+			for (const String &warning : converted.warnings) {
+				p_report->warning(warning, asset.absolute_path);
+			}
+
+			UnityScriptInfo info;
+			info.class_name = converted.class_name;
+			info.base_type = converted.is_scriptable_object ? "Resource" : "Node";
+			info.godot_base = converted.godot_base;
+			info.res_path = output_res_path;
+			info.absolute_path = output_path;
+			info.source_path = asset.absolute_path;
+			info.editor_script = false;
+			r_csharp_scripts[entry.guid] = info;
+		}
+		return;
+	}
+
 	for (const KeyValue<String, UnityProject::AssetInfo> &entry : assets) {
 		const UnityProject::AssetInfo &asset = entry.value;
 		if (asset.absolute_path.get_extension().to_lower() != "cs") {
@@ -229,6 +367,158 @@ void _convert_animations(Ref<UnityProject> p_project, const String &p_animations
 			p_report->warning("Could not write the converted animation clip.", asset.absolute_path);
 		}
 	}
+}
+
+Variant _convert_scriptable_value(const Variant &p_value) {
+	switch (p_value.get_type()) {
+		case Variant::DICTIONARY: {
+			const Dictionary d = p_value;
+			if (d.has("fileID") && d.has("guid")) {
+				// External asset reference; resolved once the destination
+				// project has imported its assets.
+				return Variant();
+			}
+			if (d.has("r") && d.has("g") && d.has("b")) {
+				return Color(d.get("r", 0.0), d.get("g", 0.0), d.get("b", 0.0), d.get("a", 1.0));
+			}
+			if (d.has("w")) {
+				return Quaternion(d.get("x", 0.0), d.get("y", 0.0), d.get("z", 0.0), d.get("w", 0.0));
+			}
+			if (d.has("z")) {
+				return Vector3(d.get("x", 0.0), d.get("y", 0.0), d.get("z", 0.0));
+			}
+			if (d.has("y")) {
+				return Vector2(d.get("x", 0.0), d.get("y", 0.0));
+			}
+			if (d.has("fileID")) {
+				return Variant();
+			}
+			Dictionary converted;
+			const Array keys = d.keys();
+			for (int i = 0; i < keys.size(); i++) {
+				converted[keys[i]] = _convert_scriptable_value(d[keys[i]]);
+			}
+			return converted;
+		}
+		case Variant::ARRAY: {
+			const Array array = p_value;
+			Array converted;
+			for (int i = 0; i < array.size(); i++) {
+				converted.push_back(_convert_scriptable_value(array[i]));
+			}
+			return converted;
+		}
+		default:
+			return p_value;
+	}
+}
+
+// Converts a ScriptableObject `.asset` when C# is the script target: the
+// serialized values are stored as `unity_fields` metadata and the resource is
+// attached to a lightweight CSharpScript proxy pointing at the converted script.
+bool _convert_scriptable_object_csharp(Ref<UnityProject> p_project, const String &p_asset_path, const String &p_guid, const String &p_scripts_dir, const String &p_scripts_res_dir, const String &p_resources_dir, HashMap<String, UnityScriptInfo> &r_scripts, Ref<ProjectImportReport> p_report, String *r_output_path = nullptr) {
+	Vector<UnityYamlDocument> documents;
+	if (p_project->load_documents(p_asset_path, documents) != OK) {
+		return false;
+	}
+	const UnityYamlDocument *object_doc = nullptr;
+	for (const UnityYamlDocument &document : documents) {
+		if (document.class_id == 114) {
+			object_doc = &document;
+			break;
+		}
+	}
+	if (!object_doc) {
+		return false;
+	}
+	const Dictionary body = object_doc->body;
+	const String script_guid = UnityYaml::ref_guid(body.get("m_Script", Variant()));
+	if (script_guid.is_empty()) {
+		p_report->warning("ScriptableObject has no script reference; the asset was skipped.", p_asset_path);
+		return false;
+	}
+
+	const UnityScriptInfo *info = r_scripts.getptr(script_guid);
+	if (!info) {
+		// Single-file conversion does not run the project-wide script pass, so
+		// convert the backing script on demand when it belongs to a scanned
+		// Unity project.
+		const UnityProject::AssetInfo script_asset = p_project->get_asset(script_guid);
+		if (script_asset.absolute_path.get_extension().to_lower() != "cs") {
+			p_report->warning("ScriptableObject has no convertible C# script; the asset was skipped.", p_asset_path);
+			return false;
+		}
+		Error read_error = OK;
+		const String source = FileAccess::get_file_as_string(script_asset.absolute_path, &read_error);
+		if (read_error != OK) {
+			p_report->warning("Could not read the C# script backing a ScriptableObject.", script_asset.absolute_path);
+			return false;
+		}
+		const UnityCSharpConverter::Result converted = UnityCSharpConverter::convert(source, script_asset.absolute_path.get_file().get_basename());
+		if (!converted.success || converted.editor_script || converted.skipped || converted.class_name.is_empty() || !converted.is_scriptable_object) {
+			p_report->warning("The C# script backing a ScriptableObject could not be converted; the asset was skipped.", script_asset.absolute_path);
+			return false;
+		}
+		ProjectImportUtils::ensure_dir(p_scripts_dir);
+		const String file_name = converted.class_name.validate_filename() + ".cs";
+		const String script_path = p_scripts_dir.path_join(file_name);
+		if (ProjectImportUtils::write_text(script_path, converted.code) != OK) {
+			p_report->warning("Could not write the converted C# ScriptableObject script.", script_asset.absolute_path);
+			return false;
+		}
+		UnityScriptInfo built;
+		built.class_name = converted.class_name;
+		built.base_type = "Resource";
+		built.godot_base = converted.godot_base;
+		built.res_path = p_scripts_res_dir.path_join(file_name);
+		built.absolute_path = script_path;
+		built.source_path = script_asset.absolute_path;
+		built.editor_script = false;
+		r_scripts[script_guid] = built;
+		info = r_scripts.getptr(script_guid);
+	}
+	if (!info || info->class_name.is_empty() || info->editor_script || info->res_path.is_empty()) {
+		p_report->warning("ScriptableObject script is unavailable; the asset was skipped.", p_asset_path);
+		return false;
+	}
+	if (info->base_type != "Resource") {
+		p_report->warning("ScriptableObject class does not derive from ScriptableObject; the asset was skipped.", p_asset_path);
+		return false;
+	}
+
+	Ref<UnityCSharpScriptProxy> proxy;
+	proxy.instantiate();
+	proxy->configure(info->class_name, "Resource");
+	proxy->set_path(info->res_path);
+
+	Ref<Resource> resource;
+	resource.instantiate();
+	resource->set_script(proxy);
+
+	Dictionary fields;
+	const Array keys = body.keys();
+	for (int i = 0; i < keys.size(); i++) {
+		const String key = keys[i];
+		if (key.is_empty() || key.begins_with("m_") || key == "serializedVersion") {
+			continue;
+		}
+		fields[key] = _convert_scriptable_value(body[key]);
+	}
+	if (!fields.is_empty()) {
+		resource->set_meta("unity_fields", fields);
+	}
+
+	const String resource_name = vformat("%s_%s.tres", String(body.get("m_Name", p_asset_path.get_file().get_basename())).validate_filename().to_lower(), p_guid.substr(0, MIN(8, p_guid.length())));
+	const String output_path = p_resources_dir.path_join(resource_name);
+	if (ResourceSaver::save(resource, output_path) == OK) {
+		p_report->add_converted();
+		if (r_output_path) {
+			*r_output_path = output_path;
+		}
+		return true;
+	}
+	p_report->warning("Could not write the converted ScriptableObject.", p_asset_path);
+	return false;
 }
 
 #ifdef MODULE_GDSCRIPT_ENABLED
@@ -331,18 +621,24 @@ bool _convert_scriptable_object_file(Ref<UnityProject> p_project, const String &
 	p_report->warning("Could not write the converted ScriptableObject.", p_asset_path);
 	return false;
 }
+#endif // MODULE_GDSCRIPT_ENABLED
 
-void _convert_scriptable_objects(Ref<UnityProject> p_project, const String &p_scripts_dir, const String &p_scripts_res_dir, const String &p_resources_dir, Ref<ProjectImportReport> p_report) {
+void _convert_scriptable_objects(Ref<UnityProject> p_project, UnityScriptTarget p_target, const String &p_scripts_dir, const String &p_scripts_res_dir, const String &p_resources_dir, HashMap<String, UnityScriptInfo> &r_csharp_scripts, Ref<ProjectImportReport> p_report) {
 	const HashMap<String, UnityProject::AssetInfo> &assets = p_project->get_assets();
 	for (const KeyValue<String, UnityProject::AssetInfo> &entry : assets) {
 		const UnityProject::AssetInfo &asset = entry.value;
 		if (asset.absolute_path.get_extension().to_lower() != "asset") {
 			continue;
 		}
-		_convert_scriptable_object_file(p_project, asset.absolute_path, entry.key, p_scripts_dir, p_scripts_res_dir, p_resources_dir, p_report);
+		if (p_target == UnityScriptTarget::CSHARP) {
+			_convert_scriptable_object_csharp(p_project, asset.absolute_path, entry.key, p_scripts_dir, p_scripts_res_dir, p_resources_dir, r_csharp_scripts, p_report);
+		} else {
+#ifdef MODULE_GDSCRIPT_ENABLED
+			_convert_scriptable_object_file(p_project, asset.absolute_path, entry.key, p_scripts_dir, p_scripts_res_dir, p_resources_dir, p_report);
+#endif
+		}
 	}
 }
-#endif // MODULE_GDSCRIPT_ENABLED
 
 bool _load_yaml_document_body(const String &p_path, const String &p_type, Dictionary &r_body) {
 	if (!FileAccess::exists(p_path)) {
@@ -548,7 +844,9 @@ Key _unity_key_from_name(const String &p_name) {
 
 struct ProjectConfigBuilder {
 	String application;
+	String autoload;
 	String display;
+	String dotnet;
 	String input;
 	String layers;
 	String physics;
@@ -560,8 +858,14 @@ struct ProjectConfigBuilder {
 		text += "; Generated by the Redot Unity importer.\n";
 		text += vformat("config_version=%d\n\n", ProjectSettings::CONFIG_VERSION);
 		text += application;
+		if (!autoload.is_empty()) {
+			text += "\n[autoload]\n\n" + autoload;
+		}
 		if (!display.is_empty()) {
 			text += "\n[display]\n\n" + display;
+		}
+		if (!dotnet.is_empty()) {
+			text += "\n[dotnet]\n\n" + dotnet;
 		}
 		if (!input.is_empty()) {
 			text += "\n[input]\n\n" + input;
@@ -861,7 +1165,7 @@ void _append_settings_file_sections(const String &p_settings_dir, ProjectConfigB
 	}
 }
 
-String _project_file_text(Ref<UnityProject> p_project, const String &p_main_scene, Ref<ProjectImportReport> p_report, const String &p_name_override = String()) {
+String _project_file_text(Ref<UnityProject> p_project, const String &p_main_scene, UnityScriptTarget p_script_target, Ref<ProjectImportReport> p_report, const String &p_name_override = String()) {
 	const String settings_dir = p_project->get_root().path_join("ProjectSettings");
 
 	String project_name = p_name_override.is_empty() ? p_project->get_project_name() : p_name_override;
@@ -910,6 +1214,10 @@ String _project_file_text(Ref<UnityProject> p_project, const String &p_main_scen
 		builder.application += vformat("run/main_scene=\"%s\"\n", p_main_scene);
 	}
 	builder.rendering += "renderer/rendering_method=\"forward_plus\"\n";
+	if (p_script_target == UnityScriptTarget::CSHARP) {
+		builder.autoload += vformat("UnityEngineAutoLoad=\"*%s\"\n", UnityCompat::autoload_script_path());
+		builder.dotnet += vformat("project/assembly_name=%s\n", _quoted_config_string(UnityCompat::make_assembly_name(project_name)));
+	}
 
 	if (viewport_width > 0 && viewport_height > 0) {
 		builder.display += vformat("window/size/viewport_width=%d\n", viewport_width);
@@ -967,7 +1275,7 @@ String _unhandled_extension_name(const String &p_extension) {
 // Summarizes source formats this converter intentionally leaves untouched so
 // the report explains what still needs manual attention instead of silently
 // dropping data.
-void _report_unhandled_assets(Ref<UnityProject> p_project, const String &p_source_dir, Ref<ProjectImportReport> p_report) {
+void _report_unhandled_assets(Ref<UnityProject> p_project, const String &p_source_dir, UnityScriptTarget p_script_target, Ref<ProjectImportReport> p_report) {
 	HashMap<String, int> counts;
 	int csharp_sources = 0;
 	const HashMap<String, UnityProject::AssetInfo> &assets = p_project->get_assets();
@@ -987,7 +1295,11 @@ void _report_unhandled_assets(Ref<UnityProject> p_project, const String &p_sourc
 	}
 
 	if (csharp_sources > 0) {
-		p_report->info(vformat("%d C# source files and managed plugins were copied unchanged; Redot can consume them directly or use the generated GDScript equivalents.", csharp_sources));
+		if (p_script_target == UnityScriptTarget::CSHARP) {
+			p_report->info(vformat("%d C# source files were processed; converted scripts live under Scripts/ and build against the bundled UnityEngine compatibility layer.", csharp_sources));
+		} else {
+			p_report->info(vformat("%d C# source files were converted to GDScript under Scripts/.", csharp_sources));
+		}
 	}
 
 	// Unity packages are declared in Packages/manifest.json and fetched on
@@ -1068,19 +1380,31 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 
 	report->info(vformat("Unity %s project with %d scenes and %d prefabs.", project->get_unity_version(), project->get_scenes().size(), project->get_prefabs().size()));
 
+	const UnityScriptTarget script_target = _script_target_from_options(p_options, report);
+	HashMap<String, UnityScriptInfo> csharp_scripts;
+
 	_copy_assets(project, p_target_dir, report);
-	_convert_scripts(project, scripts_dir, report);
+	_convert_scripts(project, scripts_dir, script_target, csharp_scripts, report);
 	_convert_shaders(project, shaders_dir, report);
 	_convert_animations(project, animations_dir, report);
-#ifdef MODULE_GDSCRIPT_ENABLED
-	_convert_scriptable_objects(project, scripts_dir, "res://Scripts", resources_dir, report);
-#endif
+	_convert_scriptable_objects(project, script_target, scripts_dir, "res://Scripts", resources_dir, csharp_scripts, report);
+
+	if (script_target == UnityScriptTarget::CSHARP) {
+		UnityCompat::write_sources(p_target_dir, report);
+		String assembly_source = p_options.get("project_name", String());
+		if (assembly_source.is_empty()) {
+			assembly_source = project->get_project_name();
+		}
+		UnityCompat::write_project_files(p_target_dir, UnityCompat::make_assembly_name(assembly_source));
+	}
 
 	UnitySceneOptions options;
 	options.target_prefix = "res://";
 	options.script_dir = scripts_dir;
 	options.script_res_dir = "res://Scripts";
 	options.convert_scripts = true;
+	options.script_target = script_target;
+	options.csharp_scripts = csharp_scripts;
 
 	HashMap<String, int> used_scene_names;
 	HashMap<String, int> used_prefab_names;
@@ -1133,12 +1457,12 @@ Dictionary UnityImporter::import_project(const String &p_source_dir, const Strin
 	}
 
 	const String project_file = p_target_dir.path_join("project.godot");
-	if (ProjectImportUtils::write_text(project_file, _project_file_text(project, main_scene, report, p_options.get("project_name", String()))) != OK) {
+	if (ProjectImportUtils::write_text(project_file, _project_file_text(project, main_scene, script_target, report, p_options.get("project_name", String()))) != OK) {
 		report->error("Could not write project.godot.", project_file);
 	}
 
 	report->info("Import finished.");
-	_report_unhandled_assets(project, p_source_dir, report);
+	_report_unhandled_assets(project, p_source_dir, script_target, report);
 
 	report->write_markdown(p_target_dir.path_join("import_report.md"));
 	report->write_json(p_target_dir.path_join("import_report.json"));
@@ -1433,6 +1757,9 @@ Error UnityImporter::convert_file(const String &p_path, const String &p_output_d
 			const String folder = p_output_dir.path_join(extension == "unity" ? "scenes" : "prefabs");
 			ProjectImportUtils::ensure_dir(folder);
 			result = ResourceSaver::save(scene_result.scene, folder.path_join(safe_name + ".tscn"));
+			if (result == OK && scene_result.script_count > 0) {
+				UnityCompat::write_sources(p_output_dir);
+			}
 		} else {
 			result = ERR_FILE_CORRUPT;
 		}
@@ -1514,17 +1841,24 @@ Error UnityImporter::convert_file(const String &p_path, const String &p_output_d
 		Error read_error = OK;
 		const String source_code = FileAccess::get_file_as_string(source, &read_error);
 		if (read_error == OK) {
-			UnityScriptConverter::Result converted = UnityScriptConverter::convert(source_code, asset_name);
-			ProjectImportUtils::ensure_dir(scripts_dir);
-			const String script_name = converted.class_name.is_empty() ? safe_name : converted.class_name.validate_filename();
-			const String script_path = scripts_dir.path_join(script_name + ".gd");
-			const String script_code = _finalize_script_code(converted, false, source, script_path, Ref<ProjectImportReport>());
-			result = ProjectImportUtils::write_text(script_path, script_code);
+			UnityCSharpConverter::Result converted = UnityCSharpConverter::convert(source_code, asset_name);
+			if (converted.editor_script || converted.skipped) {
+				result = ERR_UNAVAILABLE;
+			} else if (!converted.success || converted.class_name.is_empty()) {
+				result = ERR_FILE_CORRUPT;
+			} else {
+				ProjectImportUtils::ensure_dir(scripts_dir);
+				const String script_name = converted.class_name.validate_filename();
+				const String script_path = scripts_dir.path_join(script_name + ".cs");
+				result = ProjectImportUtils::write_text(script_path, converted.code);
+				if (result == OK) {
+					UnityCompat::write_sources(p_output_dir);
+				}
+			}
 		} else {
 			result = read_error;
 		}
 	} else if (extension == "asset") {
-#ifdef MODULE_GDSCRIPT_ENABLED
 		const String guid = project.is_valid() ? project->get_guid_for_path(source) : String();
 		if (!guid.is_empty()) {
 			const String resources_dir = p_output_dir.path_join("resources");
@@ -1532,13 +1866,14 @@ Error UnityImporter::convert_file(const String &p_path, const String &p_output_d
 			ProjectImportUtils::ensure_dir(resources_dir);
 			Ref<ProjectImportReport> report;
 			report.instantiate();
-			result = _convert_scriptable_object_file(project, source, guid, scripts_dir, scripts_res_dir, resources_dir, report) ? OK : ERR_FILE_CORRUPT;
+			HashMap<String, UnityScriptInfo> scripts;
+			result = _convert_scriptable_object_csharp(project, source, guid, scripts_dir, scripts_res_dir, resources_dir, scripts, report) ? OK : ERR_FILE_CORRUPT;
+			if (result == OK) {
+				UnityCompat::write_sources(p_output_dir);
+			}
 		} else {
 			result = ERR_FILE_UNRECOGNIZED;
 		}
-#else
-		result = ERR_UNAVAILABLE;
-#endif
 	}
 
 	if (!temp_root.is_empty()) {
