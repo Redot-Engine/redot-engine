@@ -1332,6 +1332,22 @@ static Vector<Node *> _make_rpc_targets(LoopbackWorld &p_world) {
 	return targets;
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Native RPCs with the wrong number of arguments are rejected") {
+	LoopbackWorld world(1);
+	world.poll();
+	Vector<Node *> targets = _make_rpc_targets(world);
+	ERR_PRINT_OFF;
+	targets[1]->rpc_id(1, "set_meta", "few");
+	targets[1]->rpc_id(1, "set_meta", "many", 1, 2, 3);
+	world.poll();
+	ERR_PRINT_ON;
+	CHECK_FALSE(targets[0]->has_meta("few"));
+	CHECK_FALSE(targets[0]->has_meta("many"));
+	targets[1]->rpc_id(1, "set_meta", "ok", 7);
+	world.poll();
+	CHECK(int(targets[0]->get_meta("ok", 0)) == 7);
+}
+
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Changing rpc_config at runtime takes effect") {
 	LoopbackWorld world(1);
 	world.poll();

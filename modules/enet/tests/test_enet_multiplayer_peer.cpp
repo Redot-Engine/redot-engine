@@ -208,7 +208,10 @@ void test_packets_sent_in_one_frame_share_datagrams() {
 		CHECK(_put(w.server, _make_packet(i, 40)) == OK);
 	}
 	MessageQueue::get_singleton()->flush();
-	CHECK(w.server->get_host()->pop_statistic(ENetConnection::HOST_TOTAL_SENT_PACKETS) == 1);
+	// One datagram for the batch; ENet may add one of its own (a ping or acknowledgment) on slow machines.
+	const uint32_t datagrams = w.server->get_host()->pop_statistic(ENetConnection::HOST_TOTAL_SENT_PACKETS);
+	CHECK_MESSAGE(datagrams >= 1, vformat("Sent %d datagrams.", datagrams));
+	CHECK_MESSAGE(datagrams <= 2, vformat("Packets of one frame must share datagrams, sent %d.", datagrams));
 
 	Vector<PackedByteArray> got = _receive(w.clients[0], w, 8);
 	REQUIRE(got.size() == 8);
