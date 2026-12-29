@@ -174,6 +174,9 @@ void MultiplayerDebugger::BandwidthProfiler::tick(double p_frame_time, double p_
 
 void MultiplayerDebugger::PeersProfiler::toggle(bool p_enable, const Array &p_opts) {
 	snapshots.clear();
+	if (p_enable) {
+		peers_profiler_session++;
+	}
 }
 
 void MultiplayerDebugger::PeersProfiler::add(const Array &p_data) {

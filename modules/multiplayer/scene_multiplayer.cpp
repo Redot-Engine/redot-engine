@@ -44,6 +44,8 @@
 #include "core/io/marshalls.h"
 
 #ifdef DEBUG_ENABLED
+#include "multiplayer_debugger.h"
+
 #include "core/os/os.h"
 #endif
 
@@ -61,12 +63,12 @@ _FORCE_INLINE_ void SceneMultiplayer::_profile_bandwidth(const char *p_what, int
 
 void SceneMultiplayer::_profile_peers() {
 	if (!EngineDebugger::is_profiling(SNAME("multiplayer:peers"))) {
-		last_peer_profile_msec = 0;
 		return;
 	}
 	const uint64_t now = OS::get_singleton()->get_ticks_msec();
-	if (last_peer_profile_msec == 0) {
+	if (peer_profile_session != MultiplayerDebugger::peers_profiler_session) {
 		// The first sample after profiling starts would cover time spent not profiling.
+		peer_profile_session = MultiplayerDebugger::peers_profiler_session;
 		last_peer_profile_msec = now;
 		for (const ObjectID &oid : replicator->get_sync_nodes()) {
 			MultiplayerSynchronizer *sync = ObjectDB::get_instance<MultiplayerSynchronizer>(oid);

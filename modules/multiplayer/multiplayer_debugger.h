@@ -146,6 +146,9 @@ private:
 	static Error _capture(void *p_user, const String &p_msg, const Array &p_args, bool &r_captured);
 
 public:
+	// Counts the times the peers profiler was started.
+	inline static uint64_t peers_profiler_session = 0;
+
 	static void initialize();
 	static void deinitialize();
 };
