@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Godot;
 
 namespace UnityEngine
@@ -32,7 +32,7 @@ namespace UnityEngine
 	/// the Unity importer (or creates one on demand) and mirrors the common
 	/// UnityEngine.AudioSource API.
 	/// </summary>
-	public partial class AudioSource : MonoBehaviour
+	public partial class AudioSource : Component
 	{
 		private AudioClip? _clip;
 		private bool _loop = false;

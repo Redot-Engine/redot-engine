@@ -56,18 +56,18 @@ String make_assembly_name(const String &p_project_name) {
 }
 
 String autoload_script_path() {
-	return "res://Scripts/UnityCompat/UnityEngine/GodotCompatibility/UnityEngineAutoLoad.cs";
+	return "res://Scripts/UnityEngine/GodotCompatibility/UnityEngineAutoLoad.cs";
 }
 
-Error write_sources(const String &p_project_dir, Ref<ProjectImportReport> p_report) {
-	const String compat_root = p_project_dir.path_join("Scripts").path_join("UnityCompat");
-	Error err = ProjectImportUtils::ensure_dir(compat_root.path_join("UnityEngine"));
+Error write_sources(const String &p_project_dir, Ref<ProjectImportReport> p_report, const String &p_scripts_folder) {
+	const String compat_root = p_project_dir.path_join(p_scripts_folder).path_join("UnityEngine");
+	Error err = ProjectImportUtils::ensure_dir(compat_root);
 	ERR_FAIL_COND_V(err != OK, err);
 
 	int written = 0;
 	for (int i = 0; i < UnityCompatData::kFileCount; i++) {
 		const UnityCompatData::SourceFile &file = UnityCompatData::kFiles[i];
-		const String destination = compat_root.path_join("UnityEngine").path_join(String::utf8(file.path));
+		const String destination = compat_root.path_join(String::utf8(file.path));
 		err = ProjectImportUtils::ensure_dir(destination.get_base_dir());
 		if (err != OK) {
 			continue;
@@ -85,7 +85,7 @@ Error write_sources(const String &p_project_dir, Ref<ProjectImportReport> p_repo
 			"direct node attachment model. See LICENSE for the full license text.\n");
 	if (p_report.is_valid()) {
 		if (written == UnityCompatData::kFileCount) {
-			p_report->info(vformat("Bundled the UnityEngine compatibility layer (%d C# files) in Scripts/UnityCompat.", written));
+			p_report->info(vformat("Bundled the UnityEngine compatibility layer (%d C# files) in %s/UnityEngine.", written, p_scripts_folder));
 		} else {
 			p_report->warning(vformat("Only %d of %d UnityEngine compatibility files could be written.", written, UnityCompatData::kFileCount), compat_root);
 		}

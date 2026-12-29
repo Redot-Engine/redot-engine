@@ -1,4 +1,4 @@
-﻿using Godot;
+using Godot;
 
 namespace UnityEngine
 {
@@ -29,6 +29,24 @@ namespace UnityEngine
 					GodotBody.LinearVelocity = Transform.ToGodotDirection(value);
 				}
 			}
+		}
+
+		public Vector3 linearVelocity
+		{
+			get => velocity;
+			set => velocity = value;
+		}
+
+		public float linearDamping
+		{
+			get => drag;
+			set => drag = value;
+		}
+
+		public float angularDamping
+		{
+			get => angularDrag;
+			set => angularDrag = value;
 		}
 
 		public Vector3 angularVelocity
@@ -164,6 +182,11 @@ namespace UnityEngine
 		public void AddRelativeForce(Vector3 force, ForceMode mode = ForceMode.Force)
 		{
 			AddForce(rotation * force, mode);
+		}
+
+		public void AddRelativeForce(float x, float y, float z, ForceMode mode = ForceMode.Force)
+		{
+			AddRelativeForce(new Vector3(x, y, z), mode);
 		}
 
 		public void AddForce(float x, float y, float z, ForceMode mode = ForceMode.Force)

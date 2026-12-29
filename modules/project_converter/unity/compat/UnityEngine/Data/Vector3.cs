@@ -420,6 +420,13 @@ namespace UnityEngine
 			return string.Format ("({0}, {1}, {2})", vec.X.ToString (format), vec.Y.ToString (format), vec.Z.ToString (format));
 		}
 
+		public bool Compare(Vector3 other, float precision = 0.0001f)
+		{
+			float tolerance = precision > 0f ? 1f / precision : 0.0001f;
+			Vector3 delta = this - other;
+			return delta.sqrMagnitude < tolerance * tolerance;
+		}
+
 		public override string ToString ()
 		{
 			return string.Format ("({0:F1}, {1:F1}, {2:F1})", vec.X, vec.Y, vec.Z);

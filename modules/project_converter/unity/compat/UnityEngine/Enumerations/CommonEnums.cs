@@ -90,17 +90,6 @@ namespace UnityEngine
 	}
 
 	/// <summary>
-	/// Shadow casting mode for renderers.
-	/// </summary>
-	public enum ShadowCastingMode
-	{
-		Off = 0,
-		On = 1,
-		TwoSided = 2,
-		ShadowsOnly = 3
-	}
-
-	/// <summary>
 	/// Describes the hiding state of a renderer.
 	/// </summary>
 	public enum HideFlags

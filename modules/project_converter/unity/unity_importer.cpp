@@ -1758,7 +1758,7 @@ Error UnityImporter::convert_file(const String &p_path, const String &p_output_d
 			ProjectImportUtils::ensure_dir(folder);
 			result = ResourceSaver::save(scene_result.scene, folder.path_join(safe_name + ".tscn"));
 			if (result == OK && scene_result.script_count > 0) {
-				UnityCompat::write_sources(p_output_dir);
+				UnityCompat::write_sources(p_output_dir, Ref<ProjectImportReport>(), "scripts");
 			}
 		} else {
 			result = ERR_FILE_CORRUPT;
@@ -1852,7 +1852,7 @@ Error UnityImporter::convert_file(const String &p_path, const String &p_output_d
 				const String script_path = scripts_dir.path_join(script_name + ".cs");
 				result = ProjectImportUtils::write_text(script_path, converted.code);
 				if (result == OK) {
-					UnityCompat::write_sources(p_output_dir);
+					UnityCompat::write_sources(p_output_dir, Ref<ProjectImportReport>(), "scripts");
 				}
 			}
 		} else {
@@ -1869,7 +1869,7 @@ Error UnityImporter::convert_file(const String &p_path, const String &p_output_d
 			HashMap<String, UnityScriptInfo> scripts;
 			result = _convert_scriptable_object_csharp(project, source, guid, scripts_dir, scripts_res_dir, resources_dir, scripts, report) ? OK : ERR_FILE_CORRUPT;
 			if (result == OK) {
-				UnityCompat::write_sources(p_output_dir);
+				UnityCompat::write_sources(p_output_dir, Ref<ProjectImportReport>(), "scripts");
 			}
 		} else {
 			result = ERR_FILE_UNRECOGNIZED;

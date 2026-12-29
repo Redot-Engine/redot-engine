@@ -44,8 +44,8 @@
 /// does not require the engine source tree at runtime.
 namespace UnityCompat {
 /// Writes all compatibility `.cs` files under
-/// `<p_project_dir>/Scripts/UnityCompat/UnityEngine/...` and the license file.
-Error write_sources(const String &p_project_dir, Ref<ProjectImportReport> p_report = Ref<ProjectImportReport>());
+/// `<p_project_dir>/Scripts/UnityEngine/...` and the license file.
+Error write_sources(const String &p_project_dir, Ref<ProjectImportReport> p_report = Ref<ProjectImportReport>(), const String &p_scripts_folder = "Scripts");
 
 /// Writes `<p_assembly_name>.csproj` and `.sln` into `p_project_dir`.
 Error write_project_files(const String &p_project_dir, const String &p_assembly_name);

@@ -1,4 +1,4 @@
-﻿using UnityEngine.Events;
+using UnityEngine.Events;
 
 namespace UnityEngine.UI
 {
@@ -46,7 +46,7 @@ namespace UnityEngine.UI
 		}
 	}
 
-	public partial class ToggleGroup : MonoBehaviour
+	public partial class ToggleGroup : Component
 	{
 		public bool allowSwitchOff { get; set; } = false;
 		public void RegisterToggle(Toggle toggle) { }

@@ -9,6 +9,8 @@ namespace UnityEngine
 	/// </summary>
 	public partial class ScriptableObject : Resource
 	{
+		public string name { get; set; } = "";
+
 		public static T CreateInstance<T>() where T : ScriptableObject, new()
 		{
 			return new T();

@@ -1691,9 +1691,9 @@ private:
 		const String guid = UnityYaml::ref_guid(body.get("m_audioClip", Variant()));
 		Ref<AudioStream> stream;
 		if (!guid.is_empty() && ctx.project.is_valid()) {
-			const String path = ctx.project->get_path_for_guid(guid);
-			if (!path.is_empty()) {
-				stream = _load_audio_stream(path);
+			const Variant loaded = _load_asset_reference(ctx, guid);
+			if (loaded.get_type() == Variant::OBJECT) {
+				stream = loaded;
 			}
 		}
 

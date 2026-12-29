@@ -1,6 +1,6 @@
 namespace UnityEngine
 {
-	public partial class Canvas : MonoBehaviour
+	public partial class Canvas : Component
 	{
 		public RenderMode renderMode { get; set; } = RenderMode.ScreenSpaceOverlay;
 		public Camera? worldCamera { get; set; }
@@ -37,7 +37,7 @@ namespace UnityEngine
 		Tangent = 16
 	}
 
-	public partial class CanvasGroup : MonoBehaviour
+	public partial class CanvasGroup : Component
 	{
 		public float alpha { get; set; } = 1f;
 		public bool interactable { get; set; } = true;
@@ -58,6 +58,12 @@ namespace UnityEngine
 		public void SetMaterial(Material material, int index) { }
 		public void Clear() { }
 		public void SetTexture(Texture texture) { }
+		public void SetMesh(Mesh mesh) { }
+		public void SetVertices(UIVertex[] vertices, int size) { }
+		public void SetVertices(UIVertex[] vertices, int start, int size) { }
+		public void SetVertices(System.Collections.Generic.List<UIVertex> vertices) { }
+		public void SetVertices(System.Collections.Generic.List<UIVertex> vertices, int start, int size) { }
+		public void GetVertices(System.Collections.Generic.List<UIVertex> vertices) { }
 		public void EnableRectClipping(Rect rect) { }
 		public void DisableRectClipping() { }
 	}

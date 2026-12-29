@@ -27,6 +27,14 @@ namespace UnityEngine
 			this.name = name;
 		}
 
+		internal Godot.Font? godot;
+
+		public Font(Godot.Font godotFont)
+		{
+			godot = godotFont;
+			name = godotFont.ResourcePath;
+		}
+
 		public Material? material { get; set; }
 		public string[] fontNames { get; set; } = new string[0];
 		public bool dynamic { get; set; } = true;

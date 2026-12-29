@@ -4,16 +4,19 @@ namespace UnityEngine
 {
 	public struct RaycastHit
 	{
-		public Vector3 barycentricCoordinate { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Collider collider { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public float distance { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector2 lightmapCoord { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector3 normal { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector3 point { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Rigidbody rigidbody { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector2 textureCoord { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector2 textureCoord2 { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Transform transform { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public int triangleIndex { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
+		public Transform? transform { get; set; }
+		public Vector3 point { get; set; }
+		public Vector3 normal { get; set; }
+		public Vector3 barycentricCoordinate { get; set; }
+		public float distance { get; set; }
+		public int triangleIndex { get; set; }
+		public Vector2 textureCoord { get; set; }
+		public Vector2 textureCoord2 { get; set; }
+		public Vector2 lightmapCoord { get; set; }
+		public Rigidbody? rigidbody { get; set; }
+		public Collider? collider { get; set; }
+		public int faceIndex { get; set; }
+		public Vector2 uv { get; set; }
+		public int colliderInstanceID { get; set; }
 	}
 }

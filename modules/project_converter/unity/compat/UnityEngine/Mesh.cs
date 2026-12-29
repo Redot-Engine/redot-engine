@@ -1,3 +1,4 @@
+using System;
 using Godot;
 
 namespace UnityEngine
@@ -35,6 +36,68 @@ namespace UnityEngine
 		{
 			set => _meshArrays[(int)Godot.Mesh.ArrayType.Normal] = ToGodotVector3Array(value);
 			get => FromGodotVector3Array((Godot.Vector3[])_meshArrays[(int)Godot.Mesh.ArrayType.Normal]);
+		}
+
+		public Bounds bounds { get; set; } = new Bounds(Vector3.zero, Vector3.zero);
+
+		public Color32[] colors32
+		{
+			set
+			{
+				if (value == null)
+				{
+					return;
+				}
+				var colors = new Godot.Color[value.Length];
+				for (int i = 0; i < value.Length; i++)
+				{
+					Color32 c = value[i];
+					colors[i] = new Godot.Color(c.r / 255f, c.g / 255f, c.b / 255f, c.a / 255f);
+				}
+				_meshArrays[(int)Godot.Mesh.ArrayType.Color] = colors;
+			}
+			get
+			{
+				var raw = (Godot.Color[])_meshArrays[(int)Godot.Mesh.ArrayType.Color];
+				if (raw == null)
+				{
+					return Array.Empty<Color32>();
+				}
+				var result = new Color32[raw.Length];
+				for (int i = 0; i < raw.Length; i++)
+				{
+					result[i] = new Color32((byte)(raw[i].R * 255f), (byte)(raw[i].G * 255f), (byte)(raw[i].B * 255f), (byte)(raw[i].A * 255f));
+				}
+				return result;
+			}
+		}
+
+		public void SetUVs(int channel, Vector4[] uvs)
+		{
+			if (uvs == null)
+			{
+				return;
+			}
+			var result = new Godot.Vector2[uvs.Length];
+			for (int i = 0; i < uvs.Length; i++)
+			{
+				result[i] = new Godot.Vector2(uvs[i].x, uvs[i].y);
+			}
+			_meshArrays[(int)Godot.Mesh.ArrayType.TexUV] = result;
+		}
+
+		public void SetUVs(int channel, Vector2[] uvs)
+		{
+			if (uvs == null)
+			{
+				return;
+			}
+			var result = new Godot.Vector2[uvs.Length];
+			for (int i = 0; i < uvs.Length; i++)
+			{
+				result[i] = new Godot.Vector2(uvs[i].x, uvs[i].y);
+			}
+			_meshArrays[(int)Godot.Mesh.ArrayType.TexUV] = result;
 		}
 
 		public Color[] colors

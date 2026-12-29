@@ -73,6 +73,77 @@ namespace UnityEngine
 		}
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Canvas.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public partial class Canvas : Component
+	{
+		public RenderMode renderMode { get; set; } = RenderMode.ScreenSpaceOverlay;
+		public Camera? worldCamera { get; set; }
+		public float planeDistance { get; set; } = 100f;
+		public string sortingLayerName { get; set; } = "Default";
+		public int sortingLayerID { get; set; } = 0;
+		public int sortingOrder { get; set; } = 0;
+		public bool overrideSorting { get; set; } = false;
+		public bool pixelPerfect { get; set; } = false;
+		public float scaleFactor { get; set; } = 1f;
+		public float referencePixelsPerUnit { get; set; } = 100f;
+		public int targetDisplay { get; set; } = 0;
+		public Canvas? rootCanvas => this;
+		public bool isRootCanvas => true;
+		public Rect pixelRect => new Rect(0f, 0f, 1920f, 1080f);
+		public Vector2 renderingDisplaySize => new Vector2(1920f, 1080f);
+		public bool overridePixelPerfect { get; set; } = false;
+		public float normalizedSortingGridSize { get; set; } = 1f;
+		public AdditionalCanvasShaderChannels additionalShaderChannels { get; set; } = AdditionalCanvasShaderChannels.None;
+
+		public static event System.Action? willRenderCanvases;
+		public static void ForceUpdateCanvases() { }
+		public static void ForceUpdateCanvases(bool dummy) { }
+	}
+
+	[System.Flags]
+	public enum AdditionalCanvasShaderChannels
+	{
+		None = 0,
+		TexCoord1 = 1,
+		TexCoord2 = 2,
+		TexCoord3 = 4,
+		Normal = 8,
+		Tangent = 16
+	}
+
+	public partial class CanvasGroup : Component
+	{
+		public float alpha { get; set; } = 1f;
+		public bool interactable { get; set; } = true;
+		public bool blocksRaycasts { get; set; } = true;
+		public bool ignoreParentGroups { get; set; } = false;
+	}
+
+	public partial class CanvasRenderer : Component
+	{
+		public Color color { get; set; } = Color.white;
+		public int absoluteDepth { get; set; } = 0;
+		public bool cull { get; set; } = false;
+		public bool hasMoved => false;
+		public int materialCount { get; set; } = 0;
+		public void SetAlpha(float alpha) { }
+		public float GetAlpha() => 1f;
+		public void SetColor(Color color) { }
+		public void SetMaterial(Material material, int index) { }
+		public void Clear() { }
+		public void SetTexture(Texture texture) { }
+		public void SetMesh(Mesh mesh) { }
+		public void SetVertices(UIVertex[] vertices, int size) { }
+		public void SetVertices(UIVertex[] vertices, int start, int size) { }
+		public void SetVertices(System.Collections.Generic.List<UIVertex> vertices) { }
+		public void SetVertices(System.Collections.Generic.List<UIVertex> vertices, int start, int size) { }
+		public void GetVertices(System.Collections.Generic.List<UIVertex> vertices) { }
+		public void EnableRectClipping(Rect rect) { }
+		public void DisableRectClipping() { }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Component.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
 {
 	/// <summary>
@@ -101,6 +172,18 @@ namespace UnityEngine
 
 		public Transform transform => _gameObject!.transform;
 
+		public Renderer? renderer => _gameObject?.GetComponent<Renderer>();
+
+		public bool enabledInHierarchy => _enabled && (_gameObject?.activeInHierarchy ?? false);
+
+		public string tag
+		{
+			get => _gameObject?.tag ?? "Untagged";
+			set { if (_gameObject != null) _gameObject.tag = value; }
+		}
+
+		public bool CompareTag(string tag) => _gameObject != null && _gameObject.CompareTag(tag);
+
 		public override string name
 		{
 			get => _gameObject?.name ?? "";
@@ -124,8 +207,14 @@ namespace UnityEngine
 		public T? GetComponentInChildren<T>() where T : class, IComponent, new()
 			=> gameObject.GetComponentInChildren<T>();
 
+		public T? GetComponentInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+			=> gameObject.GetComponentInChildren<T>(includeInactive);
+
 		public T[] GetComponentsInChildren<T>() where T : class, IComponent, new()
 			=> gameObject.GetComponentsInChildren<T>();
+
+		public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+			=> gameObject.GetComponentsInChildren<T>(includeInactive);
 
 		public T? GetComponentInParent<T>() where T : class, IComponent, new()
 			=> gameObject.GetComponentInParent<T>();
@@ -152,7 +241,7 @@ namespace UnityEngine
 			GD.Print(obj?.ToString() ?? nullString);
 		}
 
-		public static void Log(object? obj, Object? context)
+		public static void Log(object? obj, object? context)
 		{
 			GD.Print(obj?.ToString() ?? nullString);
 		}
@@ -162,7 +251,7 @@ namespace UnityEngine
 			GD.Print(string.Format(format, args));
 		}
 
-		public static void LogFormat(Object? context, string format, params object?[] args)
+		public static void LogFormat(object? context, string format, params object?[] args)
 		{
 			GD.Print(string.Format(format, args));
 		}
@@ -173,7 +262,7 @@ namespace UnityEngine
 			GD.Print("WARNING: " + (obj?.ToString() ?? nullString));
 		}
 
-		public static void LogWarning(object? obj, Object? context)
+		public static void LogWarning(object? obj, object? context)
 		{
 			GD.Print("WARNING: " + (obj?.ToString() ?? nullString));
 		}
@@ -183,7 +272,7 @@ namespace UnityEngine
 			GD.Print("WARNING: " + string.Format(format, args));
 		}
 
-		public static void LogWarningFormat(Object? context, string format, params object?[] args)
+		public static void LogWarningFormat(object? context, string format, params object?[] args)
 		{
 			GD.Print("WARNING: " + string.Format(format, args));
 		}
@@ -194,7 +283,7 @@ namespace UnityEngine
 			GD.PrintErr(obj?.ToString() ?? nullString);
 		}
 
-		public static void LogError(object? obj, Object? context)
+		public static void LogError(object? obj, object? context)
 		{
 			GD.PrintErr(obj?.ToString() ?? nullString);
 		}
@@ -204,7 +293,7 @@ namespace UnityEngine
 			GD.PrintErr(string.Format(format, args));
 		}
 
-		public static void LogErrorFormat(Object? context, string format, params object?[] args)
+		public static void LogErrorFormat(object? context, string format, params object?[] args)
 		{
 			GD.PrintErr(string.Format(format, args));
 		}
@@ -215,10 +304,20 @@ namespace UnityEngine
 			GD.PrintErr($"Exception: {exception.Message}\n{exception.StackTrace}");
 		}
 
-		public static void LogException(Exception exception, Object? context)
+		public static void LogException(Exception exception, object? context)
 		{
 			GD.PrintErr($"Exception: {exception.Message}\n{exception.StackTrace}");
 		}
+
+		// ---- Drawing ----
+		public static void DrawLine(Vector3 start, Vector3 end) { }
+		public static void DrawLine(Vector3 start, Vector3 end, Color color) { }
+		public static void DrawLine(Vector3 start, Vector3 end, Color color, float duration) { }
+		public static void DrawLine(Vector3 start, Vector3 end, Color color, float duration, bool depthTest) { }
+		public static void DrawRay(Vector3 start, Vector3 dir) { }
+		public static void DrawRay(Vector3 start, Vector3 dir, Color color) { }
+		public static void DrawRay(Vector3 start, Vector3 dir, Color color, float duration) { }
+		public static void DrawRay(Vector3 start, Vector3 dir, Color color, float duration, bool depthTest) { }
 
 		// ---- Assert ----
 		public static void Assert(bool condition)
@@ -250,6 +349,16 @@ using Godot;
 
 namespace UnityEngine
 {
+	public enum PrimitiveType
+	{
+		Sphere = 0,
+		Capsule = 1,
+		Cylinder = 2,
+		Cube = 3,
+		Plane = 4,
+		Quad = 5
+	}
+
 	public class GameObject : Object
 	{
 		/// <summary>The underlying Godot Node for this GameObject.</summary>
@@ -362,6 +471,86 @@ namespace UnityEngine
 			godot = existingNode;
 		}
 
+		public GameObject(string? name, Type componentType, params Type[] extraComponents) : this(name, (Node?)null)
+		{
+			AddComponent(componentType);
+			foreach (Type type in extraComponents)
+			{
+				AddComponent(type);
+			}
+		}
+
+		public GameObject(Type componentType, params Type[] extraComponents) : this(null, (Node?)null)
+		{
+			AddComponent(componentType);
+			foreach (Type type in extraComponents)
+			{
+				AddComponent(type);
+			}
+		}
+
+		public static GameObject CreatePrimitive(PrimitiveType type)
+		{
+			GameObject go = new GameObject(type.ToString());
+			go.AddComponent<MeshRenderer>();
+			MeshFilter filter = go.AddComponent<MeshFilter>();
+			filter.sharedMesh = CreatePrimitiveMesh(type);
+			switch (type)
+			{
+				case PrimitiveType.Sphere:
+					go.AddComponent<SphereCollider>();
+					break;
+				case PrimitiveType.Capsule:
+					go.AddComponent<CapsuleCollider>();
+					break;
+				case PrimitiveType.Cylinder:
+					CapsuleCollider cylinderCollider = go.AddComponent<CapsuleCollider>();
+					cylinderCollider.radius = 0.5f;
+					cylinderCollider.height = 2f;
+					break;
+				case PrimitiveType.Plane:
+				case PrimitiveType.Quad:
+					go.AddComponent<MeshCollider>();
+					break;
+				default:
+					go.AddComponent<BoxCollider>();
+					break;
+			}
+			return go;
+		}
+
+		internal static Mesh CreatePrimitiveMesh(PrimitiveType type)
+		{
+			Godot.Mesh godotMesh = type switch
+			{
+				PrimitiveType.Sphere => new SphereMesh(),
+				PrimitiveType.Capsule => new CapsuleMesh(),
+				PrimitiveType.Cylinder => new CylinderMesh(),
+				PrimitiveType.Plane => new PlaneMesh { Size = new Godot.Vector2(10f, 10f) },
+				PrimitiveType.Quad => new QuadMesh(),
+				_ => new BoxMesh()
+			};
+			Mesh mesh = new Mesh();
+			mesh.SetGodotMesh(godotMesh);
+			return mesh;
+		}
+
+		public Component? AddComponent(Type componentType)
+		{
+			if (componentType == null || !typeof(IComponent).IsAssignableFrom(componentType))
+			{
+				Debug.LogWarning($"GameObject.AddComponent: type '{componentType?.Name}' is not a component.");
+				return null;
+			}
+			System.Reflection.MethodInfo? method = typeof(GameObject).GetMethod(nameof(AddComponent), Type.EmptyTypes);
+			if (method == null)
+			{
+				return null;
+			}
+			object? result = method.MakeGenericMethod(componentType).Invoke(this, null);
+			return result as Component;
+		}
+
 		// ---- Mesh validation ----
 		public void ValidateMesh()
 		{
@@ -454,6 +643,7 @@ namespace UnityEngine
 				return list[0] as T;
 			}
 
+			bool isWrapper = CompatTypes.IsCompatWrapper(typeof(T));
 			foreach (Node child in godot.GetChildren())
 			{
 				if (child is T childComponent)
@@ -462,11 +652,16 @@ namespace UnityEngine
 				}
 			}
 
-			if (!typeof(Node).IsAssignableFrom(typeof(T)))
+			if (!CompatTypes.NodeSupportsWrapper(typeof(T), godot) && CompatTypes.IsCompatWrapper(typeof(T)))
+			{
+				return null;
+			}
+
+			if (!typeof(Node).IsAssignableFrom(typeof(T)) || isWrapper)
 			{
 				// Built-in Unity component wrappers (Rigidbody, Camera,
-				// Collider, AudioSource, ...) are created lazily around this
-				// GameObject's node.
+				// Collider, AudioSource, UI widgets, ...) are created lazily
+				// around this GameObject's node.
 				T? wrapper = new T();
 				wrapper.InternalSetGameObject(this);
 				wrapper.Init();
@@ -477,9 +672,22 @@ namespace UnityEngine
 			return null;
 		}
 
+		internal object? GetComponentByType(Type type)
+		{
+			System.Reflection.MethodInfo? method = typeof(GameObject).GetMethod(nameof(GetComponent), Type.EmptyTypes);
+			if (method == null)
+			{
+				return null;
+			}
+			return method.MakeGenericMethod(type).Invoke(this, null);
+		}
+
+		public bool CompareTag(string tag) => tag == this.tag || godot.IsInGroup(tag);
+
 		public T[] GetComponents<T>() where T : class, IComponent, new()
 		{
-			if (typeof(T) == typeof(MeshRenderer))
+			if (typeof()UNITYSRC"
+R"UNITYSRC(T) == typeof(MeshRenderer))
 			{
 				return _meshRenderer != null ? new T[] { (T)(IComponent)_meshRenderer } : Array.Empty<T>();
 			}
@@ -506,10 +714,23 @@ namespace UnityEngine
 
 		public T? GetComponentInChildren<T>() where T : class, IComponent, new()
 		{
-			var result = GetComponent<T>();
-			if (result != null)
+			return GetComponentInChildrenInternal<T>(false, true);
+		}
+
+		public T? GetComponentInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		{
+			return GetComponentInChildrenInternal<T>(includeInactive, true);
+		}
+
+		private T? GetComponentInChildrenInternal<T>(bool includeInactive, bool includeSelf) where T : class, IComponent, new()
+		{
+			if (includeSelf)
 			{
-				return result;
+				var result = GetComponent<T>();
+				if (result != null)
+				{
+					return result;
+				}
 			}
 
 			foreach (Node child in godot.GetChildren())
@@ -518,10 +739,14 @@ namespace UnityEngine
 				{
 					return childComponent;
 				}
+				if (!includeInactive && child is CanvasItem canvasItem && !canvasItem.Visible)
+				{
+					continue;
+				}
 				GameObject? childGO = ForNode(child);
 				if (childGO != null)
 				{
-					result = childGO.GetComponentInChildren<T>();
+					var result = childGO.GetComponentInChildrenInternal<T>(includeInactive, true);
 					if (result != null)
 					{
 						return result;
@@ -533,17 +758,32 @@ namespace UnityEngine
 
 		public T[] GetComponentsInChildren<T>() where T : class, IComponent, new()
 		{
+			return GetComponentsInChildren<T>(true);
+		}
+
+		public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		{
 			var results = new List<T>();
-			results.AddRange(GetComponents<T>());
+			CollectComponentsInChildren(includeInactive, results);
+			return results.ToArray();
+		}
+
+		private void CollectComponentsInChildren<T>(bool includeInactive, List<T> results) where T : class, IComponent, new()
+		{
+			var selfComponents = GetComponents<T>();
+			results.AddRange(selfComponents);
 			foreach (Node child in godot.GetChildren())
 			{
+				if (!includeInactive && child is CanvasItem canvasItem && !canvasItem.Visible)
+				{
+					continue;
+				}
 				GameObject? childGO = ForNode(child);
 				if (childGO != null)
 				{
-					results.AddRange(childGO.GetComponentsInChildren<T>());
+					childGO.CollectComponentsInChildren<T>(includeInactive, results);
 				}
 			}
-			return results.ToArray();
 		}
 
 		public T? GetComponentInParent<T>() where T : class, IComponent, new()
@@ -617,8 +857,7 @@ namespace UnityEngine
 			return node != null ? ForNode(node) : null;
 		}
 
-		public static Gam)UNITYSRC"
-R"UNITYSRC(eObject[] FindGameObjectsWithTag(string tag)
+		public static GameObject[] FindGameObjectsWithTag(string tag)
 		{
 			var root = UnityEngineAutoLoad.Instance?.GetTree()?.Root;
 			if (root == null)
@@ -635,6 +874,8 @@ R"UNITYSRC(eObject[] FindGameObjectsWithTag(string tag)
 			GameObject[] all = FindGameObjectsWithTag(tag);
 			return all.Length > 0 ? all[0] : null;
 		}
+
+		public static GameObject? FindGameObjectWithTag(string tag) => FindWithTag(tag);
 
 		private static void CollectByTag(Node parent, string tag, List<GameObject> results)
 		{
@@ -817,6 +1058,9 @@ namespace UnityEngine
 		public static bool anyKey => Godot.Input.IsAnythingPressed();
 		public static bool anyKeyDown => false;
 		public static string inputString => "";
+		public static bool simulateMouseWithTouches { get; set; } = true;
+		public static bool mousePresent => true;
+		public static Vector2 mouseScrollDelta => Vector2.zero;
 
 		private static KeyCode NameToKeyCode(string name)
 		{
@@ -836,7 +1080,8 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
-	{ R"UNITYPATH(Mesh.cs)UNITYPATH", R"UNITYSRC(using Godot;
+	{ R"UNITYPATH(Mesh.cs)UNITYPATH", R"UNITYSRC(using System;
+using Godot;
 
 namespace UnityEngine
 {
@@ -873,6 +1118,68 @@ namespace UnityEngine
 		{
 			set => _meshArrays[(int)Godot.Mesh.ArrayType.Normal] = ToGodotVector3Array(value);
 			get => FromGodotVector3Array((Godot.Vector3[])_meshArrays[(int)Godot.Mesh.ArrayType.Normal]);
+		}
+
+		public Bounds bounds { get; set; } = new Bounds(Vector3.zero, Vector3.zero);
+
+		public Color32[] colors32
+		{
+			set
+			{
+				if (value == null)
+				{
+					return;
+				}
+				var colors = new Godot.Color[value.Length];
+				for (int i = 0; i < value.Length; i++)
+				{
+					Color32 c = value[i];
+					colors[i] = new Godot.Color(c.r / 255f, c.g / 255f, c.b / 255f, c.a / 255f);
+				}
+				_meshArrays[(int)Godot.Mesh.ArrayType.Color] = colors;
+			}
+			get
+			{
+				var raw = (Godot.Color[])_meshArrays[(int)Godot.Mesh.ArrayType.Color];
+				if (raw == null)
+				{
+					return Array.Empty<Color32>();
+				}
+				var result = new Color32[raw.Length];
+				for (int i = 0; i < raw.Length; i++)
+				{
+					result[i] = new Color32((byte)(raw[i].R * 255f), (byte)(raw[i].G * 255f), (byte)(raw[i].B * 255f), (byte)(raw[i].A * 255f));
+				}
+				return result;
+			}
+		}
+
+		public void SetUVs(int channel, Vector4[] uvs)
+		{
+			if (uvs == null)
+			{
+				return;
+			}
+			var result = new Godot.Vector2[uvs.Length];
+			for (int i = 0; i < uvs.Length; i++)
+			{
+				result[i] = new Godot.Vector2(uvs[i].x, uvs[i].y);
+			}
+			_meshArrays[(int)Godot.Mesh.ArrayType.TexUV] = result;
+		}
+
+		public void SetUVs(int channel, Vector2[] uvs)
+		{
+			if (uvs == null)
+			{
+				return;
+			}
+			var result = new Godot.Vector2[uvs.Length];
+			for (int i = 0; i < uvs.Length; i++)
+			{
+				result[i] = new Godot.Vector2(uvs[i].x, uvs[i].y);
+			}
+			_meshArrays[(int)Godot.Mesh.ArrayType.TexUV] = result;
 		}
 
 		public Color[] colors
@@ -1026,6 +1333,13 @@ namespace UnityEngine
 		public virtual void OnComponentDisable() { _onDisable?.Invoke(); }
 		public virtual void Init()
 		{
+			// Compatibility wrapper components are logical components that
+			// mirror existing Godot nodes; they must not be added to the scene
+			// tree as extra child nodes.
+			if (CompatTypes.IsCompatWrapper(GetType()))
+			{
+				return;
+			}
 			// Components created through GameObject.AddComponent are added as a
 			// child of the wrapper node. Scripts attached by the importer are
 			// already the node itself and must not be re-parented.
@@ -1151,10 +1465,49 @@ namespace UnityEngine
 		}
 
 		// ---- Unity API ----
+		public static implicit operator bool(MonoBehaviour? behaviour)
+		{
+			return behaviour != null && GodotObject.IsInstanceValid(behaviour);
+		}
+
+		public static bool operator !(MonoBehaviour? behaviour)
+		{
+			return behaviour == null || !GodotObject.IsInstanceValid(behaviour);
+		}
+
 		public Coroutine StartCoroutine(IEnumerator routine)
 		{
 			_coroutines.Add(routine);
 			return new Coroutine(routine);
+		}
+
+		public Coroutine StartCoroutine(string methodName)
+		{
+			return StartCoroutine(methodName, null);
+		}
+
+		public Coroutine StartCoroutine(string methodName, object? value)
+		{
+			MethodInfo? method = GetType().GetMethod(
+				methodName,
+				BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			if (method == null)
+			{
+				Debug.LogError($"MonoBehaviour.StartCoroutine: method '{methodName}' not found on {GetType().FullName}");
+				return new Coroutine(EmptyRoutine());
+			}
+			object?[] args = method.GetParameters().Length > 0 ? new object?[] { value } : Array.Empty<object?>();
+			object? result = method.Invoke(this, args);
+			if (result is IEnumerator routine)
+			{
+				return StartCoroutine(routine);
+			}
+			return new Coroutine(EmptyRoutine());
+		}
+
+		private static IEnumerator EmptyRoutine()
+		{
+			yield break;
 		}
 
 		public void StopCoroutine(Coroutine coroutine)
@@ -1165,17 +1518,83 @@ namespace UnityEngine
 
 		public void StopAllCoroutines() => _coroutines.Clear();
 
-		public static new void Destroy(Object obj, float t = 0f)
+		public bool enabledInHierarchy => enabled && (gameObject?.activeInHierarchy ?? false);
+
+		public string tag
 		{
-			Object.Destroy(obj, t);
+			get => gameObject.tag;
+			set => gameObject.tag = value;
 		}
 
-		public static new void DestroyImmediate(Object obj)
+		public static new void Destroy(object? obj, float t = 0f)
 		{
-			Object.DestroyImmediate(obj);
+			if (obj is Object unityObject)
+			{
+				Object.Destroy(unityObject, t);
+			}
+			else if (obj is Node node)
+			{
+				node.QueueFree();
+			}
 		}
 
-		public static void DontDestroyOnLoad(Object obj) { /* no-op */ }
+		public static new void DestroyImmediate(object? obj)
+		{
+			if (obj is Object unityObject)
+			{
+				Object.DestroyImmediate(unityObject);
+			}
+			else if (obj is Node node)
+			{
+				node.Free();
+			}
+		}
+
+		public static void DontDestroyOnLoad(object? obj) { /* no-op */ }
+
+		public static T Instantiate<T>(T original) where T : class
+			=> UnityObjectOps.Instantiate(original);
+
+		public static T Instantiate<T>(T original, Transform? parent) where T : class
+			=> UnityObjectOps.Instantiate(original, parent);
+
+		public static T Instantiate<T>(T original, Transform? parent, bool instantiateInWorldSpace) where T : class
+			=> UnityObjectOps.Instantiate(original, parent, instantiateInWorldSpace);
+
+		public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation) where T : class
+			=> UnityObjectOps.Instantiate(original, position, rotation);
+
+		public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation, Transform? parent) where T : class
+			=> UnityObjectOps.Instantiate(original, position, rotation, parent);
+
+		public static Object? Instantiate(Object original)
+			=> UnityObjectOps.Instantiate(original)UNITYSRC"
+R"UNITYSRC();
+
+		public static Object? Instantiate(Object original, Transform? parent)
+			=> UnityObjectOps.Instantiate(original, parent);
+
+		public static Object? Instantiate(Object original, Transform? parent, bool instantiateInWorldSpace)
+			=> UnityObjectOps.Instantiate(original, parent, instantiateInWorldSpace);
+
+		public static Object? Instantiate(Object original, Vector3 position, Quaternion rotation)
+			=> UnityObjectOps.Instantiate(original, position, rotation);
+
+		public static Object? Instantiate(Object original, Vector3 position, Quaternion rotation, Transform? parent)
+			=> UnityObjectOps.Instantiate(original, position, rotation, parent);
+
+		public static T FindObjectOfType<T>() => UnityObjectOps.FindObjectOfType<T>(false);
+		public static T FindObjectOfType<T>(bool includeInactive) => UnityObjectOps.FindObjectOfType<T>(includeInactive);
+		public static Object? FindObjectOfType(Type type) => UnityObjectOps.FindObjectOfType(type, false);
+		public static Object? FindObjectOfType(Type type, bool includeInactive) => UnityObjectOps.FindObjectOfType(type, includeInactive);
+		public static T FindAnyObjectByType<T>() => UnityObjectOps.FindAnyObjectByType<T>();
+		public static T FindFirstObjectByType<T>() => UnityObjectOps.FindFirstObjectByType<T>();
+		public static T[] FindObjectsOfType<T>() => UnityObjectOps.FindObjectsOfType<T>(false);
+		public static T[] FindObjectsOfType<T>(bool includeInactive) => UnityObjectOps.FindObjectsOfType<T>(includeInactive);
+		public static Object[] FindObjectsOfType(Type type) => UnityObjectOps.FindObjectsOfType(type, false);
+		public static Object[] FindObjectsOfType(Type type, bool includeInactive) => UnityObjectOps.FindObjectsOfType(type, includeInactive);
+		public static T[] FindObjectsByType<T>(FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType<T>(sortMode);
+		public static T[] FindObjectsByType<T>(FindObjectsInactive inactive, FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType<T>(inactive, sortMode);
 
 		public new T? GetComponent<T>() where T : class, IComponent, new()
 			=> gameObject?.GetComponent<T>();
@@ -1186,8 +1605,14 @@ namespace UnityEngine
 		public new T? GetComponentInChildren<T>() where T : class, IComponent, new()
 			=> gameObject?.GetComponentInChildren<T>();
 
+		public new T? GetComponentInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+			=> gameObject?.GetComponentInChildren<T>(includeInactive);
+
 		public new T[] GetComponentsInChildren<T>() where T : class, IComponent, new()
 			=> gameObject?.GetComponentsInChildren<T>() ?? Array.Empty<T>();
+
+		public new T[] GetComponentsInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+			=> gameObject?.GetComponentsInChildren<T>(includeInactive) ?? Array.Empty<T>();
 
 		public new T? GetComponentInParent<T>() where T : class, IComponent, new()
 			=> gameObject?.GetComponentInParent<T>();
@@ -1195,7 +1620,7 @@ namespace UnityEngine
 		public new T[] GetComponentsInParent<T>() where T : class, IComponent, new()
 			=> gameObject?.GetComponentsInParent<T>() ?? Array.Empty<T>();
 
-		public bool CompareTag(string tag) => IsInGroup(tag);
+		public bool CompareTag(string tag) => tag == this.tag || IsInGroup(tag);
 
 		public void Invoke(string methodName, float time)
 		{
@@ -1250,8 +1675,7 @@ namespace UnityEngine
 		public bool IsInvoking(string methodName) => _invokeTimers.ContainsKey(methodName);
 		public bool IsInvoking() => _invokeTimers.Count > 0;
 
-		)UNITYSRC"
-R"UNITYSRC(public void CancelInvoke(string methodName)
+		public void CancelInvoke(string methodName)
 		{
 			_invokeTimers.Remove(methodName);
 		}
@@ -1473,11 +1897,71 @@ namespace UnityEngine
 			// Not fully supported in Godot; no-op as closest equivalent
 		}
 
-		public static T Instantiate<T>(T original) where T : Object, new()
-		{
-			// Basic clone - only works for simple objects
-			throw new NotImplementedException("Instantiate not fully implemented.");
-		}
+		public static T Instantiate<T>(T original) where T : class
+			=> UnityObjectOps.Instantiate(original);
+
+		public static T Instantiate<T>(T original, Transform? parent) where T : class
+			=> UnityObjectOps.Instantiate(original, parent);
+
+		public static T Instantiate<T>(T original, Transform? parent, bool instantiateInWorldSpace) where T : class
+			=> UnityObjectOps.Instantiate(original, parent, instantiateInWorldSpace);
+
+		public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation) where T : class
+			=> UnityObjectOps.Instantiate(original, position, rotation);
+
+		public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation, Transform? parent) where T : class
+			=> UnityObjectOps.Instantiate(original, position, rotation, parent);
+
+		public static Object? Instantiate(Object original)
+			=> UnityObjectOps.Instantiate(original);
+
+		public static Object? Instantiate(Object original, Transform? parent)
+			=> UnityObjectOps.Instantiate(original, parent);
+
+		public static Object? Instantiate(Object original, Transform? parent, bool instantiateInWorldSpace)
+			=> UnityObjectOps.Instantiate(original, parent, instantiateInWorldSpace);
+
+		public static Object? Instantiate(Object original, Vector3 position, Quaternion rotation)
+			=> UnityObjectOps.Instantiate(original, position, rotation);
+
+		public static Object? Instantiate(Object original, Vector3 position, Quaternion rotation, Transform? parent)
+			=> UnityObjectOps.Instantiate(original, position, rotation, parent);
+
+		public static T FindObjectOfType<T>()
+			=> UnityObjectOps.FindObjectOfType<T>(false);
+
+		public static T FindObjectOfType<T>(bool includeInactive)
+			=> UnityObjectOps.FindObjectOfType<T>(includeInactive);
+
+		public static Object? FindObjectOfType(Type type)
+			=> UnityObjectOps.FindObjectOfType(type, false);
+
+		public static Object? FindObjectOfType(Type type, bool includeInactive)
+			=> UnityObjectOps.FindObjectOfType(type, includeInactive);
+
+		public static T FindAnyObjectByType<T>()
+			=> UnityObjectOps.FindAnyObjectByType<T>();
+
+		public static T FindFirstObjectByType<T>()
+			=> UnityObjectOps.FindFirstObjectByType<T>();
+
+		public static T[] FindObjectsOfType<T>()
+			=> UnityObjectOps.FindObjectsOfType<T>(false);
+
+		public static T[] FindObjectsOfType<T>(bool includeInactive)
+			=> UnityObjectOps.FindObjectsOfType<T>(includeInactive);
+
+		public static Object[] FindObjectsOfType(Type type)
+			=> UnityObjectOps.FindObjectsOfType(type, false);
+
+		public static Object[] FindObjectsOfType(Type type, bool includeInactive)
+			=> UnityObjectOps.FindObjectsOfType(type, includeInactive);
+
+		public static T[] FindObjectsByType<T>(FindObjectsSortMode sortMode)
+			=> UnityObjectOps.FindObjectsByType<T>(sortMode);
+
+		public static T[] FindObjectsByType<T>(FindObjectsInactive inactive, FindObjectsSortMode sortMode)
+			=> UnityObjectOps.FindObjectsByType<T>(inactive, sortMode);
 
 		public static bool operator ==(Object? a, Object? b)
 		{
@@ -1501,7 +1985,50 @@ namespace UnityEngine
 		// Implicit bool conversion: null Object == false
 		public static implicit operator bool(Object? obj) => obj is not null;
 	}
-})UNITYSRC" },
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(RenderSettings.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public enum FogMode
+	{
+		Linear = 1,
+		Exponential = 2,
+		ExponentialSquared = 3
+	}
+
+	/// <summary>
+	/// Global rendering settings. State is mirrored in managed fields and
+	/// applied to a Godot WorldEnvironment when one exists.
+	/// </summary>
+	public static class RenderSettings
+	{
+		public static UnityEngine.Rendering.AmbientMode ambientMode { get; set; } = UnityEngine.Rendering.AmbientMode.Skybox;
+		public static Color ambientLight { get; set; } = new Color(0.212f, 0.227f, 0.259f, 1f);
+		public static Color ambientSkyColor { get; set; } = new Color(0.5f, 0.5f, 0.5f, 1f);
+		public static Color ambientEquatorColor { get; set; } = new Color(0.5f, 0.5f, 0.5f, 1f);
+		public static Color ambientGroundColor { get; set; } = new Color(0.5f, 0.5f, 0.5f, 1f);
+		public static float ambientIntensity { get; set; } = 1f;
+		public static float ambientProbeIntensity { get; set; } = 1f;
+		public static float reflectionIntensity { get; set; } = 1f;
+		public static int reflectionBounces { get; set; } = 1;
+		public static UnityEngine.Rendering.DefaultReflectionMode defaultReflectionMode { get; set; } = UnityEngine.Rendering.DefaultReflectionMode.Skybox;
+		public static int defaultReflectionResolution { get; set; } = 128;
+		public static Texture? customReflection { get; set; }
+		public static Material? skybox { get; set; }
+		public static Light? sun { get; set; }
+		public static Color subtractiveShadowColor { get; set; } = Color.black;
+		public static bool fog { get; set; }
+		public static Color fogColor { get; set; } = new Color(0.5f, 0.5f, 0.5f, 1f);
+		public static FogMode fogMode { get; set; } = FogMode.ExponentialSquared;
+		public static float fogDensity { get; set; } = 0.01f;
+		public static float fogStartDistance { get; set; } = 0f;
+		public static float fogEndDistance { get; set; } = 300f;
+		public static float haloStrength { get; set; } = 0.5f;
+		public static float flareStrength { get; set; } = 1f;
+		public static float flareFadeSpeed { get; set; } = 3f;
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(ScriptableObject.cs)UNITYPATH", R"UNITYSRC(using Godot;
 
 namespace UnityEngine
@@ -1513,6 +2040,8 @@ namespace UnityEngine
 	/// </summary>
 	public partial class ScriptableObject : Resource
 	{
+		public string name { get; set; } = "";
+
 		public static T CreateInstance<T>() where T : ScriptableObject, new()
 		{
 			return new T();
@@ -1934,8 +2463,10 @@ R"UNITYSRC(		if (Node is Node3D n3d)
 		}
 
 		public Vector3 TransformDirection(Vector3 direction) => rotation * direction;
+		public Vector3 TransformDirection(float x, float y, float z) => TransformDirection(new Vector3(x, y, z));
 
 		public Vector3 InverseTransformDirection(Vector3 direction) => Quaternion.Inverse(rotation) * direction;
+		public Vector3 InverseTransformDirection(float x, float y, float z) => InverseTransformDirection(new Vector3(x, y, z));
 
 		// ---- IEnumerable ----
 		public IEnumerator<Transform> GetEnumerator()
@@ -2067,6 +2598,73 @@ namespace UnityEngine
 	{
 		public readonly bool hdr;
 		public GradientUsageAttribute(bool hdr = false) { this.hdr = hdr; }
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Attributes/CommonUnityAttributes.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	/// <summary>Makes a script execute in edit mode as well as play mode.</summary>
+	[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+	public sealed class ExecuteAlways : Attribute { }
+
+	/// <summary>Makes a script execute in edit mode as well as play mode.</summary>
+	[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+	public sealed class ExecuteInEditMode : Attribute { }
+
+	/// <summary>Sets the script execution order for a MonoBehaviour.</summary>
+	[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+	public sealed class DefaultExecutionOrder : Attribute
+	{
+		public int order { get; }
+
+		public DefaultExecutionOrder(int order)
+		{
+			this.order = order;
+		}
+	}
+
+	[AttributeUsage(AttributeTargets.Class)]
+	public sealed class HelpURLAttribute : Attribute
+	{
+		public string URL { get; }
+
+		public HelpURLAttribute(string url)
+		{
+			URL = url;
+		}
+	}
+
+	[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+	public sealed class SelectionBaseAttribute : Attribute { }
+
+	[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+	public sealed class PreferBinarySerialization : Attribute { }
+
+	[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+	public sealed class ImageEffectAllowedInSceneView : Attribute { }
+
+	public enum RuntimeInitializeLoadType
+	{
+		AfterSceneLoad = 0,
+		BeforeSceneLoad = 1,
+		AfterAssembliesLoaded = 2,
+		BeforeSplashScreen = 3,
+		SubsystemRegistration = 4
+	}
+
+	[AttributeUsage(AttributeTargets.Method)]
+	public sealed class RuntimeInitializeOnLoadMethodAttribute : Attribute
+	{
+		public RuntimeInitializeLoadType loadType { get; }
+
+		public RuntimeInitializeOnLoadMethodAttribute() : this(RuntimeInitializeLoadType.AfterSceneLoad) { }
+
+		public RuntimeInitializeOnLoadMethodAttribute(RuntimeInitializeLoadType loadType)
+		{
+			this.loadType = loadType;
+		}
 	}
 }
 )UNITYSRC" },
@@ -2349,6 +2947,325 @@ namespace UnityEngine
 	[AttributeUsage (AttributeTargets.Parameter, AllowMultiple = false)]
 	internal class WritableAttribute : Attribute
 	{
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Components/Animator.cs)UNITYPATH", R"UNITYSRC(using System.Collections.Generic;
+using Godot;
+
+namespace UnityEngine
+{
+	public enum AnimatorUpdateMode
+	{
+		Normal = 0,
+		AnimatePhysics = 1,
+		UnscaledTime = 2
+	}
+
+	public enum AnimatorCullingMode
+	{
+		AlwaysAnimate = 0,
+		CullUpdateTransforms = 1,
+		CullCompletely = 2
+	}
+
+	public enum AnimatorRecorderMode
+	{
+		Offline = 0,
+		Playback = 1,
+		Record = 2
+	}
+
+	public struct AnimatorStateInfo
+	{
+		public int fullPathHash;
+		public int nameHash;
+		public int shortNameHash;
+		public float normalizedTime;
+		public float length;
+		public float speed;
+		public float speedMultiplier;
+		public int tagHash;
+		public bool loop;
+		public bool isLooping => loop;
+		public bool IsName(string name) => nameHash == Animator.StringToHash(name) || shortNameHash == Animator.StringToHash(name);
+		public bool IsTag(string tag) => tagHash == Animator.StringToHash(tag);
+	}
+
+	public struct AnimatorTransitionInfo
+	{
+		public int fullPathHash;
+		public int nameHash;
+		public float normalizedTime;
+		public bool anyState;
+		public bool IsName(string name) => nameHash == Animator.StringToHash(name);
+		public bool IsUserName(string name) => nameHash == Animator.StringToHash(name);
+	}
+
+	public struct AnimatorClipInfo
+	{
+		public AnimationClip? clip;
+		public float weight;
+	}
+
+	public class RuntimeAnimatorController : Object
+	{
+		public AnimationClip[] animationClips { get; set; } = new AnimationClip[0];
+	}
+
+	public class AnimatorController : RuntimeAnimatorController
+	{
+		public AnimatorControllerLayer[] layers { get; set; } = new AnimatorControllerLayer[0];
+		public AnimatorControllerParameter[] parameters { get; set; } = new AnimatorControllerParameter[0];
+	}
+
+	public class AnimatorControllerLayer
+	{
+		public string name = "";
+		public float defaultWeight = 1f;
+		public AnimatorStateMachine stateMachine = new AnimatorStateMachine();
+	}
+
+	public class AnimatorStateMachine
+	{
+		public string name = "";
+		public AnimatorState[] states = new AnimatorState[0];
+	}
+
+	public class AnimatorState
+	{
+		public string name = "";
+		public Motion? motion;
+	}
+
+	public class Motion : Object { }
+	public class AnimationClip : Motion
+	{
+		public float length { get; set; }
+		public float frameRate { get; set; } = 30f;
+		public bool legacy { get; set; }
+		public bool isLooping { get; set; }
+		public Bounds localBounds { get; set; } = new Bounds(Vector3.zero, Vector3.one);
+		public WrapMode wrapMode { get; set; } = WrapMode.Default;
+	}
+
+	public class Avatar : Object
+	{
+		public bool isValid { get; set; } = true;
+		public float humanScale { get; set; } = 1f;
+	}
+
+	public class AvatarMask : Object
+	{
+		public int transformCount { get; set; }
+	}
+
+	public class AnimatorOverrideController : RuntimeAnimatorController
+	{
+		private readonly Dictionary<string, AnimationClip> _overrides = new Dictionary<string, AnimationClip>();
+		public RuntimeAnimatorController? runtimeAnimatorController { get; set; }
+		public AnimationClip this[string name]
+		{
+			get => _overrides.TryGetValue(name, out var clip) ? clip : new AnimationClip();
+			set => _overrides[name] = value;
+		}
+		public void GetOverrides(List<KeyValuePair<AnimationClip, AnimationClip>> overrides)
+		{
+			overrides.Clear();
+			foreach (var entry in _overrides)
+			{
+				overrides.Add(new KeyValuePair<AnimationClip, AnimationClip>(new AnimationClip { name = entry.Key }, entry.Value));
+			}
+		}
+		public void ApplyOverrides(IList<KeyValuePair<AnimationClip, AnimationClip>> overrides) { }
+	}
+
+	public class AnimatorControllerParameter
+	{
+		public string name = "";
+		public AnimatorControllerParameterType type = AnimatorControllerParameterType.Float;
+		public float defaultFloat = 0f;
+		public int defaultInt = 0;
+		public bool defaultBool = false;
+	}
+
+	public enum AnimatorControllerParameterType
+	{
+		Float = 1,
+		Int = 3,
+		Bool = 4,
+		Trigger = 9
+	}
+
+	public enum HumanBodyBones
+	{
+		Hips = 0,
+		LeftUpperLeg = 1,
+		RightUpperLeg = 2,
+		LeftLowerLeg = 3,
+		RightLowerLeg = 4,
+		LeftFoot = 5,
+		RightFoot = 6,
+		Spine = 7,
+		Chest = 8,
+		Neck = 9,
+		Head = 10,
+		LeftShoulder = 11,
+		RightShoulder = 12,
+		LeftUpperArm = 13,
+		RightUpperArm = 14,
+		LeftLowerArm = 15,
+		RightLowerArm = 16,
+		LeftHand = 17,
+		RightHand = 18,
+		LeftToes = 19,
+		RightToes = 20,
+		LastBone = 55
+	}
+
+	public enum AvatarIKGoal
+	{
+		LeftFoot = 0,
+		RightFoot = 1,
+		LeftHand = 2,
+		RightHand = 3
+	}
+
+	public class Animator : Component
+	{
+		private readonly Dictionary<int, float> _floats = new Dictionary<int, float>();
+		private readonly Dictionary<int, int> _integers = new Dictionary<int, int>();
+		private readonly Dictionary<int, bool> _bools = new Dictionary<int, bool>();
+		private readonly Dictionary<int, bool> _triggers = new Dictionary<int, bool>();
+		private Godot.AnimationPlayer? GodotPlayer => gameObject?.godot.GetNodeOrNull<Godot.AnimationPlayer>("AnimationPlayer");
+
+		public float speed { get; set; } = 1f;
+		public AnimatorUpdateMode updateMode { get; set; } = AnimatorUpdateMode.Normal;
+		public AnimatorCullingMode cullingMode { get; set; } = AnimatorCullingMode.AlwaysAnimate;
+		public bool applyRootMotion { get; set; } = true;
+		public RuntimeAnimatorController? runtimeAnimatorController { get; set; }
+		public Avatar? avatar { get; set; }
+		public bool isInitialized => true;
+		public bool isHuman => false;
+		public bool hasRootMotion => false;
+		public Vector3 deltaPosition => Vector3.zero;
+		public Quaternion deltaRotation => Quaternion.identity;
+		public Vector3 velocity => Vector3.zero;
+		public Vector3 angularVelocity => Vector3.zero;
+		public Vector3 rootPosition => transform.position;
+		public Quaternion rootRotation => transform.rotation;
+		public int layerCount => 1;
+		public float speedMultiplier => 1f;
+		public AnimatorRecorderMode recorderMode => AnimatorRecorderMode.Offline;
+
+		public static int StringToHash(string name) => name != null ? name.GetHashCode() : 0;
+
+		public void SetBool(string name, bool value) => _bools[StringToHash(name)] = value;
+		public void SetBool(int id, bool value) => _bools[id] = value;
+		public bool GetBool(string name) => _bools.TryGetValue(StringToHash(name), out var v) && v;
+		public bool GetBool(int id) => _bools.TryGetValue(id, out var v) && v;
+
+		public void SetFloat(string name, float value) => _floats[StringToHash(name)] = value;
+		public void SetFloat(int id, float value) => _floats[id] = value;
+		public void SetFloat(string name, float value, float dampTime, float deltaTime) => SetFloat(name, value);
+		public void SetFloat(int id, float value, float dampTime, float deltaTime) => SetFloat(id, value);
+		public float GetFloat(string name) => _floats.TryGetValue(StringToHash(name), out var v) ? v : 0f;
+		public float GetFloat(int id) => _floats.TryGetValue(id, out var v) ? v : 0f;
+
+		public void SetInteger(string name, int value) => _integers[StringToHash(name)] = value;
+		public void SetInteger(int id, int value) => _integers[id] = value;
+		public int GetInteger(string name) => _integers.TryGetValue(StringToHash(name), out var v) ? v : 0;
+		public int GetInteger(int id) => _integers.TryGetValue(id, out var v) ? v : 0;
+
+		public void SetTrigger(string name) => SetTrigger(StringToHash(name));
+		public void SetTrigger(int id) => _triggers[id] = true;
+		public void ResetTrigger(string name) => ResetTrigger(StringToHash(name));
+		public void ResetTrigger(int id) => _triggers[id] = false;
+
+		public void Play(string stateName, int layer = -1, float normalizedTime = float.NegativeInfinity)
+		{
+			GodotPlayer?.Play(stateName);
+		}
+
+		public void Play(int stateNameHash, int layer = -1, float normalizedTime = float.NegativeInfinity)
+		{
+			Play(stateNameHash.ToString(), layer, normalizedTime);
+		}
+
+		public void PlayInFixedTime(string stateName, int layer = -1, float fixedTime = float.NegativeInfinity)
+		{
+			GodotPlayer?.Play(stateName);
+		}
+
+		public void CrossFade(string stateName, float normalizedTransitionDuration, int layer = -1, float normalizedTimeOffset = float.NegativeInfinity, float normalizedTransitionTime = 0f)
+		{
+			GodotPlayer?.Play(state)UNITYSRC"
+R"UNITYSRC(Name);
+		}
+
+		public void CrossFadeInFixedTime(string stateName, float fixedTransitionDuration, int layer = -1, float fixedTimeOffset = 0f, float normalizedTransitionTime = 0f)
+		{
+			GodotPlayer?.Play(stateName);
+		}
+
+		public void CrossFade(string stateName, float normalizedTransitionDuration) => CrossFade(stateName, normalizedTransitionDuration, -1);
+		public void CrossFadeInFixedTime(string stateName, float fixedTransitionDuration) => CrossFadeInFixedTime(stateName, fixedTransitionDuration, -1);
+
+		public void Rebind() { }
+		public void Update(float deltaTime) { }
+		public void Rebind(bool always) { }
+
+		public bool HasState(int layerIndex, int stateID) => false;
+
+		public AnimatorStateInfo GetCurrentAnimatorStateInfo(int layerIndex)
+		{
+			AnimatorStateInfo info = default;
+			GodotPlayer?.GetCurrentAnimation();
+			return info;
+		}
+
+		public AnimatorStateInfo GetNextAnimatorStateInfo(int layerIndex) => default;
+		public bool IsInTransition(int layerIndex) => false;
+		public AnimatorTransitionInfo GetAnimatorTransitionInfo(int layerIndex) => default;
+		public AnimatorClipInfo[] GetCurrentAnimatorClipInfo(int layerIndex) => new AnimatorClipInfo[0];
+		public AnimatorClipInfo[] GetNextAnimatorClipInfo(int layerIndex) => new AnimatorClipInfo[0];
+		public void GetCurrentAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => clips.Clear();
+		public void GetNextAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => clips.Clear();
+
+		public void SetLayerWeight(int layerIndex, float weight) { }
+		public float GetLayerWeight(int layerIndex) => 1f;
+		public void SetLayerName(int layerIndex, string name) { }
+		public string GetLayerName(int layerIndex) => "";
+		public void SetIKPosition(AvatarIKGoal goal, Vector3 goalPosition) { }
+		public void SetIKRotation(AvatarIKGoal goal, Quaternion goalRotation) { }
+		public void SetIKPositionWeight(AvatarIKGoal goal, float value) { }
+		public void SetIKRotationWeight(AvatarIKGoal goal, float value) { }
+		public void SetLookAtPosition(Vector3 lookAtPosition) { }
+		public void SetLookAtWeight(float weight) { }
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Components/AudioListener.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	public class AudioListener : Behaviour
+	{
+		public static bool pause { get; set; }
+		public static float volume { get; set; } = 1f;
+		public AudioVelocityUpdateMode velocityUpdateMode { get; set; } = AudioVelocityUpdateMode.Auto;
+
+		public static void GetOutputData(float[] samples, int channel) { }
+		public static void GetSpectrumData(float[] samples, int channel, FFTWindow window) { }
+
+		public override void Init()
+		{
+			Godot.AudioListener3D listener = new Godot.AudioListener3D();
+			if (gameObject != null)
+			{
+				gameObject.godot.AddChild(listener);
+			}
+		}
 	}
 }
 )UNITYSRC" },
@@ -2644,6 +3561,314 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Components/Collider2D.cs)UNITYPATH", R"UNITYSRC(using System.Collections.Generic;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Base wrapper for 2D physics colliders. The importer approximates Unity
+	/// colliders with Godot collision shapes; scripts can inspect and tweak the
+	/// common Unity fields through this component.
+	/// </summary>
+	public class Collider2D : Component
+	{
+		public bool isTrigger { get; set; } = false;
+		public bool usedByEffector { get; set; } = false;
+		public bool usedByComposite { get; set; } = false;
+		public Vector2 offset { get; set; } = Vector2.zero;
+		public PhysicsMaterial2D? sharedMaterial { get; set; }
+		public float density { get; set; } = 1f;
+		public Rigidbody2D? attachedRigidbody => gameObject?.GetComponent<Rigidbody2D>();
+		public Rigidbody2D? attachedRigidBody => attachedRigidbody;
+
+		public Bounds bounds
+		{
+			get
+			{
+				Vector3 pos = transform.position;
+				return new Bounds(pos, Vector3.one);
+			}
+		}
+
+		public Vector2 ClosestPoint(Vector2 position) => new Vector2(transform.position.x, transform.position.y);
+		public bool IsTouching(Collider2D collider) => false;
+		public bool IsTouchingLayers(int layerMask = -1) => false;
+		public bool OverlapPoint(Vector2 point) => false;
+		public bool Cast(Vector2 direction, RaycastHit2D[] results, float distance = Mathf.Infinity, bool ignoreSiblingColliders = true) => false;
+	}
+
+	public class BoxCollider2D : Collider2D
+	{
+		public Vector2 size { get; set; } = Vector2.one;
+		public float edgeRadius { get; set; } = 0f;
+		public bool autoTiling { get; set; } = false;
+	}
+
+	public class CircleCollider2D : Collider2D
+	{
+		public float radius { get; set; } = 0.5f;
+	}
+
+	public class CapsuleCollider2D : Collider2D
+	{
+		public Vector2 size { get; set; } = new Vector2(0.5f, 1f);
+		public CapsuleDirection2D direction { get; set; } = CapsuleDirection2D.Vertical;
+	}
+
+	public class PolygonCollider2D : Collider2D
+	{
+		public int pathCount { get; set; } = 1;
+		public Vector2[] points { get; set; } = new Vector2[0];
+		private readonly List<Vector2[]> _paths = new List<Vector2[]>();
+
+		public Vector2[] GetPath(int index)
+		{
+			return index >= 0 && index < _paths.Count ? _paths[index] : points;
+		}
+
+		public void SetPath(int index, Vector2[] path)
+		{
+			if (index < 0)
+			{
+				return;
+			}
+			while (_paths.Count <= index)
+			{
+				_paths.Add(new Vector2[0]);
+			}
+			_paths[index] = path ?? new Vector2[0];
+			pathCount = _paths.Count;
+		}
+	}
+
+	public class EdgeCollider2D : Collider2D
+	{
+		public Vector2[] points { get; set; } = new Vector2[0];
+		public int edgeCount => points != null ? points.Length : 0;
+		public float edgeRadius { get; set; } = 0f;
+
+		public void SetPoints(Vector2[] points)
+		{
+			this.points = points ?? new Vector2[0];
+		}
+	}
+
+	public class CompositeCollider2D : Collider2D
+	{
+		public CompositeCollider2D.GeometryType geometryType { get; set; } = CompositeCollider2D.GeometryType.Outlines;
+		public CompositeCollider2D.GenerationType generationType { get; set; } = CompositeCollider2D.GenerationType.Synchronous;
+
+		public enum GeometryType
+		{
+			Outlines = 0,
+			Polygons = 1
+		}
+
+		public enum GenerationType
+		{
+			Synchronous = 0,
+			Manual = 1
+		}
+
+		public void GenerateGeometry() { }
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Components/Collision.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	public struct ContactPoint
+	{
+		public Vector3 point;
+		public Vector3 normal;
+		public float impulse;
+		public float separation;
+		public Collider? thisCollider;
+		public Collider? otherCollider;
+	}
+
+	public struct ContactPoint2D
+	{
+		public Vector2 point;
+		public Vector2 normal;
+		public float impulse;
+		public float separation;
+		public float normalImpulse;
+		public float tangentImpulse;
+		public Collider2D? collider;
+		public Collider2D? otherCollider;
+		public Rigidbody2D? rigidbody;
+		public Rigidbody2D? otherRigidbody;
+	}
+
+	public class Collision
+	{
+		public GameObject? gameObject { get; set; }
+		public Transform? transform => gameObject?.transform;
+		public Collider? collider { get; set; }
+		public int contactCount => 0;
+		public ContactPoint[] contacts => Array.Empty<ContactPoint>();
+		public Vector3 relativeVelocity { get; set; } = Vector3.zero;
+		public ContactPoint GetContact(int index) => default;
+		public int GetContacts(ContactPoint[] contacts) => 0;
+	}
+
+	public class Collision2D
+	{
+		public GameObject? gameObject { get; set; }
+		public Transform? transform => gameObject?.transform;
+		public Collider2D? collider { get; set; }
+		public Collider2D? otherCollider { get; set; }
+		public Rigidbody2D? rigidbody { get; set; }
+		public Rigidbody2D? otherRigidbody { get; set; }
+		public int contactCount => 0;
+		public ContactPoint2D[] contacts => Array.Empty<ContactPoint2D>();
+		public Vector2 relativeVelocity { get; set; } = Vector2.zero;
+		public float relativeSpeed => relativeVelocity.magnitude;
+		public bool enabled { get; set; } = true;
+		public ContactPoint2D GetContact(int index) => default;
+		public int GetContacts(ContactPoint2D[] contacts) => 0;
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Components/Light.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	public enum LightType
+	{
+		Spot = 0,
+		Directional = 1,
+		Point = 2,
+		Area = 3,
+		Rectangle = 3,
+		Disc = 4,
+		Pyramid = 5,
+		Box = 6
+	}
+
+	public enum LightShadows
+	{
+		None = 0,
+		Hard = 1,
+		Soft = 2
+	}
+
+	public enum LightShadowResolution
+	{
+		FromQualitySettings = -1,
+		Low = 0,
+		Medium = 1,
+		High = 2,
+		VeryHigh = 3
+	}
+
+	public enum LightRenderMode
+	{
+		Auto = 0,
+		ForcePixel = 1,
+		ForceVertex = 2
+	}
+
+	public class Light : Behaviour
+	{
+		private Color _color = Color.white;
+		private float _intensity = 1f;
+		private float _range = 10f;
+		private float _spotAngle = 30f;
+		private float _innerSpotAngle = 21.8f;
+		private LightType _type = LightType.Point;
+		private LightShadows _shadows = LightShadows.None;
+		private float _shadowStrength = 1f;
+		private float _shadowBias = 0.05f;
+		private float _shadowNormalBias = 0.4f;
+		private float _shadowNearPlane = 0.2f;
+		private int _cullingMask = ~0;
+		private float _bounceIntensity = 1f;
+		private bool _useColorTemperature = false;
+		private float _colorTemperature = 6570f;
+		private int _renderingLayerMask = 1;
+
+		private Godot.Light3D? GodotLight => gameObject?.godot?.GetNodeOrNull<Godot.Light3D>("Light");
+
+		public Color color
+		{
+			get => _color;
+			set { _color = value; if (GodotLight != null) GodotLight.LightColor = value.toGodot(); }
+		}
+
+		public float intensity
+		{
+			get => _intensity;
+			set { _intensity = value; if (GodotLight != null) GodotLight.LightEnergy = value; }
+		}
+
+		public float range
+		{
+			get => _range;
+			set
+			{
+				_range = value;
+				if (GodotLight is OmniLight3D omni)
+				{
+					omni.OmniRange = value;
+				}
+				else if (GodotLight is SpotLight3D spot)
+				{
+					spot.SpotRange = value;
+				}
+			}
+		}
+
+		public float spotAngle
+		{
+			get => _spotAngle;
+			set { _spotAngle = value; if (GodotLight is SpotLight3D spot) spot.SpotAngle = value; }
+		}
+
+		public float innerSpotAngle
+		{
+			get => _innerSpotAngle;
+			set => _innerSpotAngle = value;
+		}
+
+		public LightType type
+		{
+			get => _type;
+			set => _type = value;
+		}
+
+		public LightShadows shadows
+		{
+			get => _shadows;
+			set
+			{
+				_shadows = value;
+				if (GodotLight != null)
+				{
+					GodotLight.ShadowEnabled = value != LightShadows.None;
+				}
+			}
+		}
+
+		public float shadowStrength { get => _shadowStrength; set => _shadowStrength = value; }
+		public float shadowBias { get => _shadowBias; set { _shadowBias = value; if (GodotLight != null) GodotLight.ShadowBias = value; } }
+		public float shadowNormalBias { get => _shadowNormalBias; set { _shadowNormalBias = value; if (GodotLight != null) GodotLight.ShadowNormalBias = value; } }
+		public float shadowNearPlane { get => _shadowNearPlane; set => _shadowNearPlane = value; }
+		public int cullingMask { get => _cullingMask; set => _cullingMask = value; }
+		public float bounceIntensity { get => _bounceIntensity; set => _bounceIntensity = value; }
+		public bool useColorTemperature { get => _useColorTemperature; set => _useColorTemperature = value; }
+		public float colorTemperature { get => _colorTemperature; set => _colorTemperature = value; }
+		public int renderingLayerMask { get => _renderingLayerMask; set => _renderingLayerMask = value; }
+		public LightShadowResolution shadowResolution { get; set; } = LightShadowResolution.FromQualitySettings;
+		public LightRenderMode renderMode { get; set; } = LightRenderMode.Auto;
+		public float shadowRadius { get; set; } = 1f;
+		public Vector2 areaSize { get; set; } = new Vector2(1f, 1f);
+		public Texture? cookie { get; set; }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Components/MeshCollider.cs)UNITYPATH", R"UNITYSRC(using System;
 namespace UnityEngine
 {
@@ -2728,7 +3953,7 @@ namespace UnityEngine
 			set => godotMeshInstance3D.Visible = value;
 		}
 
-		public bool shadowCastingMode { get; set; } = true;
+		public UnityEngine.Rendering.ShadowCastingMode shadowCastingMode { get; set; } = UnityEngine.Rendering.ShadowCastingMode.On;
 		public bool receiveShadows { get; set; } = true;
 
 		public override void Init()
@@ -2745,6 +3970,138 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Components/RectTransform.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	public class RectTransform : Transform
+	{
+		public enum Axis
+		{
+			Horizontal = 0,
+			Vertical = 1
+		}
+
+		public enum Edge
+		{
+			Left = 0,
+			Right = 1,
+			Top = 2,
+			Bottom = 3
+		}
+
+		public Vector2 anchorMin { get; set; } = new Vector2(0.5f, 0.5f);
+		public Vector2 anchorMax { get; set; } = new Vector2(0.5f, 0.5f);
+		public Vector2 anchoredPosition { get; set; } = Vector2.zero;
+		public Vector3 anchoredPosition3D
+		{
+			get => new Vector3(anchoredPosition.x, anchoredPosition.y, 0f);
+			set => anchoredPosition = new Vector2(value.x, value.y);
+		}
+		public Vector2 sizeDelta { get; set; } = new Vector2(100f, 100f);
+		public Vector2 pivot { get; set; } = new Vector2(0.5f, 0.5f);
+
+		public Vector2 offsetMin
+		{
+			get => anchoredPosition - Vector2.Scale(sizeDelta, pivot);
+			set
+			{
+				Vector2 delta = value - offsetMin;
+				sizeDelta -= delta;
+				anchoredPosition += Vector2.Scale(delta, Vector2.one - pivot);
+			}
+		}
+
+		public Vector2 offsetMax
+		{
+			get => offsetMin + sizeDelta;
+			set
+			{
+				Vector2 delta = value - offsetMax;
+				sizeDelta += delta;
+				anchoredPosition += Vector2.Scale(delta, pivot);
+			}
+		}
+
+		public Rect rect => new Rect(0f, 0f, sizeDelta.x, sizeDelta.y);
+
+		public void SetSizeWithCurrentAnchors(Axis axis, float size)
+		{
+			if (axis == Axis.Horizontal)
+			{
+				sizeDelta = new Vector2(size, sizeDelta.y);
+			}
+			else
+			{
+				sizeDelta = new Vector2(sizeDelta.x, size);
+			}
+		}
+
+		public void SetInsetAndSizeFromParentEdge(Edge edge, float inset, float size)
+		{
+			switch (edge)
+			{
+				case Edge.Left:
+					anchorMin = new Vector2(0f, anchorMin.y);
+					anchorMax = new Vector2(0f, anchorMax.y);
+					pivot = new Vector2(0f, pivot.y);
+					anchoredPosition = new Vector2(inset + size * pivot.x, anchoredPosition.y);
+					sizeDelta = new Vector2(size, sizeDelta.y);
+					break;
+				case Edge.Right:
+					anchorMin = new Vector2(1f, anchorMin.y);
+					anchorMax = new Vector2(1f, anchorMax.y);
+					pivot = new Vector2(1f, pivot.y);
+					anchoredPosition = new Vector2(-inset - size * (1f - pivot.x), anchoredPosition.y);
+					sizeDelta = new Vector2(size, sizeDelta.y);
+					break;
+				case Edge.Top:
+					anchorMin = new Vector2(anchorMin.x, 1f);
+					anchorMax = new Vector2(anchorMax.x, 1f);
+					pivot = new Vector2(pivot.x, 1f);
+					anchoredPosition = new Vector2(anchoredPosition.x, -inset - size * (1f - pivot.y));
+					sizeDelta = new Vector2(sizeDelta.x, size);
+					break;
+				case Edge.Bottom:
+					anchorMin = new Vector2(anchorMin.x, 0f);
+					anchorMax = new Vector2(anchorMax.x, 0f);
+					pivot = new Vector2(pivot.x, 0f);
+					anchoredPosition = new Vector2(anchoredPosition.x, inset + size * pivot.y);
+					sizeDelta = new Vector2(sizeDelta.x, size);
+					break;
+			}
+		}
+
+		public void GetWorldCorners(Vector3[] fourCornersArray)
+		{
+			if (fourCornersArray == null || fourCornersArray.Length < 4)
+			{
+				return;
+			}
+			Vector3 center = position;
+			fourCornersArray[0] = center;
+			fourCornersArray[1] = center;
+			fourCornersArray[2] = center;
+			fourCornersArray[3] = center;
+		}
+
+		public void GetLocalCorners(Vector3[] fourCornersArray)
+		{
+			if (fourCornersArray == null || fourCornersArray.Length < 4)
+			{
+				return;
+			}
+			Vector3 center = localPosition;
+			fourCornersArray[0] = center;
+			fourCornersArray[1] = center;
+			fourCornersArray[2] = center;
+			fourCornersArray[3] = center;
+		}
+
+		public void ForceUpdateRectTransforms() { }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Components/Renderer.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
 {
 	public class Renderer : Component
@@ -2755,6 +4112,10 @@ namespace UnityEngine
 		public Material[]? sharedMaterials { get; set; }
 		public bool enabled { get; set; } = true;
 		public bool receiveShadows { get; set; } = true;
+		public UnityEngine.Rendering.ShadowCastingMode shadowCastingMode { get; set; } = UnityEngine.Rendering.ShadowCastingMode.On;
+		public UnityEngine.Rendering.ReflectionProbeUsage reflectionProbeUsage { get; set; } = UnityEngine.Rendering.ReflectionProbeUsage.BlendProbes;
+		public UnityEngine.Rendering.LightProbeUsage lightProbeUsage { get; set; } = UnityEngine.Rendering.LightProbeUsage.BlendProbes;
+		public bool allowOcclusionWhenDynamic { get; set; } = true;
 		public Bounds bounds => new Bounds(gameObject.transform.position, Vector3.one);
 	}
 })UNITYSRC" },
@@ -2789,6 +4150,24 @@ namespace UnityEngine
 					GodotBody.LinearVelocity = Transform.ToGodotDirection(value);
 				}
 			}
+		}
+
+		public Vector3 linearVelocity
+		{
+			get => velocity;
+			set => velocity = value;
+		}
+
+		public float linearDamping
+		{
+			get => drag;
+			set => drag = value;
+		}
+
+		public float angularDamping
+		{
+			get => angularDrag;
+			set => angularDrag = value;
 		}
 
 		public Vector3 angularVelocity
@@ -2926,6 +4305,11 @@ namespace UnityEngine
 			AddForce(rotation * force, mode);
 		}
 
+		public void AddRelativeForce(float x, float y, float z, ForceMode mode = ForceMode.Force)
+		{
+			AddRelativeForce(new Vector3(x, y, z), mode);
+		}
+
 		public void AddForce(float x, float y, float z, ForceMode mode = ForceMode.Force)
 		{
 			AddForce(new Vector3(x, y, z), mode);
@@ -2985,6 +4369,415 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Components/Rigidbody2D.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// 2D physics body. Wraps a Godot RigidBody2D when the importer created one
+	/// and otherwise keeps a lightweight velocity-based simulation state so
+	/// scripts that use Rigidbody2D compile and run without throwing.
+	/// </summary>
+	public class Rigidbody2D : Component
+	{
+		private Vector2 _velocity = Vector2.zero;
+		private float _angularVelocity = 0f;
+		private float _mass = 1f;
+		private float _gravityScale = 1f;
+		private bool _isKinematic = false;
+		private bool _simulated = true;
+
+		private Godot.RigidBody2D? GodotBody => gameObject?.godot.GetNodeOrNull<Godot.RigidBody2D>("Rigidbody2D");
+
+		public Vector2 velocity
+		{
+			get => GodotBody != null ? new Vector2(GodotBody.LinearVelocity.X, GodotBody.LinearVelocity.Y) : _velocity;
+			set
+			{
+				_velocity = value;
+				if (GodotBody != null)
+				{
+					GodotBody.LinearVelocity = new Godot.Vector2(value.x, value.y);
+				}
+			}
+		}
+
+		// Unity 6 renamed velocity to linearVelocity.
+		public Vector2 linearVelocity
+		{
+			get => velocity;
+			set => velocity = value;
+		}
+
+		public float angularVelocity
+		{
+			get => GodotBody != null ? GodotBody.AngularVelocity : _angularVelocity;
+			set
+			{
+				_angularVelocity = value;
+				if (GodotBody != null)
+				{
+					GodotBody.AngularVelocity = value;
+				}
+			}
+		}
+
+		public float mass
+		{
+			get => GodotBody != null ? GodotBody.Mass : _mass;
+			set
+			{
+				_mass = value;
+				if (GodotBody != null)
+				{
+					GodotBody.Mass = value;
+				}
+			}
+		}
+
+		public float gravityScale
+		{
+			get => GodotBody != null ? GodotBody.GravityScale : _gravityScale;
+			set
+			{
+				_gravityScale = value;
+				if (GodotBody != null)
+				{
+					GodotBody.GravityScale = value;
+				}
+			}
+		}
+
+		public float drag { get; set; } = 0f;
+		public float linearDamping
+		{
+			get => drag;
+			set => drag = value;
+		}
+		public float angularDrag { get; set; } = 0.05f;
+		public float angularDamping
+		{
+			get => angularDrag;
+			set => angularDrag = value;
+		}
+
+		public bool isKinematic
+		{
+			get => _isKinematic;
+			set
+			{
+				_isKinematic = value;
+				if (GodotBody != null)
+				{
+					GodotBody.Freeze = value;
+				}
+			}
+		}
+
+		public bool simulated
+		{
+			get => _simulated;
+			set
+			{
+				_simulated = value;
+				if (GodotBody != null)
+				{
+					GodotBody.Freeze = !value;
+				}
+			}
+		}
+
+		public RigidbodyType2D bodyType { get; set; } = RigidbodyType2D.Dynamic;
+		public RigidbodyConstraints2D constraints { get; set; } = RigidbodyConstraints2D.None;
+		public RigidbodyInterpolation2D interpolation { get; set; } = RigidbodyInterpolation2D.None;
+		public RigidbodySleepMode2D sleepMode { get; set; } = RigidbodySleepMode2D.StartAwake;
+		public CollisionDetectionMode2D collisionDetectionMode { get; set; } = CollisionDetectionMode2D.Discrete;
+		public bool freezeRotation { get; set; } = false;
+		public bool freezePositionX { get; set; } = false;
+		public bool freezePositionY { get; set; } = false;
+		public bool useAutoMass { get; set; } = false;
+		public float linearDamping2D { get => drag; set => drag = value; }
+		public PhysicsMaterial2D? sharedMaterial { get; set; }
+
+		public Vector2 position
+		{
+			get => new Vector2(transform.position.x, transform.position.y);
+			set => transform.position = new Vector3(value.x, value.y, transform.position.z);
+		}
+
+		public float rotation
+		{
+			get => transform.eulerAngles.z;
+			set => transform.rotation = Quaternion.Euler(0f, 0f, value);
+		}
+
+		public Vector2 worldCenterOfMass => position;
+		public Vector2 centerOfMass { get; set; } = Vector2.zero;
+
+		private Vector2 ForceScale(ForceMode2D mode)
+		{
+			return mode == ForceMode2D.Impulse
+				? Vector2.one * (1f / Mathf.Max(mass, 0.0001f))
+				: Vector2.one * (Time.fixedDeltaTime / Mathf.Max(mass, 0.0001f));
+		}
+
+		public void AddForce(Vector2 force, ForceMode2D mode = ForceMode2D.Force)
+		{
+			velocity = velocity + force * ForceScale(mode);
+		}
+
+		public void AddForce(float x, float y, ForceMode2D mode = ForceMode2D.Force)
+		{
+			AddForce(new Vector2(x, y), mode);
+		}
+
+		public void AddRelativeForce(Vector2 force, ForceMode2D mode = ForceMode2D.Force)
+		{
+			AddForce(rotation * force, mode);
+		}
+
+		public void AddForceAtPosition(Vector2 force, Vector2 position, ForceMode2D mode = ForceMode2D.Force)
+		{
+			Vector2 offset = position - this.position;
+			angularVelocity += (offset.x * force.y - offset.y * force.x) * ForceScale(mode).x;
+			AddForce(force, mode);
+		}
+
+		public void AddTorque(float torque, ForceMode2D mode = ForceMode2D.Force)
+		{
+			angularVelocity += torque * (mode == ForceMode2D.Impulse ? 1f : Time.fixedDeltaTime);
+		}
+
+		public void MovePosition(Vector2 position)
+		{
+			this.position = position;
+		}
+
+		public void MoveRotation(float angle)
+		{
+			rotation = angle;
+		}
+
+		public void Sleep() { }
+		public void WakeUp() { }
+		public bool IsSleeping() => false;
+		public bool IsAwake() => true;
+
+		public override void Init()
+		{
+			if (GodotBody != null)
+			{
+				GodotBody.Mass = _mass;
+				GodotBody.GravityScale = _gravityScale;
+				GodotBody.Freeze = _isKinematic || !_simulated;
+				GodotBody.LinearVelocity = new Godot.Vector2(_velocity.x, _velocity.y);
+				GodotBody.AngularVelocity = _angularVelocity;
+			}
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Components/SpriteRenderer.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Renders a 2D sprite. The importer represents Unity sprites as a child
+	/// Sprite3D; this wrapper mirrors flip/color changes onto that node when
+	/// present and otherwise stores the state on the component.
+	/// </summary>
+	public class SpriteRenderer : Renderer
+	{
+		private Sprite? _sprite;
+		private Color _color = Color.white;
+		private bool _flipX = false;
+		private bool _flipY = false;
+		private int _sortingOrder = 0;
+		private string _sortingLayerName = "Default";
+		private int _sortingLayerID = 0;
+		private SpriteDrawMode _drawMode = SpriteDrawMode.Simple;
+		private Vector2 _size = Vector2.one;
+		private SpriteTileMode _tileMode = SpriteTileMode.Continuous;
+		private SpriteMaskInteraction _maskInteraction = SpriteMaskInteraction.None;
+		private bool _visible = true;
+
+		private Godot.Sprite3D? GodotSprite
+		{
+			get
+			{
+				Node? node = gameObject?.godot;
+				if (node == null)
+				{
+					return null;
+				}
+				if (node.GetChildCount() > 0)
+				{
+					foreach (Node child in node.GetChildren())
+					{
+						if (child is Godot.Sprite3D sprite)
+						{
+							return sprite;
+						}
+					}
+				}
+				return null;
+			}
+		}
+
+		public Sprite? sprite
+		{
+			get => _sprite;
+			set
+			{
+				_sprite = value;
+				Godot.Sprite3D? spriteNode = GodotSprite;
+				if (spriteNode != null)
+				{
+					Godot.Texture2D? texture = value?.texture?.godot;
+					if (texture != null)
+					{
+						spriteNode.Texture = texture;
+					}
+				}
+			}
+		}
+
+		public Color color
+		{
+			get => _color;
+			set
+			{
+				_color = value;
+				GodotSprite?.SetModulate(new Godot.Color(value.r, value.g, value.b, value.a));
+			}
+		}
+
+		public bool flipX
+		{
+			get => _flipX;
+			set
+			{
+				_flipX = value;
+				Godot.Sprite3D? spriteNode = GodotSprite;
+				if (spriteNode != null)
+				{
+					spriteNode.FlipH = value;
+				}
+			}
+		}
+
+		public bool flipY
+		{
+			get => _flipY;
+			set
+			{
+				_flipY = value;
+				Godot.Sprite3D? spriteNode = GodotSprite;
+				if (spriteNode != null)
+				{
+					spriteNode.FlipV = value;
+				}
+			}
+		}
+
+		public bool enabled
+		{
+			get => _visible;
+			set
+			{
+				_visible = value;
+				Godot.Sprite3D? spriteNode = GodotSprite;
+				if (spriteNode != null)
+				{
+					spriteNode.Visible = value;
+				}
+			}
+		}
+
+		public int sortingOrder
+		{
+			get => _sortingOrder;
+			set
+			{
+				_sortingOrder = value;
+				Godot.Sprite3D? spriteNode = GodotSprite;
+				if (spriteNode != null)
+				{
+					spriteNode.RenderPriority = value;
+				}
+			}
+		}
+
+		public string sortingLayerName
+		{
+			get => _sortingLayerName;
+			set => _sortingLayerName = value ?? "";
+		}
+
+		public int sortingLayerID
+		{
+			get => _sortingLayerID;
+			set => _sortingLayerID = value;
+		}
+
+		public SpriteDrawMode drawMode
+		{
+			get => _drawMode;
+			set => _drawMode = value;
+		}
+
+		public Vector2 size
+		{
+			get => _size;
+			set => _size = value;
+		}
+
+		public SpriteTileMode tileMode
+		{
+			get => _tileMode;
+			set => _tileMode = value;
+		}
+
+		public SpriteMaskInteraction maskInteraction
+		{
+			get => _maskInteraction;
+			set => _maskInteraction = value;
+		}
+
+		public bool isVisible => _visible && gameObject != null;
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Components/TextMesh.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public enum TextAlignment
+	{
+		Left = 0,
+		Center = 1,
+		Right = 2
+	}
+
+	/// <summary>
+	/// Legacy 3D text mesh component. Provides the common API surface and keeps
+	/// its state so converted scripts can create and configure it safely.
+	/// </summary>
+	public class TextMesh : Component
+	{
+		public string text { get; set; } = "";
+		public Font? font { get; set; }
+		public int fontSize { get; set; } = 0;
+		public FontStyle fontStyle { get; set; } = FontStyle.Normal;
+		public TextAnchor anchor { get; set; } = TextAnchor.UpperLeft;
+		public TextAlignment alignment { get; set; } = TextAlignment.Left;
+		public float characterSize { get; set; } = 1f;
+		public float lineSpacing { get; set; } = 1f;
+		public float tabSize { get; set; } = 4f;
+		public bool richText { get; set; } = false;
+		public Color color { get; set; } = Color.white;
+		public float offsetZ { get; set; } = 0f;
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Data/AnimationCurve.cs)UNITYPATH", R"UNITYSRC(using System;
 using System.Collections.Generic;
 
@@ -2998,6 +4791,9 @@ namespace UnityEngine
 	public class AnimationCurve
 	{
 		private readonly List<Keyframe> _keys = new();
+
+		public WrapMode preWrapMode { get; set; } = WrapMode.Default;
+		public WrapMode postWrapMode { get; set; } = WrapMode.Default;
 
 		public AnimationCurve() { }
 
@@ -3603,6 +5399,16 @@ namespace UnityEngine
 		//
 		// Methods
 		//
+		public Color32 Tint (float tint)
+		{
+			return new Color32 ((byte)Mathf.Clamp ((float)r * tint, 0f, 255f), (byte)Mathf.Clamp ((float)g * tint, 0f, 255f), (byte)Mathf.Clamp ((float)b * tint, 0f, 255f), a);
+		}
+
+		public Color32 Tint (Color32 tint)
+		{
+			return new Color32 ((byte)((float)r * tint.r / 255f), (byte)((float)g * tint.g / 255f), (byte)((float)b * tint.b / 255f), (byte)((float)a * tint.a / 255f));
+		}
+
 		public override string ToString ()
 		{
 			return UnityString.Format ("RGBA({0}, {1}, {2}, {3})", new object[] {
@@ -3791,6 +5597,45 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Data/MaterialPropertyBlock.cs)UNITYPATH", R"UNITYSRC(using System.Collections.Generic;
+
+namespace UnityEngine
+{
+	public enum CubemapFace
+	{
+		Unknown = -1,
+		PositiveX = 0,
+		NegativeX = 1,
+		PositiveY = 2,
+		NegativeY = 3,
+		PositiveZ = 4,
+		NegativeZ = 5
+	}
+
+	public class MaterialPropertyBlock
+	{
+		private readonly Dictionary<string, object?> _values = new();
+
+		public bool isEmpty => _values.Count == 0;
+
+		public void Clear() => _values.Clear();
+		public void SetFloat(string name, float value) => _values[name] = value;
+		public void SetFloat(int nameID, float value) => _values[nameID.ToString()] = value;
+		public void SetInt(string name, int value) => _values[name] = value;
+		public void SetInt(int nameID, int value) => _values[nameID.ToString()] = value;
+		public void SetColor(string name, Color value) => _values[name] = value;
+		public void SetColor(int nameID, Color value) => _values[nameID.ToString()] = value;
+		public void SetVector(string name, Vector4 value) => _values[name] = value;
+		public void SetVector(int nameID, Vector4 value) => _values[nameID.ToString()] = value;
+		public void SetTexture(string name, Texture? value) => _values[name] = value;
+		public void SetTexture(int nameID, Texture? value) => _values[nameID.ToString()] = value;
+		public float GetFloat(string name) => _values.TryGetValue(name, out object? value) && value is float f ? f : 0f;
+		public Color GetColor(string name) => _values.TryGetValue(name, out object? value) && value is Color c ? c : Color.white;
+		public Vector4 GetVector(string name) => _values.TryGetValue(name, out object? value) && value is Vector4 v ? v : Vector4.zero;
+		public Texture? GetTexture(string name) => _values.TryGetValue(name, out object? value) ? value as Texture : null;
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Data/Matrix4x4.cs)UNITYPATH", R"UNITYSRC(using System;
 
 namespace UnityEngine
@@ -3849,6 +5694,17 @@ namespace UnityEngine
 				m00 * vector.x + m01 * vector.y + m02 * vector.z,
 				m10 * vector.x + m11 * vector.y + m12 * vector.z,
 				m20 * vector.x + m21 * vector.y + m22 * vector.z);
+
+		public Vector3 MultiplyPoint3x4(Vector3 point)
+			=> new Vector3(
+				m00 * point.x + m01 * point.y + m02 * point.z + m03,
+				m10 * point.x + m11 * point.y + m12 * point.z + m13,
+				m20 * point.x + m21 * point.y + m22 * point.z + m23);
+
+		public void SetTRS(Vector3 pos, Quaternion q, Vector3 s)
+		{
+			this = TRS(pos, q, s);
+		}
 
 		public static Matrix4x4 TRS(Vector3 pos, Quaternion rot, Vector3 scale)
 		{
@@ -4087,6 +5943,12 @@ if (s < kEpsilon) axis = new Vector3(1, 0, 0);
 else axis = new Vector3(q.x / s, q.y / s, q.z / s);
 }
 
+public bool Compare(Quaternion other, float precision = 0.0001f)
+{
+float tolerance = precision > 0f ? 1f / precision : 0.0001f;
+return Mathf.Abs(Dot(this, other)) > 1f - tolerance;
+}
+
 public override bool Equals(object? other) => other is Quaternion q && this == q;
 public override int GetHashCode() => x.GetHashCode() ^ y.GetHashCode() << 2 ^ z.GetHashCode() >> 2 ^ w.GetHashCode() >> 1;
 public override string ToString() => $"({x:F1}, {y:F1}, {z:F1}, {w:F1})";
@@ -4160,19 +6022,43 @@ namespace UnityEngine
 {
 	public struct RaycastHit
 	{
-		public Vector3 barycentricCoordinate { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Collider collider { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public float distance { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector2 lightmapCoord { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector3 normal { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector3 point { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Rigidbody rigidbody { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector2 textureCoord { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Vector2 textureCoord2 { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public Transform transform { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
-		public int triangleIndex { get { throw new NotImplementedException(); } set { throw new NotImplementedException(); } }
+		public Transform? transform { get; set; }
+		public Vector3 point { get; set; }
+		public Vector3 normal { get; set; }
+		public Vector3 barycentricCoordinate { get; set; }
+		public float distance { get; set; }
+		public int triangleIndex { get; set; }
+		public Vector2 textureCoord { get; set; }
+		public Vector2 textureCoord2 { get; set; }
+		public Vector2 lightmapCoord { get; set; }
+		public Rigidbody? rigidbody { get; set; }
+		public Collider? collider { get; set; }
+		public int faceIndex { get; set; }
+		public Vector2 uv { get; set; }
+		public int colliderInstanceID { get; set; }
 	}
-})UNITYSRC" },
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Data/RaycastHit2D.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public struct RaycastHit2D
+	{
+		public Collider2D? collider { get; set; }
+		public Vector2 point { get; set; }
+		public Vector2 normal { get; set; }
+		public float distance { get; set; }
+		public float fraction { get; set; }
+		public Vector2 centroid { get; set; }
+		public Rigidbody2D? rigidbody { get; set; }
+		public Transform? transform => collider?.transform;
+
+		public static implicit operator bool(RaycastHit2D hit)
+		{
+			return hit.collider != null;
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Data/Rect.cs)UNITYPATH", R"UNITYSRC(using System;
 using UnityEngine.Scripting;
 
@@ -4872,6 +6758,11 @@ namespace UnityEngine
 			return !(lhs == rhs);
 		}
 
+		public static Vector2 operator * (Vector2 a, Vector2 b)
+		{
+			return new Vector2 (a.x * b.x, a.y * b.y);
+		}
+
 		public static Vector2 operator * (Vector2 a, float d)
 		{
 			return new Vector2 (a.x * d, a.y * d);
@@ -4882,15 +6773,15 @@ namespace UnityEngine
 			return new Vector2 (a.x * d, a.y * d);
 		}
 
-		public static Vector2 operator - (Vector2 a, Vector2 b)
+		public static Vector2 operator - (Vector2 a, Vect)UNITYSRC"
+R"UNITYSRC(or2 b)
 		{
 			return new Vector2 (a.x - b.x, a.y - b.y);
 		}
 
 		public static Vector2 operator - (Vector2 a)
 		{
-)UNITYSRC"
-R"UNITYSRC(			return new Vector2 (-a.x, -a.y);
+			return new Vector2 (-a.x, -a.y);
 		}
 
 		public static implicit operator Godot.Vector2 (Vector2 v)
@@ -5393,6 +7284,13 @@ R"UNITYSRC( result);
 		public string ToString (string format)
 		{
 			return string.Format ("({0}, {1}, {2})", vec.X.ToString (format), vec.Y.ToString (format), vec.Z.ToString (format));
+		}
+
+		public bool Compare(Vector3 other, float precision = 0.0001f)
+		{
+			float tolerance = precision > 0f ? 1f / precision : 0.0001f;
+			Vector3 delta = this - other;
+			return delta.sqrMagnitude < tolerance * tolerance;
 		}
 
 		public override string ToString ()
@@ -5991,17 +7889,6 @@ namespace UnityEngine
 	}
 
 	/// <summary>
-	/// Shadow casting mode for renderers.
-	/// </summary>
-	public enum ShadowCastingMode
-	{
-		Off = 0,
-		On = 1,
-		TwoSided = 2,
-		ShadowsOnly = 3
-	}
-
-	/// <summary>
 	/// Describes the hiding state of a renderer.
 	/// </summary>
 	public enum HideFlags
@@ -6066,6 +7953,28 @@ namespace UnityEngine
 		RequireReceiver = 0,
 		DontRequireReceiver = 1
 	}
+
+	public enum WrapMode
+	{
+		Default = 0,
+		Once = 1,
+		Loop = 2,
+		PingPong = 4,
+		ClampForever = 8,
+		Clamp = 1
+	}
+
+	public enum HorizontalWrapMode
+	{
+		Wrap = 0,
+		Overflow = 1
+	}
+
+	public enum VerticalWrapMode
+	{
+		Truncate = 0,
+		Overflow = 1
+	}
 }
 )UNITYSRC" },
 	{ R"UNITYPATH(Enumerations/FilterMode.cs)UNITYPATH", R"UNITYSRC(using System;
@@ -6089,6 +7998,74 @@ namespace UnityEngine
 		BoldAndItalic
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Enumerations/GraphicsFormat.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public enum GraphicsFormat
+	{
+		None = 0,
+		R8_UNorm = 1,
+		R8_SNorm = 2,
+		R8_UInt = 3,
+		R8_SInt = 4,
+		R8_SRGB = 5,
+		R8G8_UNorm = 6,
+		R8G8_SNorm = 7,
+		R8G8_UInt = 8,
+		R8G8_SInt = 9,
+		R8G8_SRGB = 10,
+		R8G8B8_UNorm = 11,
+		R8G8B8_SRGB = 12,
+		R8G8B8A8_UNorm = 13,
+		R8G8B8A8_SNorm = 14,
+		R8G8B8A8_UInt = 15,
+		R8G8B8A8_SInt = 16,
+		R8G8B8A8_SRGB = 17,
+		R16_UNorm = 18,
+		R16_SNorm = 19,
+		R16_UInt = 20,
+		R16_SInt = 21,
+		R16_SFloat = 22,
+		R16G16_UNorm = 23,
+		R16G16_SNorm = 24,
+		R16G16_UInt = 25,
+		R16G16_SInt = 26,
+		R16G16_SFloat = 27,
+		R16G16B16_UNorm = 28,
+		R16G16B16_SNorm = 29,
+		R16G16B16_UInt = 30,
+		R16G16B16_SInt = 31,
+		R16G16B16_SFloat = 32,
+		R16G16B16A16_UNorm = 33,
+		R16G16B16A16_SNorm = 34,
+		R16G16B16A16_UInt = 35,
+		R16G16B16A16_SInt = 36,
+		R16G16B16A16_SFloat = 37,
+		R32_UInt = 38,
+		R32_SInt = 39,
+		R32_SFloat = 40,
+		R32G32_UInt = 41,
+		R32G32_SInt = 42,
+		R32G32_SFloat = 43,
+		R32G32B32_UInt = 44,
+		R32G32B32_SInt = 45,
+		R32G32B32_SFloat = 46,
+		R32G32B32A32_UInt = 47,
+		R32G32B32A32_SInt = 48,
+		R32G32B32A32_SFloat = 49,
+		RGBA32_SRGB = R8G8B8A8_SRGB,
+		RGBA32_UNorm = R8G8B8A8_UNorm,
+		RGB24_SRGB = R8G8B8_SRGB,
+		RGB24_UNorm = R8G8B8_UNorm,
+		Default = 0,
+		D16_UNorm = 50,
+		D24_UNorm_S8_UInt = 51,
+		D32_SFloat = 52,
+		D32_SFloat_S8_UInt = 53,
+		B8G8R8A8_UNorm = 54,
+		B8G8R8A8_SRGB = 55
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Enumerations/KeyCode.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
 {
 	public enum KeyCode
@@ -6428,6 +8405,55 @@ namespace UnityEngine
 		Exception
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Enumerations/Physics2DEnums.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	public enum RigidbodyType2D
+	{
+		Dynamic = 0,
+		Kinematic = 1,
+		Static = 2
+	}
+
+	public enum RigidbodyInterpolation2D
+	{
+		None = 0,
+		Interpolate = 1,
+		Extrapolate = 2
+	}
+
+	public enum RigidbodySleepMode2D
+	{
+		NeverSleep = 0,
+		StartAwake = 1,
+		StartAsleep = 2
+	}
+
+	public enum CapsuleDirection2D
+	{
+		Vertical = 0,
+		Horizontal = 1
+	}
+
+	public enum CollisionDetectionMode2D
+	{
+		Discrete = 0,
+		Continuous = 1
+	}
+
+	[Flags]
+	public enum RigidbodyConstraints2D
+	{
+		None = 0,
+		FreezePositionX = 1,
+		FreezePositionY = 2,
+		FreezeRotation = 4,
+		FreezePosition = FreezePositionX | FreezePositionY,
+		FreezeAll = FreezePosition | FreezeRotation
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Enumerations/PhysicsEnums.cs)UNITYPATH", R"UNITYSRC(using System;
 
 namespace UnityEngine
@@ -6461,6 +8487,163 @@ namespace UnityEngine
 		SolidColor = 2,
 		Depth = 3,
 		Nothing = 4
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Enumerations/RectOffset.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	[Serializable]
+	public class RectOffset
+	{
+		public int left;
+		public int right;
+		public int top;
+		public int bottom;
+
+		public RectOffset() { }
+
+		public RectOffset(int left, int right, int top, int bottom)
+		{
+			this.left = left;
+			this.right = right;
+			this.top = top;
+			this.bottom = bottom;
+		}
+
+		public int horizontal => left + right;
+		public int vertical => top + bottom;
+		public RectOffset Add(RectOffset rhs) => new RectOffset(left + rhs.left, right + rhs.right, top + rhs.top, bottom + rhs.bottom);
+		public RectOffset Remove(RectOffset rhs) => new RectOffset(left - rhs.left, right - rhs.right, top - rhs.top, bottom - rhs.bottom);
+		public override string ToString() => $"RectOffset(left={left}, right={right}, top={top}, bottom={bottom})";
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Enumerations/RenderingEnums.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.Rendering
+{
+	public enum ShadowCastingMode
+	{
+		Off = 0,
+		On = 1,
+		TwoSided = 2,
+		ShadowsOnly = 3
+	}
+
+	public enum AmbientMode
+	{
+		Skybox = 0,
+		Trilight = 1,
+		Flat = 3,
+		Custom = 4
+	}
+
+	public enum BlendMode
+	{
+		Zero = 0,
+		One = 1,
+		DstColor = 2,
+		SrcColor = 3,
+		OneMinusDstColor = 4,
+		SrcAlpha = 5,
+		OneMinusSrcColor = 6,
+		DstAlpha = 7,
+		OneMinusDstAlpha = 8,
+		SrcAlphaSaturate = 9,
+		OneMinusSrcAlpha = 10
+	}
+
+	public enum RenderQueue
+	{
+		Background = 1000,
+		Geometry = 2000,
+		AlphaTest = 2450,
+		GeometryLast = 2500,
+		Transparent = 3000,
+		Overlay = 4000
+	}
+
+	public enum CompareFunction
+	{
+		Disabled = 0,
+		Never = 1,
+		Less = 2,
+		Equal = 3,
+		LessEqual = 4,
+		Greater = 5,
+		NotEqual = 6,
+		GreaterEqual = 7,
+		Always = 8
+	}
+
+	public enum CullMode
+	{
+		Off = 0,
+		Front = 1,
+		Back = 2
+	}
+
+	public enum LightProbeUsage
+	{
+		Off = 0,
+		BlendProbes = 1,
+		UseProxyVolume = 2,
+		CustomProvided = 4
+	}
+
+	public enum ReflectionProbeUsage
+	{
+		Off = 0,
+		BlendProbes = 1,
+		BlendProbesAndSkybox = 2,
+		Simple = 3
+	}
+
+	public enum IndexFormat
+	{
+		UInt16 = 0,
+		UInt32 = 1
+	}
+
+	public enum DefaultReflectionMode
+	{
+		Skybox = 0,
+		Custom = 1
+	}
+
+	public enum ReflectionMode
+	{
+		Baked = 0,
+		Realtime = 1
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Enumerations/SpriteEnums.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public enum SpriteDrawMode
+	{
+		Simple = 0,
+		Sliced = 1,
+		Tiled = 2
+	}
+
+	public enum SpriteTileMode
+	{
+		Continuous = 0,
+		Adaptive = 1
+	}
+
+	public enum SpriteMaskInteraction
+	{
+		None = 0,
+		VisibleInsideMask = 1,
+		VisibleOutsideMask = 2
+	}
+
+	public enum SpriteSortPoint
+	{
+		Center = 0,
+		Pivot = 1
 	}
 }
 )UNITYSRC" },
@@ -6598,6 +8781,492 @@ namespace UnityEngine
 		MirrorOnce
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(EventSystems/EventSystems.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+
+namespace UnityEngine.EventSystems
+{
+	public abstract class AbstractEventData
+	{
+		protected bool m_Used;
+		public virtual void Reset() { m_Used = false; }
+		public virtual void Use() { m_Used = true; }
+		public virtual bool used => m_Used;
+	}
+
+	public class BaseEventData : AbstractEventData
+	{
+		public BaseEventData(EventSystem? eventSystem)
+		{
+			currentInputModule = null;
+			selectedObject = null;
+		}
+
+		public BaseInputModule? currentInputModule { get; set; }
+		public GameObject? selectedObject { get; set; }
+	}
+
+	public class PointerEventData : BaseEventData
+	{
+		public enum InputButton
+		{
+			Left = 0,
+			Right = 1,
+			Middle = 2
+		}
+
+		public PointerEventData(EventSystem? eventSystem) : base(eventSystem) { }
+
+		public GameObject? pointerEnter { get; set; }
+		public GameObject? lastPress { get; set; }
+		public GameObject? pointerDrag { get; set; }
+		public GameObject? pointerPress { get; set; }
+		public GameObject? pointerClick { get; set; }
+		public GameObject? rawPointerPress { get; set; }
+		public GameObject? pointerCurrentRaycastObject { get; set; }
+		public RaycastResult pointerCurrentRaycast { get; set; }
+		public RaycastResult pointerPressRaycast { get; set; }
+		public List<GameObject> hovered = new List<GameObject>();
+		public int pointerId { get; set; } = -1;
+		public Vector2 position { get; set; }
+		public Vector2 delta { get; set; }
+		public Vector2 pressPosition { get; set; }
+		public Vector2 scrollDelta { get; set; }
+		public float clickTime { get; set; }
+		public int clickCount { get; set; }
+		public bool eligibleForClick { get; set; }
+		public bool dragging { get; set; }
+		public bool useDragThreshold { get; set; } = true;
+		public InputButton button { get; set; } = InputButton.Left;
+		public Camera? enterEventCamera => null;
+		public Camera? pressEventCamera => null;
+		public bool IsPointerMoving() => false;
+		public bool IsScrolling() => false;
+	}
+
+	public class AxisEventData : BaseEventData
+	{
+		public AxisEventData(EventSystem? eventSystem) : base(eventSystem) { }
+		public Vector2 moveVector { get; set; }
+		public MoveDirection moveDir { get; set; }
+	}
+
+	public enum MoveDirection
+	{
+		Left = 0,
+		Up = 1,
+		Right = 2,
+		Down = 3,
+		None = 4
+	}
+
+	public struct RaycastResult
+	{
+		public GameObject? gameObject;
+		public BaseRaycaster? module;
+		public float distance;
+		public float index;
+		public int depth;
+		public int sortingLayer;
+		public int sortingOrder;
+		public Vector3 worldPosition;
+		public Vector3 worldNormal;
+		public Vector2 screenPosition;
+		public bool isValid => gameObject != null;
+		public void Clear() { gameObject = null; }
+	}
+
+	public abstract partial class UIBehaviour : Component
+	{
+		protected virtual void Awake() { }
+		protected virtual void OnEnable() { }
+		protected virtual void Start() { }
+		protected virtual void OnDisable() { }
+		protected virtual void OnDestroy() { }
+		public virtual bool IsActive() => true;
+		protected virtual void OnRectTransformDimensionsChange() { }
+		protected virtual void OnBeforeTransformParentChanged() { }
+		protected virtual void OnTransformParentChanged() { }
+		protected virtual void OnDidApplyAnimationProperties() { }
+		protected virtual void OnCanvasGroupChanged() { }
+		protected virtual void OnCanvasHierarchyChanged() { }
+		public bool IsDestroyed() => false;
+	}
+
+	public abstract partial class BaseRaycaster : UIBehaviour
+	{
+		public abstract Camera? eventCamera { get; }
+		public virtual int sortOrderPriority => 0;
+		public virtual int renderOrderPriority => 0;
+		public abstract void Raycast(PointerEventData eventData, List<RaycastResult> resultAppendList);
+	}
+
+	public abstract partial class BaseInputModule : UIBehaviour
+	{
+		public EventSystem? eventSystem { get; set; }
+		public abstract void Process();
+		public virtual bool IsPointerOverGameObject(int pointerId) => false;
+		public virtual bool ShouldActivateModule() => true;
+		public virtual void ActivateModule() { }
+		public virtual void DeactivateModule() { }
+		public virtual void UpdateModule() { }
+		public virtual bool IsModuleSupported() => true;
+	}
+
+	public partial class EventSystem : UIBehaviour
+	{
+		private GameObject? _currentSelected;
+
+		public static EventSystem? current { get; set; }
+		public bool sendNavigationEvents { get; set; } = true;
+		public int pixelDragThreshold { get; set; } = 10;
+		public BaseInputModule? currentInputModule { get; set; }
+		public GameObject? firstSelectedGameObject { get; set; }
+		public GameObject? currentSelectedGameObject => _currentSelected;
+		public bool alreadySelecting => false;
+
+		public void SetSelectedGameObject(GameObject? selected)
+		{
+			SetSelectedGameObject(selected, null);
+		}
+
+		public void SetSelectedGameObject(GameObject? selected, BaseEventData? pointer)
+		{
+			_currentSelected = selected;
+		}
+
+		public bool IsPointerOverGameObject() => false;
+		public bool IsPointerOverGameObject(int pointerId) => false;
+
+		public void RaycastAll(PointerEventData eventData, List<RaycastResult> raycastResults)
+		{
+			raycastResults.Clear();
+		}
+
+		public void UpdateModules() { }
+	}
+
+	public static class ExecuteEvents
+	{
+		public delegate void EventFunction<T1>(T1 handler, BaseEventData eventData);
+
+		public static T? ValidateEventData<T>(BaseEventData data) where T : class
+		{
+			return data as T;
+		}
+
+		public static bool Execute<T>(GameObject target, BaseEventData eventData, EventFunction<T> functor) where T : class
+		{
+			return false;
+		}
+
+		public static GameObject? ExecuteHierarchy<T>(GameObject root, BaseEventData eventData, EventFunction<T> callbackFunction) where T : class
+		{
+			return null;
+		}
+
+		public static GameObject? GetEventHandler<T>(GameObject root)
+		{
+			return root;
+		}
+
+		public static bool CanHandleEvent<T>(GameObject go) => false;
+
+		public static EventFunction<IPointerClickHandler> pointerClickHandler = (handler, data) => handler.OnPointerClick((PointerEventData)data);
+		public static EventFunction<IPointerDownHandler> pointerDownHandler = (handler, data) => handler.OnPointerDown((PointerEventData)data);
+		public static EventFunction<IPointerUpHandler> pointerUpHandler = (handler, data) => handler.OnPointerUp((PointerEventData)data);
+		public static EventFunction<IPointerEnterHandler> pointerEnterHandler = (handler, data) => handler.OnPointerEnter((PointerEventData)data);
+		public static EventFunction<IPointerExitHandler> pointerExitHandler = (handler, data) => handler.OnPointerExit((PointerEventData)data);
+		public static EventFunction<IBeginDragHandler> beginDragHandler = (handler, data) => handler.OnBeginDrag((PointerEventData)data);
+		public static EventFunction<IDragHandler> dragHandler = (handler, data) => handler.OnDrag((PointerEventData)data);
+		public static EventFunction<IEndDragHandler> endDragHandler = (handler, data) => handler.OnEndDrag((PointerEventData)data);
+		public static EventFunction<IDropHandler> dropHandler = (handler, data) => handler.OnDrop((PointerEventData)data);
+		public static EventFunction<IScrollHandler> scrollHandler = (handler, data) => handler.OnScroll((PointerEventData)data);
+		public static EventFunction<ISelectHandler> selectHandler = (handler, data) => handler.OnSelect((BaseEventData)data);
+		public static EventFunction<IDeselectHandler> deselectHandler = (handler, data) => handler.OnDeselect((BaseEventData)data);
+		public static EventFunction<ISubmitHandler> submitHandler = (handler, data) => handler.OnSubmit((BaseEventData)data);
+		public static EventFunction<ICancelHandler> cancelHandler = (handler, data) => handler.OnCancel((BaseEventData)data);
+		public static EventFunction<IUpdateSelectedHandler> updateSelectedHandler = (handler, data) => handler.OnUpdateSelected((BaseEventData)data);
+		public static EventFunction<IInitializePotentialDragHandler> initializePotentialDrag = (handler, data) => handler.OnInitializePotentialDrag((PointerEventData)data);
+		public static EventFunction<IMoveHandler> moveHandler = (handler, data) => handler.OnMove((AxisEventData)data))UNITYSRC"
+R"UNITYSRC(;
+	}
+
+	public interface IEventSystemHandler { }
+	public interface IPointerEnterHandler : IEventSystemHandler { void OnPointerEnter(PointerEventData eventData); }
+	public interface IPointerExitHandler : IEventSystemHandler { void OnPointerExit(PointerEventData eventData); }
+	public interface IPointerDownHandler : IEventSystemHandler { void OnPointerDown(PointerEventData eventData); }
+	public interface IPointerUpHandler : IEventSystemHandler { void OnPointerUp(PointerEventData eventData); }
+	public interface IPointerClickHandler : IEventSystemHandler { void OnPointerClick(PointerEventData eventData); }
+	public interface IBeginDragHandler : IEventSystemHandler { void OnBeginDrag(PointerEventData eventData); }
+	public interface IInitializePotentialDragHandler : IEventSystemHandler { void OnInitializePotentialDrag(PointerEventData eventData); }
+	public interface IDragHandler : IEventSystemHandler { void OnDrag(PointerEventData eventData); }
+	public interface IEndDragHandler : IEventSystemHandler { void OnEndDrag(PointerEventData eventData); }
+	public interface IDropHandler : IEventSystemHandler { void OnDrop(PointerEventData eventData); }
+	public interface IScrollHandler : IEventSystemHandler { void OnScroll(PointerEventData eventData); }
+	public interface IUpdateSelectedHandler : IEventSystemHandler { void OnUpdateSelected(BaseEventData eventData); }
+	public interface ISelectHandler : IEventSystemHandler { void OnSelect(BaseEventData eventData); }
+	public interface IDeselectHandler : IEventSystemHandler { void OnDeselect(BaseEventData eventData); }
+	public interface IMoveHandler : IEventSystemHandler { void OnMove(AxisEventData eventData); }
+	public interface ISubmitHandler : IEventSystemHandler { void OnSubmit(BaseEventData eventData); }
+	public interface ICancelHandler : IEventSystemHandler { void OnCancel(BaseEventData eventData); }
+
+	public partial class EventTrigger : Component
+	{
+		[Serializable]
+		public class TriggerEvent : UnityEngine.Events.UnityEvent<BaseEventData> { }
+
+		[Serializable]
+		public class Entry
+		{
+			public EventTriggerType eventID = EventTriggerType.PointerClick;
+			public TriggerEvent callback = new TriggerEvent();
+		}
+
+		public List<Entry> triggers = new List<Entry>();
+
+		public void OnPointerEnter(PointerEventData eventData) { }
+		public void OnPointerExit(PointerEventData eventData) { }
+		public void OnPointerDown(PointerEventData eventData) { }
+		public void OnPointerUp(PointerEventData eventData) { }
+		public void OnPointerClick(PointerEventData eventData) { }
+		public void OnDrag(PointerEventData eventData) { }
+		public void OnDrop(PointerEventData eventData) { }
+		public void OnScroll(PointerEventData eventData) { }
+		public void OnSelect(BaseEventData eventData) { }
+		public void OnDeselect(BaseEventData eventData) { }
+		public void OnSubmit(BaseEventData eventData) { }
+	}
+
+	public enum EventTriggerType
+	{
+		PointerEnter = 0,
+		PointerExit = 1,
+		PointerDown = 2,
+		PointerUp = 3,
+		PointerClick = 4,
+		Drag = 5,
+		Drop = 6,
+		Scroll = 7,
+		UpdateSelected = 8,
+		Select = 9,
+		Deselect = 10,
+		InitializePotentialDrag = 11,
+		BeginDrag = 12,
+		EndDrag = 13,
+		Submit = 14,
+		Cancel = 15
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Events/UnityEvent.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+
+namespace UnityEngine.Events
+{
+	public delegate void UnityAction();
+	public delegate void UnityAction<T0>(T0 arg0);
+	public delegate void UnityAction<T0, T1>(T0 arg0, T1 arg1);
+	public delegate void UnityAction<T0, T1, T2>(T0 arg0, T1 arg1, T2 arg2);
+	public delegate void UnityAction<T0, T1, T2, T3>(T0 arg0, T1 arg1, T2 arg2, T3 arg3);
+
+	public enum UnityEventCallState
+	{
+		Off = 0,
+		EditorAndRuntime = 1,
+		RuntimeOnly = 2
+	}
+
+	[Serializable]
+	public abstract class UnityEventBase
+	{
+		public virtual int GetPersistentEventCount() => 0;
+		public virtual string GetPersistentTarget(int index) => "";
+		public virtual string GetPersistentMethodName(int index) => "";
+		public virtual void SetPersistentListenerState(int index, UnityEventCallState state) { }
+		public virtual void RemoveAllListeners() { }
+		public virtual void SetPersistentListenerState(int index, bool state) { }
+		public virtual int GetPersistentEventCount(bool dummy = false) => 0;
+	}
+
+	[Serializable]
+	public class UnityEvent : UnityEventBase
+	{
+		private readonly List<UnityAction> _listeners = new List<UnityAction>();
+
+		public void AddListener(UnityAction call)
+		{
+			if (call != null)
+			{
+				_listeners.Add(call);
+			}
+		}
+
+		public void RemoveListener(UnityAction call)
+		{
+			if (call != null)
+			{
+				_listeners.Remove(call);
+			}
+		}
+
+		public override void RemoveAllListeners()
+		{
+			_listeners.Clear();
+		}
+
+		public void Invoke()
+		{
+			foreach (UnityAction listener in _listeners.ToArray())
+			{
+				listener?.Invoke();
+			}
+		}
+
+		public int GetPersistentEventCountInternal() => _listeners.Count;
+	}
+
+	[Serializable]
+	public class UnityEvent<T0> : UnityEventBase
+	{
+		private readonly List<UnityAction<T0>> _listeners = new List<UnityAction<T0>>();
+
+		public void AddListener(UnityAction<T0> call)
+		{
+			if (call != null)
+			{
+				_listeners.Add(call);
+			}
+		}
+
+		public void RemoveListener(UnityAction<T0> call)
+		{
+			if (call != null)
+			{
+				_listeners.Remove(call);
+			}
+		}
+
+		public override void RemoveAllListeners()
+		{
+			_listeners.Clear();
+		}
+
+		public void Invoke(T0 arg0)
+		{
+			foreach (UnityAction<T0> listener in _listeners.ToArray())
+			{
+				listener?.Invoke(arg0);
+			}
+		}
+	}
+
+	[Serializable]
+	public class UnityEvent<T0, T1> : UnityEventBase
+	{
+		private readonly List<UnityAction<T0, T1>> _listeners = new List<UnityAction<T0, T1>>();
+
+		public void AddListener(UnityAction<T0, T1> call)
+		{
+			if (call != null)
+			{
+				_listeners.Add(call);
+			}
+		}
+
+		public void RemoveListener(UnityAction<T0, T1> call)
+		{
+			if (call != null)
+			{
+				_listeners.Remove(call);
+			}
+		}
+
+		public override void RemoveAllListeners()
+		{
+			_listeners.Clear();
+		}
+
+		public void Invoke(T0 arg0, T1 arg1)
+		{
+			foreach (UnityAction<T0, T1> listener in _listeners.ToArray())
+			{
+				listener?.Invoke(arg0, arg1);
+			}
+		}
+	}
+
+	[Serializable]
+	public class UnityEvent<T0, T1, T2> : UnityEventBase
+	{
+		private readonly List<UnityAction<T0, T1, T2>> _listeners = new List<UnityAction<T0, T1, T2>>();
+
+		public void AddListener(UnityAction<T0, T1, T2> call)
+		{
+			if (call != null)
+			{
+				_listeners.Add(call);
+			}
+		}
+
+		public void RemoveListener(UnityAction<T0, T1, T2> call)
+		{
+			if (call != null)
+			{
+				_listeners.Remove(call);
+			}
+		}
+
+		public override void RemoveAllListeners()
+		{
+			_listeners.Clear();
+		}
+
+		public void Invoke(T0 arg0, T1 arg1, T2 arg2)
+		{
+			foreach (UnityAction<T0, T1, T2> listener in _listeners.ToArray())
+			{
+				listener?.Invoke(arg0, arg1, arg2);
+			}
+		}
+	}
+
+	[Serializable]
+	public class UnityEvent<T0, T1, T2, T3> : UnityEventBase
+	{
+		private readonly List<UnityAction<T0, T1, T2, T3>> _listeners = new List<UnityAction<T0, T1, T2, T3>>();
+
+		public void AddListener(UnityAction<T0, T1, T2, T3> call)
+		{
+			if (call != null)
+			{
+				_listeners.Add(call);
+			}
+		}
+
+		public void RemoveListener(UnityAction<T0, T1, T2, T3> call)
+		{
+			if (call != null)
+			{
+				_listeners.Remove(call);
+			}
+		}
+
+		public override void RemoveAllListeners()
+		{
+			_listeners.Clear();
+		}
+
+		public void Invoke(T0 arg0, T1 arg1, T2 arg2, T3 arg3)
+		{
+			foreach (UnityAction<T0, T1, T2, T3> listener in _listeners.ToArray())
+			{
+				listener?.Invoke(arg0, arg1, arg2, arg3);
+			}
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Extensions/ComponentExtensions.cs)UNITYPATH", R"UNITYSRC(using Godot;
 using System.Collections;
 using System.Collections.Generic;
@@ -6797,6 +9466,112 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(GodotCompatibility/CompatTypes.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Identifies compatibility-layer wrapper components and decides whether a
+	/// given Godot scene node can logically host them. Converted Unity scripts
+	/// can then call GetComponent/FindObjectsOfType on the same node structures
+	/// the importer produces.
+	/// </summary>
+	internal static class CompatTypes
+	{
+		public static bool IsCompatWrapper(Type type)
+		{
+			string? ns = type.Namespace;
+			if (ns == null)
+			{
+				return false;
+			}
+			return ns == "UnityEngine" || ns.StartsWith("UnityEngine.", StringComparison.Ordinal)
+				|| ns == "TMPro" || ns.StartsWith("TMPro.", StringComparison.Ordinal);
+		}
+
+		public static bool NodeSupportsWrapper(Type type, Godot.Node? node)
+		{
+			if (node == null)
+			{
+				return false;
+			}
+			if (type == typeof(AudioSource))
+			{
+				return HasSelfOrChild<Godot.AudioStreamPlayer>(node) || HasSelfOrChild<Godot.AudioStreamPlayer3D>(node);
+			}
+			if (type == typeof(Animator))
+			{
+				return HasSelfOrChild<Godot.AnimationPlayer>(node);
+			}
+			if (type == typeof(SpriteRenderer))
+			{
+				return node is Godot.Sprite3D || HasChild<Godot.Sprite3D>(node);
+			}
+			if (type == typeof(UnityEngine.Canvas) || type == typeof(UnityEngine.UI.CanvasScaler)
+				|| type == typeof(UnityEngine.UI.GraphicRaycaster) || type == typeof(UnityEngine.CanvasGroup))
+			{
+				return node is Godot.CanvasLayer || node is Godot.Control;
+			}
+			if (type == typeof(UnityEngine.UI.Button) || type == typeof(UnityEngine.UI.Toggle)
+				|| type == typeof(TMPro.TMP_Dropdown) || type == typeof(TMPro.TMP_InputField))
+			{
+				return node is Godot.BaseButton || node is Godot.OptionButton || node is Godot.LineEdit;
+			}
+			if (type == typeof(UnityEngine.UI.Slider) || type == typeof(UnityEngine.UI.Scrollbar))
+			{
+				return node is Godot.Range;
+			}
+			if (type == typeof(UnityEngine.UI.Dropdown))
+			{
+				return node is Godot.OptionButton;
+			}
+			if (type == typeof(UnityEngine.UI.InputField))
+			{
+				return node is Godot.LineEdit;
+			}
+			if (type == typeof(UnityEngine.UI.ScrollRect))
+			{
+				return node is Godot.ScrollContainer || node is Godot.Control;
+			}
+			if (type == typeof(TMPro.TextMeshProUGUI) || type == typeof(TMPro.TextMeshPro))
+			{
+				return node is Godot.Label || node is Godot.Control;
+			}
+			if (typeof(UnityEngine.UI.Graphic).IsAssignableFrom(type)
+				|| typeof(UnityEngine.UI.Selectable).IsAssignableFrom(type)
+				|| type == typeof(UnityEngine.UI.ToggleGroup)
+				|| type == typeof(TMPro.TMP_Text))
+			{
+				return node is Godot.Control;
+			}
+			// Unknown wrapper type: allow on any Node so user scripts can use
+			// components that are not tied to a specific Godot node type.
+			return node is Godot.Node;
+		}
+
+		private static bool HasSelfOrChild<T>(Godot.Node node) where T : Godot.Node
+		{
+			return node is T || HasChild<T>(node);
+		}
+
+		private static bool HasChild<T>(Godot.Node node) where T : Godot.Node
+		{
+			foreach (Godot.Node child in node.GetChildren())
+			{
+				if (child is T)
+				{
+					return true;
+				}
+				if (HasChild<T>(child))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(GodotCompatibility/UGGameObject.cs)UNITYPATH", R"UNITYSRC(#if !UNITY_2017_1_OR_NEWER
 
 using Godot;
@@ -6895,6 +9670,310 @@ namespace UnityEngine
 		public void Quit()
 		{
 			GetTree()?.Quit();
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(GodotCompatibility/UnityObjectOps.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace UnityEngine
+{
+	public enum FindObjectsSortMode
+	{
+		None = 0,
+		InstanceID = 1
+	}
+
+	public enum FindObjectsInactive
+	{
+		Exclude = 0,
+		Include = 1
+	}
+
+	/// <summary>
+	/// Runtime implementations shared by Object and MonoBehaviour static methods
+	/// (Instantiate/FindObjectsOfType/...). MonoBehaviour cannot inherit
+	/// UnityEngine.Object in this compatibility layer because it derives from
+	/// Godot.Node, so both classes forward here.
+	/// </summary>
+	internal static class UnityObjectOps
+	{
+		public static T Instantiate<T>(T original) where T : class
+		{
+			return Instantiate(original, null, null, null);
+		}
+
+		public static T Instantiate<T>(T original, Transform? parent) where T : class
+		{
+			return Instantiate(original, parent, null, null);
+		}
+
+		public static T Instantiate<T>(T original, Transform? parent, bool instantiateInWorldSpace) where T : class
+		{
+			return Instantiate(original, parent, null, null);
+		}
+
+		public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation) where T : class
+		{
+			return Instantiate(original, null, position, rotation);
+		}
+
+		public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation, Transform? parent) where T : class
+		{
+			return Instantiate(original, parent, position, rotation);
+		}
+
+		private static T Instantiate<T>(T original, Transform? parent, Vector3? position, Quaternion? rotation) where T : class
+		{
+			if (original == null)
+			{
+				return original;
+			}
+
+			if (original is GameObject go)
+			{
+				GameObject clone = CloneGameObject(go, parent);
+				ApplyPlacement(clone, position, rotation);
+				return (T)(object)clone;
+			}
+
+			if (original is Component component)
+			{
+				GameObject source = component.gameObject;
+				GameObject clone = CloneGameObject(source, parent);
+				object? result = FindOrCreateComponent(clone, typeof(T));
+				if (result == null && clone.godot is T directClone)
+				{
+					result = directClone;
+				}
+				ApplyPlacement(clone, position, rotation);
+				if (result != null)
+				{
+					return (T)result;
+				}
+				return default!;
+			}
+
+			if (original is ScriptableObject scriptable)
+			{
+				ScriptableObject clone = (ScriptableObject)Activator.CreateInstance(scriptable.GetType(), true)!;
+				CopySerializableFields(scriptable, clone);
+				return (T)(object)clone;
+			}
+
+			if (original is Object obj)
+			{
+				Type type = obj.GetType();
+				ConstructorInfo? copyCtor = type.GetConstructor(new Type[] { type });
+				object clone;
+				if (copyCtor != null)
+				{
+					clone = copyCtor.Invoke(new object[] { obj });
+				}
+				else
+				{
+					clone = Activator.CreateInstance(type, true)!;
+					CopySerializableFields(obj, clone);
+				}
+				return (T)clone;
+			}
+
+			return original;
+		}
+
+		private static GameObject CloneGameObject(GameObject source, Transform? parent)
+		{
+			Godot.Node cloneNode = (Godot.Node)source.godot.Duplicate();
+			Godot.Node? parentNode = parent != null ? parent.gameObject.godot : null;
+			if (parentNode != null)
+			{
+				parentNode.AddChild(cloneNode);
+			}
+			else
+			{
+				Godot.SceneTree? tree = Godot.Engine.GetMainLoop() as Godot.SceneTree;
+				Godot.Node? scene = tree?.CurrentScene ?? tree?.Root;
+				scene?.AddChild(cloneNode);
+			}
+			return GameObject.ForNode(cloneNode)!;
+		}
+
+		private static void ApplyPlacement(GameObject clone, Vector3? position, Quaternion? rotation)
+		{
+			if (position.HasValue)
+			{
+				clone.transform.position = position.Value;
+			}
+			if (rotation.HasValue)
+			{
+				clone.transform.rotation = rotation.Value;
+			}
+		}
+
+		private static object? FindOrCreateComponent(GameObject go, Type type)
+		{
+			if (CompatTypes.IsCompatWrapper(type))
+			{
+				if (!CompatTypes.NodeSupportsWrapper(type, go.godot))
+				{
+					return null;
+				}
+				return go.GetComponentByType(type);
+			}
+			return FindComponentInNode(go.godot, type);
+		}
+
+		private static object? FindComponentInNode(Godot.Node node, Type type)
+		{
+			if (type.IsInstanceOfType(node))
+			{
+				return node;
+			}
+			foreach (Godot.Node child in node.GetChildren())
+			{
+				object? found = FindComponentInNode(child, type);
+				if (found != null)
+				{
+					return found;
+				}
+			}
+			return null;
+		}
+
+		private static void CopySerializableFields(object source, object destination)
+		{
+			Type type = source.GetType();
+			while (type != null && type != typeof(object))
+			{
+				FieldInfo[] fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+				foreach (FieldInfo field in fields)
+				{
+					if (field.IsStatic || field.IsLiteral)
+					{
+						continue;
+					}
+					if (field.Name.StartsWith("m_", StringComparison.Ordinal)
+						|| field.Name.StartsWith("_", StringComparison.Ordinal))
+					{
+						continue;
+					}
+					object? value = field.GetValue(source);
+					field.SetValue(destination, value);
+				}
+				type = type.BaseType;
+			}
+		}
+
+		// ---- Find APIs ----
+
+		public static T FindObjectOfType<T>(bool includeInactive = false)
+		{
+			T[] all = FindObjectsOfType<T>(includeInactive);
+			return all.Length > 0 ? all[0] : default!;
+		}
+
+		public static Object? FindObjectOfType(Type type, bool includeInactive = false)
+		{
+			return FindObjectOfTypeInternal(type, includeInactive) as Object;
+		}
+
+		public static T[] FindObjectsOfType<T>(bool includeInactive = false)
+		{
+			List<object> results = new List<object>();
+			CollectAllObjects(typeof(T), includeInactive, results);
+			T[] typed = new T[results.Count];
+			for (int i = 0; i < results.Count; i++)
+			{
+				typed[i] = (T)results[i];
+			}
+			return typed;
+		}
+
+		public static Object[] FindObjectsOfType(Type type, bool includeInactive = false)
+		{
+			List<object> results = new List<object>();
+			CollectAllObjects(type, includeInactive, results);
+			List<Object> typed = new List<Object>();
+			foreach (object result in results)
+			{
+				if (result is Object obj)
+				{
+					typed.Add(obj);
+				}
+			}
+			return typed.ToArray();
+		}
+
+		public static T FindAnyObjectByType<T>()
+		{
+			return FindObjectOfType<T>(false);
+		}
+
+		public static T FindFirstObjectByType<T>()
+		{
+			return FindObjectOfType<T>(false);
+		}
+
+		public static T[] FindObjectsByType<T>(FindObjectsSortMode sortMode)
+		{
+			return FindObjectsOfType<T>(false);
+		}
+
+		public static T[] FindObjectsByType<T>(FindObjectsInactive inactive, FindObjectsSortMode sortMode)
+		{
+			return FindObjectsOfType<T>(inactive == FindObjectsInactive.Include);
+		}
+
+		private static object? FindObjectOfTypeInternal(Type type, bool includeInactive)
+		{
+			List<object> results = new List<object>();
+			CollectAllObjects(type, includeInactive, results);
+			return results.Count > 0 ? results[0] : null;
+		}
+
+		private static void CollectAllObjects(Type type, bool includeInactive, List<object> results)
+		{
+			Godot.SceneTree? tree = Godot.Engine.GetMainLoop() as Godot.SceneTree;
+			Godot.Node? root = tree?.Root;
+			if (root == null)
+			{
+				return;
+			}
+			CollectNode(root, type, results);
+		}
+
+		private static void CollectNode(Godot.Node node, Type type, List<object> results)
+		{
+			if (type.IsInstanceOfType(node))
+			{
+				results.Add(node);
+			}
+			else if (type == typeof(GameObject))
+			{
+				GameObject? wrapper = GameObject.ForNode(node);
+				if (wrapper != null)
+				{
+					results.Add(wrapper);
+				}
+			}
+			else if (CompatTypes.IsCompatWrapper(type) && CompatTypes.NodeSupportsWrapper(type, node))
+			{
+				GameObject? wrapper = GameObject.ForNode(node);
+				if (wrapper != null)
+				{
+					object? component = wrapper.GetComponentByType(type);
+					if (component != null)
+					{
+						results.Add(component);
+					}
+				}
+			}
+			foreach (Godot.Node child in node.GetChildren())
+			{
+				CollectNode(child, type, results);
+			}
 		}
 	}
 }
@@ -7209,262 +10288,1043 @@ namespace UnityEngine
 		public virtual bool IsVisible { get { return true; } }
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(InputSystem/InputSystem.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+
+namespace UnityEngine.InputSystem
+{
+	public enum Key
+	{
+		None = 0,
+		Space = 1,
+		Enter = 2,
+		Tab = 3,
+		Backquote = 4,
+		Quote = 5,
+		Semicolon = 6,
+		Comma = 7,
+		Period = 8,
+		Slash = 9,
+		Backslash = 10,
+		LeftBracket = 11,
+		RightBracket = 12,
+		Minus = 13,
+		Equals = 14,
+		A = 15,
+		B = 16,
+		C = 17,
+		D = 18,
+		E = 19,
+		F = 20,
+		G = 21,
+		H = 22,
+		I = 23,
+		J = 24,
+		K = 25,
+		L = 26,
+		M = 27,
+		N = 28,
+		O = 29,
+		P = 30,
+		Q = 31,
+		R = 32,
+		S = 33,
+		T = 34,
+		U = 35,
+		V = 36,
+		W = 37,
+		X = 38,
+		Y = 39,
+		Z = 40,
+		Digit1 = 41,
+		Digit2 = 42,
+		Digit3 = 43,
+		Digit4 = 44,
+		Digit5 = 45,
+		Digit6 = 46,
+		Digit7 = 47,
+		Digit8 = 48,
+		Digit9 = 49,
+		Digit0 = 50,
+		LeftShift = 51,
+		RightShift = 52,
+		LeftAlt = 53,
+		RightAlt = 54,
+		LeftCtrl = 55,
+		RightCtrl = 56,
+		Escape = 57,
+		LeftArrow = 58,
+		RightArrow = 59,
+		UpArrow = 60,
+		DownArrow = 61,
+		Backspace = 62,
+		Delete = 63,
+		F1 = 64,
+		F2 = 65,
+		F3 = 66,
+		F4 = 67,
+		F5 = 68,
+		F6 = 69,
+		F7 = 70,
+		F8 = 71,
+		F9 = 72,
+		F10 = 73,
+		F11 = 74,
+		F12 = 75
+	}
+
+	public enum InputActionType
+	{
+		Value = 0,
+		Button = 1,
+		PassThrough = 2
+	}
+
+	public enum InputActionPhase
+	{
+		Disabled = 0,
+		Waiting = 1,
+		Started = 2,
+		Performed = 3,
+		Canceled = 4
+	}
+
+	public class InputControl
+	{
+		public string name { get; set; } = "";
+		public string displayName { get; set; } = "";
+		public string path { get; set; } = "";
+		public bool noisy { get; set; }
+		public bool synthetic { get; set; }
+
+		public virtual object? ReadValueAsObject() => null;
+		public T ReadValue<T>() where T : struct => default;
+	}
+
+	public class InputControl<TValue> : InputControl where TValue : struct
+	{
+		public TValue ReadValue() => default;
+	}
+
+	public class ButtonControl : InputControl<float>
+	{
+		public bool isPressed { get; set; }
+		public bool wasPressedThisFrame { get; set; }
+		public bool wasReleasedThisFrame { get; set; }
+	}
+
+	public class KeyControl : ButtonControl
+	{
+		public Key keyCode { get; set; }
+	}
+
+	public class InputAction
+	{
+		public struct CallbackContext
+		{
+			public InputAction action { get; internal set; }
+			public InputControl? control { get; internal set; }
+			public double time { get; internal set; }
+			public double startTime { get; internal set; }
+			public InputActionPhase phase { get; internal set; }
+			public bool performed { get; internal set; }
+			public bool started { get; internal set; }
+			public bool canceled { get; internal set; }
+			public int valueSizeInBytes { get; internal set; }
+			public object? interaction { get; internal set; }
+
+			public T ReadValue<T>() where T : struct => default;
+			public object? ReadValueAsObject() => null;
+		}
+
+		public string name { get; set; } = "";
+		public InputActionType type { get; set; } = InputActionType.Button;
+		public Guid id { get; set; } = Guid.NewGuid();
+		public bool enabled { get; private set; }
+		public InputActionPhase phase { get; private set; } = InputActionPhase.Disabled;
+		public string[] bindings { get; set; } = Array.Empty<string>();
+		public string[] interactions { get; set; } = Array.Empty<string>();
+		public string[] processors { get; set; } = Array.Empty<string>();
+
+		public event Action<CallbackContext>? started;
+		public event Action<CallbackContext>? performed;
+		public event Action<CallbackContext>? canceled;
+
+		public InputAction() { }
+
+		public InputAction(string name)
+		{
+			this.name = name;
+		}
+
+		public void Enable()
+		{
+			enabled = true;
+			if (phase == InputActionPhase.Disabled)
+			{
+				phase = InputActionPhase.Waiting;
+			}
+		}
+
+		public void Disable()
+		{
+			enabled = false;
+			phase = InputActionPhase.Disabled;
+		}
+
+		public bool IsPressed() => false;
+		public bool WasPressedThisFrame() => false;
+		public bool WasReleasedThisFrame() => false;
+		public T ReadValue<T>() where T : struct => default;
+		public object? ReadValueAsObject() => null;
+		public void Reset() { }
+
+		public InputAction Setup()
+		{
+			return this;
+		}
+
+		public void AddBinding(string path, string? interactions = null, string? processors = null, string? groups = null)
+		{
+			List<string> list = new List<string>(bindings);
+			list.Add(path ?? "");
+			bindings = list.ToArray();
+		}
+
+		public void AddBinding(string path, string? interactions, string? processors)
+		{
+			AddBinding(path, interactions, processors, null);
+		}
+
+		public void RemoveAllBindings()
+		{
+			bindings = Array.Empty<string>();
+		}
+
+		public string GetBindingDisplayString(int bindingMask = 0, string? options = null) => "";
+		public InputActionMap? actionMap => null;
+
+		internal void TriggerStarted()
+		{
+			phase = InputActionPhase.Started;
+			started?.Invoke(new CallbackContext { action = this, phase = InputActionPhase.Started, started = true });
+		}
+
+		internal void TriggerPerformed()
+		{
+			phase = InputActionPhase.Performed;
+			performed?.Invoke(new CallbackContext { action = this, phase = InputActionPhase.Performed, performed = true });
+		}
+
+		internal void TriggerCanceled()
+		{
+			phase = InputActionPhase.Canceled;
+			canceled?.Invoke(new CallbackContext { action = this, phase = InputActionPhase.Canceled, canceled = true });
+		}
+	}
+
+	public class InputActionMap
+	{
+		public string name { get; set; } = "";
+		public string? asset { get; set; }
+		public bool enabled { get; private set; }
+		public IReadOnlyList<InputAction> actions { get; }
+
+		private readonly List<InputAction> _actions;
+
+		public InputActionMap()
+		{
+			_actions = new List<InputAction>();
+			actions = _actions;
+		}
+
+		public InputActionMap(string name) : this()
+		{
+			this.name = name;
+		}
+
+		public InputAction AddAction(string name, InputActionType type = InputActionType.Button, string? binding = null)
+		{
+			InputAction action = new InputAction(name) { type = type };
+			if (!string.IsNullOrEmpty(binding))
+			{
+				action.AddBinding(binding);
+			}
+			_actions.Add(action);
+			return action;
+		}
+
+		public InputAction? FindAction(string name, bool throwIfNotFound = false)
+		{
+			foreach (InputAction action in _actions)
+			{
+				if (action.name == name)
+				{
+					return action;
+				}
+			}
+			return null;
+		}
+
+		public void Enable()
+		{
+			enabled = true;
+			foreach (InputAction action in _actions)
+			{
+				action.Enable();
+			}
+		}
+
+		public void Disable()
+		{
+			enabled = false;
+			foreach (InputAction action in _actions)
+			{
+				action.Disable();
+			}
+		}
+	}
+
+	public partial class InputActionAsset : ScriptableObject
+	{
+		private readonly List<InputActionMap> _actionMaps = new();
+
+		public IReadOnlyList<InputActionMap> actionMaps => _actionMaps;
+		public bool enabled { get; private set; }
+
+		public InputActionMap AddActionMap(string name)
+		{
+			InputActionMap map = new InputActionMap(name) { asset = name };
+			_actionMaps.Add(map);
+			return map;
+		}
+
+		public InputAction? FindAction(string name, bool throwIfNotFound = false)
+		{
+			foreach (InputActionMap map in _actionMaps)
+			{
+				InputAction? action = map.FindAction(name);
+				if (action != null)
+				{
+					return action;
+				}
+			}
+			return null;
+		}
+
+		public InputActionMap? FindActionMap(string name)
+		{
+			foreach (InputActionMap map in _actionMaps)
+			{
+				if (map.name == name)
+				{
+					return map;
+				}
+			}
+			return null;
+		}
+
+		public void Enable()
+		{
+			enabled = true;
+			foreach (InputActionMap map in _actionMaps)
+			{
+				map.Enable();
+			}
+		}
+
+		public void Disable()
+		{
+			enabled = false;
+			foreach (InputActionMap map in _actionMaps)
+			{
+				map.Disable();
+			}
+		}
+	}
+
+	public partial class InputActionReference : ScriptableObject
+	{
+		private InputAction? _action;
+
+		public InputAction? action
+		{
+			get => _action;
+			set => _action = value;
+		}
+
+		public InputActionAsset? asset { get; set; }
+
+		public static InputActionReference Create(InputAction action, InputActionAsset? asset = null)
+		{
+			return new InputActionReference { action = action, asset = asset };
+		}
+
+		public InputAction ToInputAction() => action ?? new InputAction();
+	}
+
+	public partial class PlayerI)UNITYSRC"
+R"UNITYSRC(nput : Component
+	{
+		public InputActionAsset? actions { get; set; }
+		public string defaultControlMapName { get; set; } = "";
+		public bool inputEnabled { get; set; } = true;
+		public void ActivateInput() { inputEnabled = true; }
+		public void DeactivateInput() { inputEnabled = false; }
+		public void SwitchCurrentControlScheme(params string[] controlSchemes) { }
+		public static event Action<PlayerInput>? onPlayerJoined;
+		public static event Action<PlayerInput>? onPlayerLeft;
+	}
+
+	public static class InputSystem
+	{
+		public static InputActionAsset? actions { get; set; }
+		public static bool settingsUpdateMode { get; set; }
+		public static void Update() { }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Resources/AudioClip.cs)UNITYPATH", R"UNITYSRC(using System;
-using System.Runtime.CompilerServices;
-using System.Threading;
-using UnityEngine.Scripting;
 
 namespace UnityEngine
 {
 	public sealed class AudioClip : Object
 	{
-		public delegate void PCMReaderCallback (float[] data);
+		public delegate void PCMReaderCallback(float[] data);
+		public delegate void PCMSetPositionCallback(int position);
 
-		public delegate void PCMSetPositionCallback (int position);
+		internal Godot.AudioStream? godotStream;
 
-		//
-		// Properties
-		//
-		public bool ambisonic
+		public bool ambisonic { get; set; }
+		public int channels { get; set; } = 2;
+		public int frequency { get; set; } = 44100;
+		public float length { get; set; }
+		public bool loadInBackground { get; set; }
+		public AudioDataLoadState loadState { get; set; } = AudioDataLoadState.Loaded;
+		public AudioClipLoadType loadType { get; set; } = AudioClipLoadType.DecompressOnLoad;
+		public bool preloadAudioData { get; set; } = true;
+		public int samples { get; set; }
+
+		private float[]? _data;
+
+		public bool GetData(float[] data, int offsetSamples)
 		{
-			get;
-		}
-
-		public int channels
-		{
-			get;
-		}
-
-		public int frequency
-		{
-			get;
-		}
-
-		public float length
-		{
-			get;
-		}
-
-		public bool loadInBackground
-		{
-			get;
-		}
-
-		public AudioDataLoadState loadState
-		{
-			get;
-		}
-
-		public AudioClipLoadType loadType
-		{
-			get;
-		}
-
-		public bool preloadAudioData
-		{
-			get;
-		}
-
-		public int samples
-		{
-			get;
-		}
-
-/*		//
-		// Constructors
-		//
-		public AudioClip ()
-		{
-			//this.m_PCMReaderCallback = null;
-			//this.m_PCMSetPositionCallback = null;
-			//base..ctor ();
-		}
-
-		//
-		// Static Methods
-		//
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private static extern AudioClip Construct_Internal ();
-
-		[Obsolete ("The _3D argument of AudioClip is deprecated. Use the spatialBlend property of AudioSource instead to morph between 2D and 3D playback.")]
-		public static AudioClip Create (string name, int lengthSamples, int channels, int frequency, bool _3D, bool stream)
-		{
-			return AudioClip.Create (name, lengthSamples, channels, frequency, stream);
-		}
-
-		[Obsolete ("The _3D argument of AudioClip is deprecated. Use the spatialBlend property of AudioSource instead to morph between 2D and 3D playback.")]
-		public static AudioClip Create (string name, int lengthSamples, int channels, int frequency, bool _3D, bool stream, AudioClip.PCMReaderCallback pcmreadercallback)
-		{
-			return AudioClip.Create (name, lengthSamples, channels, frequency, stream, pcmreadercallback, null);
-		}
-
-		[Obsolete ("The _3D argument of AudioClip is deprecated. Use the spatialBlend property of AudioSource instead to morph between 2D and 3D playback.")]
-		public static AudioClip Create (string name, int lengthSamples, int channels, int frequency, bool _3D, bool stream, AudioClip.PCMReaderCallback pcmreadercallback, AudioClip.PCMSetPositionCallback pcmsetpositioncallback)
-		{
-			return AudioClip.Create (name, lengthSamples, channels, frequency, stream, pcmreadercallback, pcmsetpositioncallback);
-		}
-
-		public static AudioClip Create (string name, int lengthSamples, int channels, int frequency, bool stream)
-		{
-			return AudioClip.Create (name, lengthSamples, channels, frequency, stream, null, null);
-		}
-
-		public static AudioClip Create (string name, int lengthSamples, int channels, int frequency, bool stream, AudioClip.PCMReaderCallback pcmreadercallback)
-		{
-			return AudioClip.Create (name, lengthSamples, channels, frequency, stream, pcmreadercallback, null);
-		}
-
-		public static AudioClip Create (string name, int lengthSamples, int channels, int frequency, bool stream, AudioClip.PCMReaderCallback pcmreadercallback, AudioClip.PCMSetPositionCallback pcmsetpositioncallback)
-		{
-			if (name == null) {
-				throw new NullReferenceException ();
+			if (data == null || _data == null)
+			{
+				return false;
 			}
-			if (lengthSamples <= 0) {
-				throw new ArgumentException ("Length of created clip must be larger than 0");
+			int count = Math.Min(data.Length, _data.Length - offsetSamples);
+			if (count > 0)
+			{
+				Array.Copy(_data, offsetSamples, data, 0, count);
 			}
-			if (channels <= 0) {
-				throw new ArgumentException ("Number of channels in created clip must be greater than 0");
-			}
-			if (frequency <= 0) {
-				throw new ArgumentException ("Frequency in created clip must be greater than 0");
-			}
-			AudioClip audioClip = AudioClip.Construct_Internal ();
-			if (pcmreadercallback != null) {
-				audioClip.m_PCMReaderCallback += pcmreadercallback;
-			}
-			if (pcmsetpositioncallback != null) {
-				audioClip.m_PCMSetPositionCallback += pcmsetpositioncallback;
-			}
-			audioClip.Init_Internal (name, lengthSamples, channels, frequency, stream);
-			return audioClip;
+			return true;
 		}
 
-		//
-		// Methods
-		//
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		public extern bool GetData (float[] data, int offsetSamples);
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern void Init_Internal (string name, int lengthSamples, int channels, int frequency, bool stream);
-
-		[RequiredByNativeCode]
-		private void InvokePCMReaderCallback_Internal (float[] data)
+		public bool SetData(float[] data, int offsetSamples)
 		{
-			if (this.m_PCMReaderCallback != null) {
-				this.m_PCMReaderCallback (data);
+			if (data == null)
+			{
+				return false;
 			}
+			if (_data == null || _data.Length < offsetSamples + data.Length)
+			{
+				_data = new float[offsetSamples + data.Length];
+			}
+			Array.Copy(data, 0, _data, offsetSamples, data.Length);
+			return true;
 		}
 
-		[RequiredByNativeCode]
-		private void InvokePCMSetPositionCallback_Internal (int position)
+		public bool LoadAudioData() => true;
+		public bool UnloadAudioData() => true;
+
+		public static AudioClip Create(string name, int lengthSamples, int channels, int frequency, bool stream)
 		{
-			if (this.m_PCMSetPositionCallback != null) {
-				this.m_PCMSetPositionCallback (position);
-			}
+			return Create(name, lengthSamples, channels, frequency, stream, null, null);
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		public extern bool LoadAudioData ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		public extern bool SetData (float[] data, int offsetSamples);
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		public extern bool UnloadAudioData ();
-
-		//
-		// Events
-		//
-		private event AudioClip.PCMReaderCallback m_PCMReaderCallback {
-			add {
-				AudioClip.PCMReaderCallback pCMReaderCallback = this.m_PCMReaderCallback;
-				AudioClip.PCMReaderCallback pCMReaderCallback2;
-				do {
-					pCMReaderCallback2 = pCMReaderCallback;
-					pCMReaderCallback = Interlocked.CompareExchange<AudioClip.PCMReaderCallback> (ref this.m_PCMReaderCallback, (AudioClip.PCMReaderCallback)Delegate.Combine (pCMReaderCallback2, value), pCMReaderCallback);
-				} while (pCMReaderCallback != pCMReaderCallback2);
-			}
-			remove {
-				AudioClip.PCMReaderCallback pCMReaderCallback = this.m_PCMReaderCallback;
-				AudioClip.PCMReaderCallback pCMReaderCallback2;
-				do {
-					pCMReaderCallback2 = pCMReaderCallback;
-					pCMReaderCallback = Interlocked.CompareExchange<AudioClip.PCMReaderCallback> (ref this.m_PCMReaderCallback, (AudioClip.PCMReaderCallback)Delegate.Remove (pCMReaderCallback2, value), pCMReaderCallback);
-				} while (pCMReaderCallback != pCMReaderCallback2);
-			}
+		public static AudioClip Create(string name, int lengthSamples, int channels, int frequency, bool stream, PCMReaderCallback? pcmReaderCallback)
+		{
+			return Create(name, lengthSamples, channels, frequency, stream, pcmReaderCallback, null);
 		}
 
-		private event AudioClip.PCMSetPositionCallback m_PCMSetPositionCallback {
-			add {
-				AudioClip.PCMSetPositionCallback pCMSetPositionCallback = this.m_PCMSetPositionCallback;
-				AudioClip.PCMSetPositionCallback pCMSetPositionCallback2;
-				do {
-					pCMSetPositionCallback2 = pCMSetPositionCallback;
-					pCMSetPositionCallback = Interlocked.CompareExchange<AudioClip.PCMSetPositionCallback> (ref this.m_PCMSetPositionCallback, (AudioClip.PCMSetPositionCallback)Delegate.Combine (pCMSetPositionCallback2, value), pCMSetPositionCallback);
-				} while (pCMSetPositionCallback != pCMSetPositionCallback2);
-			}
-			remove {
-				AudioClip.PCMSetPositionCallback pCMSetPositionCallback = this.m_PCMSetPositionCallback;
-				AudioClip.PCMSetPositionCallback pCMSetPositionCallback2;
-				do {
-					pCMSetPositionCallback2 = pCMSetPositionCallback;
-					pCMSetPositionCallback = Interlocked.CompareExchange<AudioClip.PCMSetPositionCallback> (ref this.m_PCMSetPositionCallback, (AudioClip.PCMSetPositionCallback)Delegate.Remove (pCMSetPositionCallback2, value), pCMSetPositionCallback);
-				} while (pCMSetPositionCallback != pCMSetPositionCallback2);
-			}
-		}*/
+		public static AudioClip Create(string name, int lengthSamples, int channels, int frequency, bool stream, PCMReaderCallback? pcmReaderCallback, PCMSetPositionCallback? pcmSetPositionCallback)
+		{
+			AudioClip clip = new AudioClip
+			{
+				name = name ?? "",
+				samples = lengthSamples,
+				channels = channels,
+				frequency = frequency,
+				length = frequency > 0 ? (float)lengthSamples / frequency : 0f
+			};
+			clip._data = new float[lengthSamples * Math.Max(1, channels)];
+			pcmReaderCallback?.Invoke(clip._data);
+			return clip;
+		}
 	}
-})UNITYSRC" },
-	{ R"UNITYPATH(Resources/AudioSource.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Resources/AudioSource.cs)UNITYPATH", R"UNITYSRC(using System;
+using Godot;
+
+namespace UnityEngine
 {
-	public partial class AudioSource : MonoBehaviour
+	public enum AudioRolloffMode
 	{
-		public float spatialBlend = 1.0f;
+		Logarithmic = 0,
+		Linear = 1,
+		Custom = 2
+	}
 
+	public enum FFTWindow
+	{
+		Rectangular = 0,
+		Triangle = 1,
+		Hamming = 2,
+		Hanning = 3,
+		Blackman = 4,
+		BlackmanHarris = 5
+	}
 
-		public void PlayOneShot(AudioClip audioClip)
+	public enum AudioVelocityUpdateMode
+	{
+		Auto = 0,
+		Fixed = 1,
+		Dynamic = 2
+	}
+
+	/// <summary>
+	/// Audio playback component. Wraps the AudioStreamPlayer node created by
+	/// the Unity importer (or creates one on demand) and mirrors the common
+	/// UnityEngine.AudioSource API.
+	/// </summary>
+	public partial class AudioSource : Component
+	{
+		private AudioClip? _clip;
+		private bool _loop = false;
+		private bool _playOnAwake = true;
+		private float _volume = 1f;
+		private float _pitch = 1f;
+		private bool _mute = false;
+		private float _delay = 0f;
+		private float _panStereo = 0f;
+		private float _spatialBlend = 0f;
+		private float _reverbZoneMix = 1f;
+		private float _dopplerLevel = 1f;
+		private float _spread = 0f;
+		private float _minDistance = 1f;
+		private float _maxDistance = 500f;
+		private AudioRolloffMode _rolloffMode = AudioRolloffMode.Logarithmic;
+		private int _priority = 128;
+		private bool _bypassEffects = false;
+		private bool _bypassListenerEffects = false;
+		private bool _bypassReverbZones = false;
+		private bool _ignoreListenerPause = false;
+		private bool _ignoreListenerVolume = false;
+		private bool _playOnAwakeInitialized = false;
+
+		private Godot.AudioStreamPlayer? GodotPlayer2D
 		{
-			Debug.Log("AudioSource.PlayOneShot not implemented");
+			get
+			{
+				Godot.Node? node = gameObject?.godot;
+				if (node == null)
+				{
+					return null;
+				}
+				if (node is Godot.AudioStreamPlayer self)
+				{
+					return self;
+				}
+				foreach (Godot.Node child in node.GetChildren())
+				{
+					if (child is Godot.AudioStreamPlayer player)
+					{
+						return player;
+					}
+				}
+				return null;
+			}
+		}
+
+		private Godot.AudioStreamPlayer3D? GodotPlayer3D
+		{
+			get
+			{
+				Godot.Node? node = gameObject?.godot;
+				if (node == null)
+				{
+					return null;
+				}
+				if (node is Godot.AudioStreamPlayer3D self)
+				{
+					return self;
+				}
+				foreach (Godot.Node child in node.GetChildren())
+				{
+					if (child is Godot.AudioStreamPlayer3D player)
+					{
+						return player;
+					}
+				}
+				return null;
+			}
+		}
+
+		private Godot.AudioStreamPlayer EnsurePlayer2D()
+		{
+			Godot.AudioStreamPlayer? player = GodotPlayer2D;
+			if (player != null)
+			{
+				return player;
+			}
+			player = new Godot.AudioStreamPlayer();
+			player.Name = "Audio";
+			gameObject?.godot.AddChild(player);
+			return player;
+		}
+
+		public AudioClip? clip
+		{
+			get => _clip;
+			set
+			{
+				_clip = value;
+				Godot.AudioStream? stream = value?.godotStream;
+				if (GodotPlayer2D != null)
+				{
+					GodotPlayer2D.Stream = stream;
+				}
+				if (GodotPlayer3D != null)
+				{
+					GodotPlayer3D.Stream = stream;
+				}
+			}
+		}
+
+		public bool loop
+		{
+			get => _loop;
+			set
+			{
+				_loop = value;
+				if (GodotPlayer2D != null)
+				{
+					GodotPlayer2D.Stream = SetStreamLoop(GodotPlayer2D.Stream, value);
+				}
+				if (GodotPlayer3D != null)
+				{
+					GodotPlayer3D.Stream = SetStreamLoop(GodotPlayer3D.Stream, value);
+				}
+			}
+		}
+
+		private static Godot.AudioStream? SetStreamLoop(Godot.AudioStream? stream, bool loop)
+		{
+			if (stream is Godot.AudioStreamOggVorbis ogg)
+			{
+				ogg.Loop = loop;
+			}
+			else if (stream is Godot.AudioStreamMP3 mp3)
+			{
+				mp3.Loop = loop;
+			}
+			else if (stream is Godot.AudioStreamWav wav)
+			{
+				wav.LoopMode = loop ? Godot.AudioStreamWav.LoopModeEnum.Forward : Godot.AudioStreamWav.LoopModeEnum.Disabled;
+			}
+			return stream;
+		}
+
+		public bool playOnAwake
+		{
+			get => _playOnAwake;
+			set
+			{
+				_playOnAwake = value;
+				_playOnAwakeInitialized = true;
+				if (GodotPlayer2D != null)
+				{
+					GodotPlayer2D.Autoplay = value;
+				}
+				if (GodotPlayer3D != null)
+				{
+					GodotPlayer3D.Autoplay = value;
+				}
+			}
+		}
+
+		public float volume
+		{
+			get => _volume;
+			set
+			{
+				_volume = Mathf.Clamp01(value);
+				double db = Mathf.LinearToDb(_volume);
+				if (GodotPlayer2D != null)
+				{
+					GodotPlayer2D.VolumeDb = (float)db;
+				}
+				if (GodotPlayer3D != null)
+				{
+					GodotPlayer3D.VolumeDb = (float)db;
+				}
+			}
+		}
+
+		public float volumeDb
+		{
+			get => (float)Mathf.LinearToDb(_volume);
+			set => volume = (float)Mathf.DbToLinear(value);
+		}
+
+		public float pitch
+		{
+			get => _pitch;
+			set
+			{
+				_pitch = value;
+				if (GodotPlayer2D != null)
+				{
+					GodotPlayer2D.PitchScale = value;
+				}
+				if (GodotPlayer3D != null)
+				{
+					GodotPlayer3D.PitchScale = value;
+				}
+			}
+		}
+
+		public bool mute
+		{
+			get => _mute;
+			set
+			{
+				_mute = value;
+				if (GodotPlayer2D != null)
+				{
+					GodotPlayer2D.StreamPaused = value;
+				}
+				if (GodotPlayer3D != null)
+				{
+					GodotPlayer3D.StreamPaused = value;
+				}
+			}
+		}
+
+		public float delay { get => _delay; set => _delay = Mathf.Max(0f, value); }
+		public float panStereo { get => _panStereo; set => _panStereo = Mathf.Clamp(value, -1f, 1f); }
+		public float panLevel { get => _spatialBlend; set => spatialBlend = value; }
+		public float spatialBlend { get => _spatialBlend; set => _spatialBlend = Mathf.Clamp01(value); }
+		public float reverbZoneMix { get => _reverbZoneMix; set => _reverbZoneMix = value; }
+		public float dopplerLevel { get => _dopplerLevel; set => _dopplerLevel = value; }
+		public float spread { get => _spread; set => _spread = value; }
+
+		public float minDistance
+		{
+			get => _minDistance;
+			set => _minDistance = value;
+		}
+
+		public float maxDistance
+		{
+			get => _maxDistance;
+			set
+			{
+				_maxDistance = value;
+				if (GodotPlayer3D != null)
+				{
+					GodotPlayer3D.MaxDistance = value;
+				}
+			}
+		}
+
+		public AudioRolloffMode rolloffMode { get => _rolloffMode; set => _rolloffMode = value; }
+		public int priority { get => _priority; set => _priority = value; }
+		public bool bypassEffects { get => _bypassEffects; set => _bypassEffects = value; }
+		public bool bypassListenerEffects { get => _bypassListenerEffects; set => _bypassListenerEffects = value; }
+		public bool bypassReverbZones { get => _bypassReverbZones; set => _bypassReverbZones = value; }
+		public bool ignoreListenerPause { get => _ignoreListenerPause; set => _ignoreListenerPause = value; }
+		public bool ignoreListenerVolume { get => _ignoreListenerVolume; set => _ignoreListenerVolume = value; }
+		public AudioVelocityUpdateMode velocityUpdateMode { get; set; } = AudioVelocityUpdateMode.Auto;
+		public bool isVirtual => false;
+		public bool isPlaying => (GodotPlayer2D?.Playing ?? false) || (GodotPlayer3D?.Playing ?? false);
+		public bool isPaused => (GodotPlayer2D?.StreamPaused ?? false) || (GodotPlayer3D?.StreamPaused ?? false);
+
+		public float time
+		{
+			get
+			{
+				if (GodotPlayer2D != null) return GodotPlayer2D.GetPlaybackPosition();
+				if (GodotPlayer3D != null) return GodotPlayer3D.GetPlaybackPosition();
+				return 0f;
+			}
+			set
+			{
+				if (GodotPlayer2D != null && GodotPlayer2D.Playing) GodotPlayer2D.Seek(value);
+				if (GodotPlayer3D != null && GodotPlayer3D.Playing) GodotPlayer3D.Seek(value);
+			}
+		}
+
+		public int timeSamples
+		{
+			get => Mathf.RoundToInt(time * 44100f);
+			set => time = value / 44100f;
+		}
+
+		public void Play()
+		{
+			Godot.AudioStreamPlayer player = EnsurePlayer2D();
+			player.Play();
+		}
+
+		public void Play(ulong delay)
+		{
+			_delay = delay / 1000000f;
+			Play();
+		}
+
+		public void PlayDelayed(float delay)
+		{
+			_delay = delay;
+			if (delay <= 0f)
+			{
+				Play();
+				return;
+			}
+			Godot.Node? host = gameObject?.godot;
+			Godot.SceneTree? tree = host?.GetTree();
+			if (tree == null)
+			{
+				Play();
+				return;
+			}
+			tree.CreateTimer(delay).Timeout += () =>
+			{
+				if (GodotObject.IsInstanceValid(host)) Play();
+			};
+		}
+
+		public void PlayScheduled(double time) => Play();
+		public void SetScheduledEndTime(double time) { }
+		public void SetScheduledStartTime(double time) { }
+
+		public void Stop()
+		{
+			GodotPlayer2D?.Stop();
+			Godot)UNITYSRC"
+R"UNITYSRC(Player3D?.Stop();
+		}
+
+		public void Pause()
+		{
+			if (GodotPlayer2D != null) GodotPlayer2D.StreamPaused = true;
+			if (GodotPlayer3D != null) GodotPlayer3D.StreamPaused = true;
+		}
+
+		public void UnPause()
+		{
+			if (GodotPlayer2D != null) GodotPlayer2D.StreamPaused = false;
+			if (GodotPlayer3D != null) GodotPlayer3D.StreamPaused = false;
+		}
+
+		public void PlayOneShot(AudioClip? audioClip)
+		{
+			PlayOneShot(audioClip, 1f);
+		}
+
+		public void PlayOneShot(AudioClip? audioClip, float volumeScale)
+		{
+			Godot.AudioStream? stream = audioClip?.godotStream;
+			if (stream == null)
+			{
+				return;
+			}
+			Godot.AudioStreamPlayer player = new Godot.AudioStreamPlayer();
+			player.Stream = stream;
+			player.VolumeDb = (float)Mathf.LinearToDb(Mathf.Clamp01(_volume * volumeScale));
+			player.PitchScale = _pitch;
+			player.Autoplay = true;
+			Godot.Node? host = gameObject?.godot;
+			if (host == null)
+			{
+				return;
+			}
+			host.AddChild(player);
+			player.Finished += () => { if (GodotObject.IsInstanceValid(player)) player.QueueFree(); };
+		}
+
+		public void GetOutputData(float[] samples, int channel)
+		{
+			if (samples != null)
+			{
+				Array.Clear(samples, 0, samples.Length);
+			}
+		}
+
+		public void GetSpectrumData(float[] samples, int channel, FFTWindow window)
+		{
+			if (samples != null)
+			{
+				Array.Clear(samples, 0, samples.Length);
+			}
+		}
+
+		public static void PlayClipAtPoint(AudioClip clip, Vector3 position)
+		{
+			PlayClipAtPoint(clip, position, 1f);
+		}
+
+		public static void PlayClipAtPoint(AudioClip clip, Vector3 position, float volume)
+		{
+			Godot.SceneTree? tree = Godot.Engine.GetMainLoop() as Godot.SceneTree;
+			Godot.Node? root = tree?.CurrentScene ?? tree?.Root;
+			if (root == null || clip?.godotStream == null)
+			{
+				return;
+			}
+			Godot.AudioStreamPlayer3D player = new Godot.AudioStreamPlayer3D();
+			player.Stream = clip.godotStream;
+			player.VolumeDb = (float)Mathf.LinearToDb(volume);
+			player.Position = Transform.ToGodotPosition(position);
+			player.Autoplay = true;
+			root.AddChild(player);
+			player.Finished += () => { if (GodotObject.IsInstanceValid(player)) player.QueueFree(); };
 		}
 	}
-})UNITYSRC" },
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Resources/Font.cs)UNITYPATH", R"UNITYSRC(using System;
 
 namespace UnityEngine
 {
-	public class Font
+	public struct CharacterInfo
 	{
-		public Font() => throw new NotImplementedException();
+		public int index;
+		public float advance;
+		public float bearing;
+		public float glyphWidth;
+		public float glyphHeight;
+		public float size;
+		public bool flipped;
+		public FontStyle style;
+		public int minX;
+		public int maxX;
+		public int minY;
+		public int maxY;
 	}
-})UNITYSRC" },
+
+	public class Font : Object
+	{
+		public Font() { }
+
+		public Font(string name)
+		{
+			this.name = name;
+		}
+
+		internal Godot.Font? godot;
+
+		public Font(Godot.Font godotFont)
+		{
+			godot = godotFont;
+			name = godotFont.ResourcePath;
+		}
+
+		public Material? material { get; set; }
+		public string[] fontNames { get; set; } = new string[0];
+		public bool dynamic { get; set; } = true;
+		public bool lineHeight { get; set; } = true;
+		public int fontSize { get; set; } = 16;
+		public CharacterInfo[] characterInfo { get; set; } = new CharacterInfo[0];
+		public Texture2D? texture { get; set; }
+
+		public bool HasCharacter(char c) => true;
+
+		public void RequestCharactersInTexture(string characters, int size = 0, FontStyle style = FontStyle.Normal) { }
+
+		public bool GetCharacterInfo(char ch, out CharacterInfo info, int size = 0, FontStyle style = FontStyle.Normal)
+		{
+			info = new CharacterInfo { index = ch, advance = 8f, glyphWidth = 8f, glyphHeight = size > 0 ? size : fontSize };
+			return true;
+		}
+
+		public static string[] GetOSInstalledFontNames() => Array.Empty<string>();
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Resources/GUIContent.cs)UNITYPATH", R"UNITYSRC(using System;
 
 namespace UnityEngine
 {
 	public class GUIContent
 	{
-		public GUIContent() => throw new NotImplementedException();
-		public GUIContent(string text) => throw new NotImplementedException();
+		public string text { get; set; } = "";
+		public Texture2D? image { get; set; }
+		public string tooltip { get; set; } = "";
+
+		public GUIContent() { }
+
+		public GUIContent(string text)
+		{
+			this.text = text ?? "";
+		}
+
+		public GUIContent(string text, Texture2D? image)
+		{
+			this.text = text ?? "";
+			this.image = image;
+		}
+
+		public GUIContent(string text, string? tooltip)
+		{
+			this.text = text ?? "";
+			this.tooltip = tooltip ?? "";
+		}
+
+		public GUIContent(GUIContent src)
+		{
+			if (src != null)
+			{
+				text = src.text;
+				image = src.image;
+				tooltip = src.tooltip;
+			}
+		}
+
+		public GUIContent(Texture2D image)
+		{
+			this.image = image;
+		}
+
+		public GUIContent(Texture2D image, string? tooltip)
+		{
+			this.image = image;
+			this.tooltip = tooltip ?? "";
+		}
+
+		public static GUIContent none => new GUIContent();
 	}
-})UNITYSRC" },
-	{ R"UNITYPATH(Resources/GUISkin.cs)UNITYPATH", R"UNITYSRC(using System;
-namespace UnityEngine
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Resources/GUISkin.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
 {
 	public class GUISkin
 	{
-		public GUIStyle box;
-		public GUIStyle button;
+		public GUIStyle box { get; set; } = new GUIStyle();
+		public GUIStyle button { get; set; } = new GUIStyle();
+		public GUIStyle label { get; set; } = new GUIStyle();
+		public GUIStyle textField { get; set; } = new GUIStyle();
+		public GUIStyle window { get; set; } = new GUIStyle();
+		public GUIStyle horizontalSlider { get; set; } = new GUIStyle();
+		public GUIStyle verticalSlider { get; set; } = new GUIStyle();
+		public GUIStyle horizontalScrollbar { get; set; } = new GUIStyle();
+		public GUIStyle verticalScrollbar { get; set; } = new GUIStyle();
+		public GUIStyle toggle { get; set; } = new GUIStyle();
+		public GUIStyle textArea { get; set; } = new GUIStyle();
 
-		public GUISkin()
-		{
-			throw new NotImplementedException();
-		}
+		public GUISkin() { }
 	}
 }
 )UNITYSRC" },
@@ -7472,23 +11332,74 @@ namespace UnityEngine
 
 namespace UnityEngine
 {
+	public class GUIStyleState
+	{
+		public Color textColor { get; set; } = new Color(0.5f, 0.5f, 0.5f, 1f);
+		public Texture2D? background { get; set; }
+	}
+
 	public class GUIStyle
 	{
-		public Font font;
-		public FontStyle fontStyle;
-		public bool wordWrap;
-		public TextAnchor alignment;
+		public Font? font { get; set; }
+		public FontStyle fontStyle { get; set; } = FontStyle.Normal;
+		public bool wordWrap { get; set; } = false;
+		public TextAnchor alignment { get; set; } = TextAnchor.UpperLeft;
+		public int fontSize { get; set; } = 0;
+		public bool richText { get; set; } = true;
+		public bool stretchWidth { get; set; } = false;
+		public bool stretchHeight { get; set; } = false;
+		public bool clipping { get; set; } = false;
+		public float fixedWidth { get; set; } = 0f;
+		public float fixedHeight { get; set; } = 0f;
+		public RectOffset border { get; set; } = new RectOffset();
+		public RectOffset margin { get; set; } = new RectOffset();
+		public RectOffset padding { get; set; } = new RectOffset();
+		public RectOffset overflow { get; set; } = new RectOffset();
+		public GUIStyleState normal { get; set; } = new GUIStyleState();
+		public GUIStyleState hover { get; set; } = new GUIStyleState();
+		public GUIStyleState active { get; set; } = new GUIStyleState();
+		public GUIStyleState focused { get; set; } = new GUIStyleState();
+		public GUIStyleState onNormal { get; set; } = new GUIStyleState();
+		public GUIStyleState onHover { get; set; } = new GUIStyleState();
+		public GUIStyleState onActive { get; set; } = new GUIStyleState();
+		public GUIContent? imagePosition { get; set; }
+		public TextClipping textClipping { get; set; } = TextClipping.Overflow;
 
-		public GUIStyle() => throw new NotImplementedException();
-		public GUIStyle(GUIStyle original) => throw new NotImplementedException();
+		public GUIStyle() { }
 
+		public GUIStyle(GUIStyle original)
+		{
+			if (original != null)
+			{
+				font = original.font;
+				fontStyle = original.fontStyle;
+				wordWrap = original.wordWrap;
+				alignment = original.alignment;
+				fontSize = original.fontSize;
+				richText = original.richText;
+			}
+		}
 
 		public float CalcHeight(GUIContent content, float width)
 		{
-			throw new NotImplementedException();
+			return fontSize > 0 ? fontSize + 4f : 16f;
+		}
+
+		public Vector2 CalcSize(GUIContent content)
+		{
+			float height = fontSize > 0 ? fontSize + 4f : 16f;
+			string text = content?.text ?? "";
+			return new Vector2(text.Length * height * 0.5f, height);
 		}
 	}
-})UNITYSRC" },
+
+	public enum TextClipping
+	{
+		Overflow = 0,
+		Clip = 1
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Resources/Material.cs)UNITYPATH", R"UNITYSRC(using Godot;
 
 namespace UnityEngine
@@ -7506,11 +11417,11 @@ namespace UnityEngine
 			godot = new Godot.ShaderMaterial();
 		}
 
-		public Material(Shader shader)
+		public Material(Shader? shader)
 		{
 			_shader = shader;
 			godot = new Godot.ShaderMaterial();
-			if (shader.godot != null)
+			if (shader?.godot != null)
 				godot.Shader = shader.godot;
 		}
 
@@ -7567,20 +11478,104 @@ namespace UnityEngine
 				godot?.SetShaderParameter(name, tex.godotTex);
 		}
 
+		public void SetTextureOffset(string name, Vector2 offset)
+		{
+			if (name == "_MainTex")
+			{
+				mainTextureOffset = offset;
+			}
+			Godot.Vector2 godotOffset = new Godot.Vector2(offset.x, offset.y);
+			godot?.SetShaderParameter(name + "_offset", godotOffset);
+			godot?.SetShaderParameter("uv1_offset", godotOffset);
+		}
+
+		public Vector2 GetTextureOffset(string name)
+		{
+			if (name == "_MainTex")
+			{
+				return mainTextureOffset;
+			}
+			Godot.Variant value = godot?.GetShaderParameter(name + "_offset") ?? default;
+			if (value.VariantType == Godot.Variant.Type.Vector2)
+			{
+				Godot.Vector2 v = value.AsVector2();
+				return new Vector2(v.X, v.Y);
+			}
+			return Vector2.zero;
+		}
+
+		public void SetTextureScale(string name, Vector2 scale)
+		{
+			if (name == "_MainTex")
+			{
+				mainTextureScale = scale;
+			}
+			godot?.SetShaderParameter(name + "_scale", new Godot.Vector2(scale.x, scale.y));
+		}
+
+		public Vector2 GetTextureScale(string name)
+		{
+			if (name == "_MainTex")
+			{
+				return mainTextureScale;
+			}
+			Godot.Variant value = godot?.GetShaderParameter(name + "_scale") ?? default;
+			if (value.VariantType == Godot.Variant.Type.Vector2)
+			{
+				Godot.Vector2 v = value.AsVector2();
+				return new Vector2(v.X, v.Y);
+			}
+			return Vector2.one;
+		}
+
+		public void SetOverrideTag(string tag, string val) { }
+		public string GetTag(string tag, bool searchFallbacks = false, string defaultValue = "") => defaultValue;
+		public void CopyPropertiesFromMaterial(Material mat)
+		{
+			if (mat == null)
+			{
+				return;
+			}
+			_shader = mat._shader;
+			_color = mat._color;
+			_mainTexture = mat._mainTexture;
+			mainTextureOffset = mat.mainTextureOffset;
+			mainTextureScale = mat.mainTextureScale;
+			if (mat.godot != null)
+			{
+				godot = (Godot.ShaderMaterial?)mat.godot.Duplicate();
+			}
+		}
+		public void SetPass(int pass) { }
+		public bool SetPass2(int pass) => true;
+		public bool HasProperty2(string name) => HasProperty(name);
+		public int passCount => 1;
+		public string[] shaderKeywords { get; set; } = new string[0];
+		public bool doubleSidedGI { get; set; }
+		public bool enableInstancing { get; set; }
+
 		public void SetFloat(string name, float value)
 			=> godot?.SetShaderParameter(name, value);
+
+		public void SetFloat(int nameID, float value) => SetFloat(nameID.ToString(), value);
 
 		public void SetInt(string name, int value)
 			=> godot?.SetShaderParameter(name, value);
 
+		public void SetInt(int nameID, int value) => SetInt(nameID.ToString(), value);
+
 		public void SetColor(string name, Color value)
 			=> godot?.SetShaderParameter(name, value.toGodot());
+
+		public void SetColor(int nameID, Color value) => SetColor(nameID.ToString(), value);
 
 		public void SetVector(string name, Vector4 value)
 			=> godot?.SetShaderParameter(name, value.toGodot());
 
+		public void SetVector(int nameID, Vector4 value) => SetVector(nameID.ToString(), value);
 		public void SetVector(string name, Vector3 value)
 			=> godot?.SetShaderParameter(name, (Godot.Vector3)value);
+		public void SetVector(int nameID, Vector3 value) => SetVector(nameID.ToString(), value);
 
 		public void SetMatrix(string name, Matrix4x4 value)
 		{
@@ -7621,6 +11616,245 @@ namespace UnityEngine
 	{
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Resources/PhysicsMaterial2D.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public class PhysicsMaterial2D : Object
+	{
+		public float friction { get; set; } = 0.4f;
+		public float bounciness { get; set; } = 0f;
+
+		public PhysicsMaterial2D() { }
+
+		public PhysicsMaterial2D(string name)
+		{
+			this.name = name;
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Resources/RenderTexture.cs)UNITYPATH", R"UNITYSRC(using Godot;
+using UnityEngine.Rendering;
+
+namespace UnityEngine
+{
+	public enum RenderTextureFormat
+	{
+		ARGB32 = 0,
+		Depth = 1,
+		ARGBHalf = 2,
+		Shadowmap = 3,
+		RGB565 = 4,
+		ARGB4444 = 5,
+		ARGB1555 = 6,
+		Default = 7,
+		ARGB2101010 = 8,
+		DefaultHDR = 9,
+		ARGB64 = 10,
+		ARGBFloat = 11,
+		RGFloat = 12,
+		RGHalf = 13,
+		RFloat = 14,
+		RHalf = 15,
+		R8 = 16,
+		ARGBInt = 17,
+		RGInt = 18,
+		RInt = 19,
+		BGRA32 = 20,
+		RGB111110Float = 22,
+		RG32 = 23,
+		RGBAUShort = 24,
+		RG16 = 25,
+		BGRA10101010_XR = 26,
+		BGR101010_XR = 27,
+		R16 = 28
+	}
+
+	public enum RenderTextureReadWrite
+	{
+		Default = 0,
+		Linear = 1,
+		sRGB = 2
+	}
+
+	public struct RenderTextureDescriptor
+	{
+		public int width;
+		public int height;
+		public int msaaSamples;
+		public int volumeDepth;
+		public int mipCount;
+		public RenderTextureFormat colorFormat;
+		public int depthBufferBits;
+		public bool sRGB;
+		public bool useMipMap;
+		public bool autoGenerateMips;
+		public bool enableRandomWrite;
+		public bool bindMS;
+		public TextureDimension dimension;
+		public GraphicsFormat graphicsFormat;
+		public bool useDynamicScale;
+
+		public RenderTextureDescriptor(int width, int height)
+			: this(width, height, RenderTextureFormat.Default, 24) { }
+
+		public RenderTextureDescriptor(int width, int height, RenderTextureFormat colorFormat, int depthBufferBits = 24)
+		{
+			this.width = width;
+			this.height = height;
+			this.colorFormat = colorFormat;
+			this.depthBufferBits = depthBufferBits;
+			msaaSamples = 1;
+			volumeDepth = 1;
+			mipCount = 1;
+			dimension = TextureDimension.Tex2D;
+			sRGB = true;
+			useMipMap = false;
+			autoGenerateMips = true;
+			enableRandomWrite = false;
+			bindMS = false;
+			useDynamicScale = false;
+			graphicsFormat = GraphicsFormat.R8G8B8A8_SRGB;
+		}
+	}
+
+	/// <summary>
+	/// Off-screen render target wrapper. Godot scripts rarely need to drive
+	/// OnRenderImage directly, so this class models the Unity render-target
+	/// lifecycle (temporary pooling, descriptors and texture properties) and
+	/// exposes a placeholder Godot texture for material bindings.
+	/// </summary>
+	public class RenderTexture : Texture
+	{
+		private static int _nextTemporaryId = 1;
+		private static readonly System.Collections.Generic.Dictionary<int, RenderTexture> _temporaries = new();
+
+		private int _width;
+		private int _height;
+		private Godot.Texture2D? _texture;
+
+		public int depth { get; set; } = 24;
+		public int antiAliasing { get; set; } = 1;
+		public RenderTextureFormat format { get; set; } = RenderTextureFormat.Default;
+		public bool useMipMap { get; set; } = false;
+		public bool autoGenerateMips { get; set; } = true;
+		public bool enableRandomWrite { get; set; } = false;
+		public bool bindTextureMS { get; set; } = false;
+		public bool useDynamicScale { get; set; } = false;
+		public bool sRGB { get; set; } = true;
+		public string name { get; set; } = "";
+		public TextureDimension dimension { get; set; } = TextureDimension.Tex2D;
+		public GraphicsFormat graphicsFormat { get; set; } = GraphicsFormat.R8G8B8A8_SRGB;
+		public int volumeDepth { get; set; } = 1;
+		public bool IsCreated() => _texture != null;
+
+		public static RenderTexture? active { get; set; }
+
+		public override int width => _width;
+		public override int height => _height;
+		public override Godot.Texture2D? godotTex => _texture;
+
+		public RenderTextureDescriptor descriptor => new RenderTextureDescriptor(_width, _height, format, depth);
+
+		public RenderTexture() : this(256, 256, 24) { }
+
+		public RenderTexture(int width, int height, int depth)
+			: this(width, height, depth, RenderTextureFormat.Default) { }
+
+		public RenderTexture(int width, int height, int depth, RenderTextureFormat format)
+		{
+			_width = width > 0 ? width : 1;
+			_height = height > 0 ? height : 1;
+			this.depth = depth;
+			this.format = format;
+		}
+
+		public RenderTexture(int width, int height, int depth, RenderTextureFormat format, RenderTextureReadWrite readWrite)
+			: this(width, height, depth, format)
+		{
+			sRGB = readWrite != RenderTextureReadWrite.Linear;
+		}
+
+		public RenderTexture(RenderTextureDescriptor desc)
+		{
+			_width = desc.width > 0 ? desc.width : 1;
+			_height = desc.height > 0 ? desc.height : 1;
+			depth = desc.depthBufferBits;
+			format = desc.colorFormat;
+			antiAliasing = desc.msaaSamples;
+			useMipMap = desc.useMipMap;
+			autoGenerateMips = desc.autoGenerateMips;
+			enableRandomWrite = desc.enableRandomWrite;
+			sRGB = desc.sRGB;
+			dimension = desc.dimension;
+			graphicsFormat = desc.graphicsFormat;
+			volumeDepth = desc.volumeDepth;
+		}
+
+		public RenderTexture(RenderTexture textureToCopy)
+			: this(textureToCopy != null ? textureToCopy.width : 1, textureToCopy != null ? textureToCopy.height : 1, textureToCopy?.depth ?? 24, textureToCopy?.format ?? RenderTextureFormat.Default) { }
+
+		public bool Create()
+		{
+			if (_texture == null)
+			{
+				Image image = Image.CreateEmpty(1, 1, false, Image.Format.Rgba8);
+				_texture = ImageTexture.CreateFromImage(image);
+			}
+			return true;
+		}
+
+		public void Release()
+		{
+			_texture = null;
+		}
+
+		public void DiscardContents() { }
+
+		public void GenerateMips() { }
+
+		public static RenderTexture GetTemporary(RenderTextureDescriptor desc)
+		{
+			RenderTexture rt = new RenderTexture(desc);
+			rt.Create();
+			_temporaries[_nextTemporaryId++] = rt;
+			return rt;
+		}
+
+		public static RenderTexture GetTemporary(int width, int height, int depthBuffer = 0, RenderTextureFormat format = RenderTextureFormat.Default, RenderTextureReadWrite readWrite = RenderTextureReadWrite.Default, int antiAliasing = 1, bool enableRandomWrite = false, bool useMipMap = false, bool autoGenerateMips = true)
+		{
+			RenderTexture rt = new RenderTexture(width, height, depthBuffer, format, readWrite)
+			{
+				antiAliasing = antiAliasing,
+				enableRandomWrite = enableRandomWrite,
+				useMipMap = useMipMap,
+				autoGenerateMips = autoGenerateMips
+			};
+			rt.Create();
+			_temporaries[_nextTemporaryId++] = rt;
+			return rt;
+		}
+
+		public static void ReleaseTemporary(RenderTexture temp)
+		{
+			if (temp == null)
+			{
+				return;
+			}
+			foreach (System.Collections.Generic.KeyValuePair<int, RenderTexture> entry in _temporaries)
+			{
+				if (ReferenceEquals(entry.Value, temp))
+				{
+					_temporaries.Remove(entry.Key);
+					break;
+				}
+			}
+			temp.Release();
+		}
+
+		public static void SetGlobalShaderProperty(string propertyName) { }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Resources/Resources.cs)UNITYPATH", R"UNITYSRC(using Godot;
 using System;
 
@@ -7653,8 +11887,34 @@ namespace UnityEngine
 			if (typeof(T) == typeof(Texture2D))
 			{
 				var godotTex = GD.Load<Godot.Texture2D>(ResourceRoot + path + TextureExtension);
+				if (godotTex == null) godotTex = GD.Load<Godot.Texture2D>(ResourceRoot + path + ".png");
 				if (godotTex == null) godotTex = GD.Load<Godot.Texture2D>(path); // try absolute
 				return godotTex != null ? (T)(Object)new Texture2D(godotTex) : null;
+			}
+
+			if (typeof(T) == typeof(Font))
+			{
+				var godotFont = GD.Load<Godot.Font>(ResourceRoot + path + ".ttf");
+				if (godotFont == null) godotFont = GD.Load<Godot.Font>(ResourceRoot + path + ".otf");
+				if (godotFont == null) godotFont = GD.Load<Godot.Font>(path);
+				return godotFont != null ? (T)(Object)new Font(godotFont) : null;
+			}
+
+			if (typeof(T) == typeof(TextAsset))
+			{
+				string textPath = path.StartsWith("res://") || System.IO.Path.IsPathRooted(path)
+					? path
+					: ResourceRoot + path;
+				if (!textPath.StartsWith("res://") && !System.IO.Path.IsPathRooted(textPath))
+				{
+					textPath = "res://" + textPath;
+				}
+				using var file = Godot.FileAccess.Open(textPath, Godot.FileAccess.ModeFlags.Read);
+				if (file == null)
+				{
+					return null;
+				}
+				return (T)(Object)new TextAsset(file.GetAsText());
 			}
 
 			if (typeof(T) == typeof(Mesh))
@@ -7689,6 +11949,126 @@ namespace UnityEngine
 			return null;
 		}
 
+		public static Object? Load(string path)
+		{
+			return Load(path, typeof(Object));
+		}
+
+		public static Object? Load(string path, Type systemTypeInstance)
+		{
+			if (systemTypeInstance == null)
+			{
+				return null;
+			}
+			if (systemTypeInstance == typeof(Texture2D))
+			{
+				return Load<Texture2D>(path);
+			}
+			if (systemTypeInstance == typeof(Mesh))
+			{
+				return Load<Mesh>(path);
+			}
+			if (systemTypeInstance == typeof(Shader))
+			{
+				return Load<Shader>(path);
+			}
+			if (systemTypeInstance == typeof(Material))
+			{
+				return Load<Material>(path);
+			}
+			if (systemTypeInstance == typeof(Font))
+			{
+				var godotFont = GD.Load<Godot.Font>(ResourceRoot + path + ".ttf");
+				if (godotFont == null) godotFont = GD.Load<Godot.Font>(ResourceRoot + path + ".otf");
+				if (godotFont == null) godotFont = GD.Load<Godot.Font>(path);
+				return godotFont != null ? new Font(godotFont) : null;
+			}
+			if (systemTypeInstance == typeof(TextAsset))
+			{
+				string textPath = path.StartsWith("res://") || System.IO.Path.IsPathRooted(path)
+					? path
+					: ResourceRoot + path;
+				if (!textPath.StartsWith("res://") && !System.IO.Path.IsPathRooted(textPath))
+				{
+					textPath = "res://" + textPath;
+				}
+				string resolved = textPath;
+				if (!resolved.EndsWith(".txt") && !resolved.EndsWith(".json") && !resolved.EndsWith(".bytes"))
+				{
+					resolved += ".txt";
+				}
+				using var file = Godot.FileAccess.Open(resolved, Godot.FileAccess.ModeFlags.Read);
+				if (file == null)
+				{
+					return null;
+				}
+				return new TextAsset(file.GetAsText());
+			}
+			if (systemTypeInstance == typeof(AudioClip))
+			{
+				return Load<AudioClip>(path);
+			}
+			Debug.LogWarning($"Resources.Load(\"{path}\", typeof({systemTypeInstance.Name})): type not supported.");
+			return null;
+		}
+
+		public static T? GetBuiltinResource<T>(string path) where T : Object
+		{
+			return GetBuiltinResource(typeof(T), path) as T;
+		}
+
+		public static Object? GetBuiltinResource(Type type, string path)
+		{
+			if (type == null)
+			{
+				return null;
+			}
+			if (type == typeof(Font))
+			{
+				return new Font(ThemeDB.FallbackFont) { name = path };
+			}
+			if (type == typeof(Texture2D))
+			{
+				Godot.Texture2D? fallback = ThemeDB.FallbackIcon;
+				return fallback != null ? new Texture2D(fallback) : null;
+			}
+			if (type == typeof(Material))
+			{
+				return new Material(Shader.Find(path));
+			}
+			if (type == typeof(Shader))
+			{
+				return Shader.Find(path);
+			}
+			if (type == typeof(Mesh))
+			{
+				string lower = (path ?? "").ToLowerInvariant();
+				if (lower.Contains("sphere"))
+				{
+					return GameObject.CreatePrimitiveMesh(PrimitiveType.Sphere);
+				}
+				if (lower.Contains("capsule"))
+				{
+					return GameObject.CreatePrimitiveMesh(PrimitiveType.Capsule);
+				}
+				if (lower.Contains("cylinder"))
+				{
+					return GameObject.CreatePrimitiveMesh(PrimitiveType.Cylinder);
+				}
+				if (lower.Contains("plane"))
+				{
+					return GameObject.CreatePrimitiveMesh(PrimitiveType.Plane);
+				}
+				if (lower.Contains("quad"))
+				{
+					return GameObject.CreatePrimitiveMesh(PrimitiveType.Quad);
+				}
+				return GameObject.CreatePrimitiveMesh(PrimitiveType.Cube);
+			}
+			Debug.LogWarning($"Resources.GetBuiltinResource: type '{type.Name}' is not supported.");
+			return null;
+		}
+
 		public static AsyncOperation UnloadUnusedAssets()
 		{
 			var asyncOp = new AsyncOperation { isDone = true };
@@ -7699,7 +12079,9 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
-	{ R"UNITYPATH(Resources/Shader.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+	{ R"UNITYPATH(Resources/Shader.cs)UNITYPATH", R"UNITYSRC(using System.Collections.Generic;
+
+namespace UnityEngine
 {
 	/// <summary>
 	/// Wraps a Godot shader resource.
@@ -7708,11 +12090,80 @@ namespace UnityEngine
 	{
 		public Godot.Shader? godot;
 
-		public static Shader? Find(string name)
+		private static readonly Dictionary<string, Shader> _builtin = new();
+
+		public bool isSupported => true;
+
+		public static void EnableKeyword(string keyword) { }
+		public static void DisableKeyword(string keyword) { }
+		public static bool IsKeywordEnabled(string keyword) => false;
+
+		public static int PropertyToID(string name)
 		{
-			// In Godot, shaders are loaded from files. This method is provided for API compat.
-			Debug.LogWarning($"Shader.Find(\"{name}\"): use Resources.Load<Shader>(path) instead.");
-			return null;
+			if (string.IsNullOrEmpty(name))
+			{
+				return 0;
+			}
+			unchecked
+			{
+				int hash = 23;
+				foreach (char c in name)
+				{
+					hash = hash * 31 + c;
+				}
+				return hash;
+			}
+		}
+
+		public static void SetGlobalFloat(string name, float value) { }
+		public static void SetGlobalFloat(int nameID, float value) { }
+		public static void SetGlobalInt(string name, int value) { }
+		public static void SetGlobalInt(int nameID, int value) { }
+		public static void SetGlobalColor(string name, Color value) { }
+		public static void SetGlobalColor(int nameID, Color value) { }
+		public static void SetGlobalVector(string name, Vector4 value) { }
+		public static void SetGlobalVector(int nameID, Vector4 value) { }
+		public static void SetGlobalTexture(string name, Texture value) { }
+		public static void SetGlobalTexture(int nameID, Texture value) { }
+
+		private const string BuiltinShaderCode = @"
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+uniform vec4 _Color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform sampler2D _MainTex : source_color, filter_linear_mipmap, repeat_enable, hint_default_white;
+uniform vec4 _EmissionColor : source_color = vec4(0.0, 0.0, 0.0, 1.0);
+uniform float _EmissionStrength = 0.0;
+uniform float _Metallic = 0.0;
+uniform float _Glossiness = 0.5;
+uniform float _Mode = 0.0;
+uniform float _SrcBlend = 1.0;
+uniform float _DstBlend = 0.0;
+uniform float _ZWrite = 1.0;
+uniform float _Cutoff = 0.5;
+void fragment() {
+	vec4 tex = texture(_MainTex, UV);
+	ALBEDO = tex.rgb * _Color.rgb;
+	ALPHA = tex.a * _Color.a;
+	METALLIC = _Metallic;
+	ROUGHNESS = 1.0 - _Glossiness;
+	EMISSION = _EmissionColor.rgb * _EmissionStrength;
+}
+";
+
+		public static Shader Find(string name)
+		{
+			if (string.IsNullOrEmpty(name))
+			{
+				return null;
+			}
+			if (_builtin.TryGetValue(name, out Shader? cached))
+			{
+				return cached;
+			}
+			Godot.Shader godotShader = new Godot.Shader { Code = BuiltinShaderCode };
+			Shader shader = new Shader { godot = godotShader, name = name };
+			_builtin[name] = shader;
+			return shader;
 		}
 	}
 }
@@ -8005,35 +12456,209 @@ namespace UnityEngine
 }
 
 )UNITYSRC" },
-	{ R"UNITYPATH(SceneManagement/Scene.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.SceneManagement
+	{ R"UNITYPATH(SceneManagement/Scene.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+
+namespace UnityEngine.SceneManagement
 {
 	public class Scene
 	{
 		public int buildIndex = 0;
 		public string name = "";
 		public string path = "";
+		public bool isLoaded = true;
+		public int rootCount => 1;
+		public bool IsValid() => isLoaded;
+
+		public GameObject[] GetRootGameObjects()
+		{
+			Godot.SceneTree? tree = Godot.Engine.GetMainLoop() as Godot.SceneTree;
+			if (tree?.CurrentScene == null)
+			{
+				return Array.Empty<GameObject>();
+			}
+			List<GameObject> roots = new List<GameObject>();
+			foreach (Godot.Node child in tree.CurrentScene.GetChildren())
+			{
+				GameObject? wrapper = GameObject.ForNode(child);
+				if (wrapper != null)
+				{
+					roots.Add(wrapper);
+				}
+			}
+			return roots.ToArray();
+		}
 	}
-})UNITYSRC" },
-	{ R"UNITYPATH(SceneManagement/SceneManager.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.SceneManagement
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(SceneManagement/SceneManager.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using Godot;
+
+namespace UnityEngine.SceneManagement
 {
+	public enum LoadSceneMode
+	{
+		Single = 0,
+		Additive = 1
+	}
+
 	public static class SceneManager
 	{
-		public static void LoadScene(int index)
+		public static int sceneCount => 1;
+		public static int sceneCountInBuildSettings => Math.Max(1, _buildScenes.Count);
+		private static readonly List<string> _buildScenes = new List<string>();
+		private static Scene _activeScene = new Scene { name = "Scene", path = "", buildIndex = 0, isLoaded = true };
+
+		public static event Action<Scene, LoadSceneMode>? sceneLoaded;
+		public static event Action<Scene>? sceneUnloaded;
+		public static event Action<Scene, Scene>? activeSceneChanged;
+
+		public static void LoadScene(string sceneName, LoadSceneMode mode = LoadSceneMode.Single)
 		{
-			Debug.Log("SceneManager.LoadScene not implemented");
+			ActiveGodotScene(sceneName);
 		}
 
-
-		public static void LoadScene(string name)
+		public static void LoadScene(int sceneBuildIndex, LoadSceneMode mode = LoadSceneMode.Single)
 		{
-			Debug.Log("SceneManager.LoadScene not implemented");
+			if (sceneBuildIndex >= 0 && sceneBuildIndex < _buildScenes.Count)
+			{
+				ActiveGodotScene(_buildScenes[sceneBuildIndex]);
+			}
 		}
 
-
-		public static Scene GetActiveScene()
+		public static AsyncOperation LoadSceneAsync(string sceneName, LoadSceneMode mode = LoadSceneMode.Single)
 		{
-			Debug.Log("SceneManager.GetActiveScene not implemented");
-			return new Scene();
+			LoadScene(sceneName, mode);
+			return new AsyncOperation { isDone = true, progress = 1f };
+		}
+
+		public static AsyncOperation LoadSceneAsync(int sceneBuildIndex, LoadSceneMode mode = LoadSceneMode.Single)
+		{
+			LoadScene(sceneBuildIndex, mode);
+			return new AsyncOperation { isDone = true, progress = 1f };
+		}
+
+		public static AsyncOperation UnloadSceneAsync(Scene scene)
+		{
+			sceneUnloaded?.Invoke(scene);
+			return new AsyncOperation { isDone = true, progress = 1f };
+		}
+
+		public static AsyncOperation UnloadSceneAsync(string sceneName)
+		{
+			return UnloadSceneAsync(new Scene { name = sceneName });
+		}
+
+		public static AsyncOperation UnloadSceneAsync(int sceneBuildIndex)
+		{
+			return UnloadSceneAsync(new Scene { buildIndex = sceneBuildIndex });
+		}
+
+		public static Scene GetActiveScene() => _activeScene;
+
+		public static bool SetActiveScene(Scene scene)
+		{
+			Scene previous = _activeScene;
+			_activeScene = scene ?? _activeScene;
+			activeSceneChanged?.Invoke(previous, _activeScene);
+			return true;
+		}
+
+		public static Scene GetSceneAt(int index)
+		{
+			return index == 0 ? _activeScene : new Scene { name = "", isLoaded = false };
+		}
+
+		public static Scene GetSceneByName(string name)
+		{
+			if (_activeScene.name == name)
+			{
+				return _activeScene;
+			}
+			return new Scene { name = name ?? "", isLoaded = false };
+		}
+
+		public static Scene GetSceneByPath(string scenePath)
+		{
+			if (_activeScene.path == scenePath)
+			{
+				return _activeScene;
+			}
+			return new Scene { path = scenePath ?? "", isLoaded = false };
+		}
+
+		public static Scene GetSceneByBuildIndex(int buildIndex)
+		{
+			if (buildIndex >= 0 && buildIndex < _buildScenes.Count)
+			{
+				return GetSceneByName(_buildScenes[buildIndex]);
+			}
+			return new Scene { buildIndex = buildIndex, isLoaded = false };
+		}
+
+		public static Scene CreateScene(string sceneName)
+		{
+			return new Scene { name = sceneName ?? "", isLoaded = false };
+		}
+
+		public static void MoveGameObjectToScene(GameObject go, Scene scene) { }
+
+		private static void ActiveGodotScene(string sceneName)
+		{
+			if (string.IsNullOrEmpty(sceneName))
+			{
+				return;
+			}
+			SceneTree? tree = Engine.GetMainLoop() as SceneTree;
+			if (tree == null)
+			{
+				return;
+			}
+			string path = sceneName;
+			if (!path.StartsWith("res://", StringComparison.Ordinal))
+			{
+				string[] candidates = new string[]
+				{
+					"res://Scenes/" + sceneName + ".tscn",
+					"res://Scenes/" + sceneName,
+					"res://" + sceneName + ".tscn",
+					"res://" + sceneName
+				};
+				path = "";
+				foreach (string candidate in candidates)
+				{
+					if (ResourceLoader.Exists(candidate))
+					{
+						path = candidate;
+						break;
+					}
+				}
+			}
+			Scene next = new Scene
+			{
+				name = sceneName,
+				path = path,
+				buildIndex = Math.Max(0, _buildScenes.IndexOf(sceneName)),
+				isLoaded = true
+			};
+			Scene previous = _activeScene;
+			_activeScene = next;
+			if (!string.IsNullOrEmpty(path) && ResourceLoader.Exists(path))
+			{
+				tree.ChangeSceneToFile(path);
+			}
+			sceneUnloaded?.Invoke(previous);
+			sceneLoaded?.Invoke(next, LoadSceneMode.Single);
+			activeSceneChanged?.Invoke(previous, next);
+		}
+
+		internal static void RegisterBuildScene(string sceneName)
+		{
+			if (!string.IsNullOrEmpty(sceneName) && !_buildScenes.Contains(sceneName))
+			{
+				_buildScenes.Add(sceneName);
+			}
 		}
 	}
 }
@@ -8103,6 +12728,1188 @@ namespace UnityEngine
 		LandscapeLeft = 3,
 		LandscapeRight = 4,
 		AutoRotation = 5
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(TMPro/TMPro.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.TextCore;
+using UnityEngine.TextCore.LowLevel;
+using UnityEngine.UI;
+
+namespace TMPro
+{
+	public enum AtlasPopulationMode
+	{
+		Static = 0,
+		Dynamic = 1,
+		DynamicOS = 2
+	}
+
+	public enum OTL_FeatureTag
+	{
+		kern = 0,
+		liga = 1,
+		clig = 2,
+		calt = 3,
+		frac = 4,
+		numr = 5,
+		dnom = 6,
+		sups = 7,
+		subs = 8,
+		smcp = 9,
+		c2sc = 10,
+		onum = 11,
+		lnum = 12,
+		pnum = 13,
+		tnum = 14
+	}
+
+	public enum TextAlignmentOptions
+	{
+		TopLeft = 257,
+		Top = 258,
+		TopRight = 260,
+		TopJustified = 264,
+		TopFlush = 272,
+		TopGeoAligned = 288,
+		Left = 513,
+		Center = 514,
+		Right = 516,
+		Justified = 520,
+		Flush = 528,
+		CenterGeoAligned = 544,
+		BottomLeft = 1025,
+		Bottom = 1026,
+		BottomRight = 1028,
+		BottomJustified = 1032,
+		BottomFlush = 1040,
+		BottomGeoAligned = 1056,
+		BaselineLeft = 2049,
+		Baseline = 2050,
+		BaselineRight = 2052,
+		BaselineJustified = 2056,
+		BaselineFlush = 2064,
+		BaselineGeoAligned = 2080,
+		MidlineLeft = 4097,
+		Midline = 4098,
+		MidlineRight = 4100,
+		MidlineJustified = 4104,
+		MidlineFlush = 4112,
+		MidlineGeoAligned = 4128,
+		CaplineLeft = 8193,
+		Capline = 8194,
+		CaplineRight = 8196,
+		CaplineJustified = 8200,
+		CaplineFlush = 8208,
+		CaplineGeoAligned = 8224
+	}
+
+	[Flags]
+	public enum FontStyles
+	{
+		Normal = 0,
+		Bold = 1,
+		Italic = 2,
+		Underline = 4,
+		LowerCase = 8,
+		UpperCase = 16,
+		SmallCaps = 32,
+		Strikethrough = 64,
+		Superscript = 128,
+		Subscript = 256,
+		Highlight = 512,
+		SuperscriptAndSubscript = 384
+	}
+
+	public enum TextOverflowModes
+	{
+		Overflow = 0,
+		Ellipsis = 1,
+		Masking = 2,
+		Truncate = 3,
+		ScrollRect = 4,
+		Page = 5,
+		Linked = 6
+	}
+
+	public enum TextWrappingModes
+	{
+		NoWrap = 0,
+		Normal = 1,
+		PreserveWhitespace = 2,
+		PreserveWhitespaceNoWrap = 3
+	}
+
+	public enum TextureMappingOptions
+	{
+		Character = 0,
+		Line = 1,
+		Paragraph = 2,
+		MatchAspect = 3
+	}
+
+	public enum HorizontalAlignmentOptions
+	{
+		Left = 0,
+		Center = 1,
+		Right = 2,
+		Justified = 3,
+		Flush = 4,
+		Geometry = 5
+	}
+
+	public enum VerticalAlignmentOptions
+	{
+		Top = 0,
+		Middle = 1,
+		Bottom = 2,
+		Baseline = 3,
+		Geometry = 4,
+		Capline = 5
+	}
+
+	public enum VertexSortingOrder
+	{
+		Normal = 0,
+		Reverse = 1
+	}
+
+	public enum TextRenderFlags
+	{
+		DontRender = 0,
+		Render = 1
+	}
+
+	public class TMP_FontAsset : UnityEngine.Object
+	{
+		public Font? sourceFontFile { get; set; }
+		public int atlasWidth { get; set; } = 1024;
+		public int atlasHeight { get; set; } = 1024;
+		public int atlasPadding { get; set; } = 9;
+		public bool isMultiAtlasTexturesEnabled { get; set; } = true;
+		public FaceInfo faceInfo { get; set; } = new FaceInfo();
+		public Material? material { get; set; } = new Material();
+		public AtlasPopulationMode atlasPopulationMode { get; set; } = AtlasPopulationMode.Dynamic;
+		public Texture2D? atlasTexture { get; set; }
+
+		public TMP_FontAsset() { }
+		public TMP_FontAsset(string name)
+		{
+			this.name = name;
+		}
+
+		public static TMP_FontAsset? CreateFontAsset(Font font) => new TMP_FontAsset(font?.name ?? "");
+		public static TMP_FontAsset? CreateFontAsset(string fontPath) => new TMP_FontAsset();
+		public static TMP_FontAsset? CreateFontAsset(Font font, int samplingPointSize, int atlasPadding, GlyphRenderMode renderMode, int atlasWidth, int atlasHeight, AtlasPopulationMode atlasPopulationMode, bool enableMultiAtlasSupport = true)
+		{
+			return new TMP_FontAsset(font?.name ?? "")
+			{
+				sourceFontFile = font,
+				atlasWidth = atlasWidth,
+				atlasHeight = atlasHeight,
+				atlasPadding = atlasPadding,
+				atlasPopulationMode = atlasPopulationMode,
+				isMultiAtlasTexturesEnabled = enableMultiAtlasSupport
+			};
+		}
+		public bool TryAddCharacters(string characters, out string missingCharacters)
+		{
+			missingCharacters = "";
+			return true;
+		}
+		public bool TryAddCharacters(uint[] unicodes, out uint[] missingUnicodes)
+		{
+			missingUnicodes = Array.Empty<uint>();
+			return true;
+		}
+		public bool HasCharacter(int character) => true;
+		public bool HasCharacter(char character) => true;
+	}
+
+	public class TMP_SpriteAsset : UnityEngine.Object
+	{
+		public Texture2D? spriteSheet { get; set; }
+	}
+
+	public class TMP_StyleSheet : UnityEngine.Object { }
+
+	public class TMP_ColorGradient : UnityEngine.Object
+	{
+		public Color topLeft { get; set; } = Color.white;
+		public Color topRight { get; set; } = Color.white;
+		public Color bottomLeft { get; set; } = Color.white;
+		public Color bottomRight { get; set; } = Color.white;
+	}
+
+	public abstract partial class TMP_InputValidator : ScriptableObject
+	{
+		public abstract char Validate(ref string text, ref int pos, char ch);
+	}
+
+	public class TMP_TextInfoDebug { }
+
+	public class TMP_Settings : UnityEngine.Object
+	{
+		public static TMP_FontAsset? defaultFontAsset { get; set; }
+		public static TMP_SpriteAsset? defaultSpriteAsset { get; set; }
+		public static TMP_StyleSheet? defaultStyleSheet { get; set; }
+		public static bool enableWordWrapping { get; set; } = true;
+		public static bool enableExtraPadding { get; set; } = false;
+		public static bool enableRichText { get; set; } = true;
+	}
+
+	public partial class TMP_Text : MaskableGraphic
+	{
+		private string _text = "";
+		private TMP_FontAsset? _font;
+		private float _fontSize = 36f;
+		private bool _enableAutoSizing = false;
+		private float _fontSizeMin = 10f;
+		private float _fontSizeMax = 72f;
+		private FontStyles _fontStyle = FontStyles.Normal;
+		private TextAlignmentOptions _alignment = TextAlignmentOptions.TopLeft;
+		private bool _richText = true;
+		private float _characterSpacing = 0f;
+		private float _wordSpacing = 0f;
+		private float _lineSpacing = 0f;
+		private float _paragraphSpacing = 0f;
+		private Color _faceColor = Color.white;
+		private Color _outlineColor = Color.black;
+		private float _outlineWidth = 0f;
+		private bool _enableWordWrapping = true;
+		private TextOverflowModes _overflowMode = TextOverflowModes.Overflow;
+		private TextWrappingModes _textWrappingMode = TextWrappingModes.Normal;
+		private bool _raycastTarget = true;
+		private bool _isRightToLeftText = false;
+		private bool _enableCulling = false;
+		private bool _ignoreVisibility = false;
+
+		public virtual string text
+		{
+			get => _text;
+			set
+			{
+				_text = value ?? "";
+				SyncGodotText();
+			}
+		}
+
+		public virtual TMP_FontAsset? font
+		{
+			get => _font;
+			set => _font = value;
+		}
+
+		public virtual float fontSize
+		{
+			get => _fontSize;
+			set => _fontSize = value;
+		}
+
+		public virtual bool enableAutoSizing
+		{
+			get => _enableAutoSizing;
+			set => _enableAutoSizing = value;
+		}
+
+		public virtual float fontSizeMin
+		{
+			get => _fontSizeMin;
+			set => _fontSizeMin = value;
+		}
+
+		public virtual float fontSizeMax
+		{
+			get => _fontSizeMax;
+			set => _fontSizeMax = value;
+		}
+
+		public virtual FontStyles fontStyle
+		{
+			get => _fontStyle;
+			set => _fontStyle = value;
+		}
+
+		public virtual TextAlignmentOptions alignment
+		{
+			get => _alignment;
+			set => _alignment = value;
+		}
+
+		public virtual bool richText
+		{
+			get => _richText;
+			set => _richText = value;
+		}
+
+		public virtual float characterSpacing
+		{
+			get => _characterSpacing;
+			set => _characterSpacing = value;
+		}
+
+		public virtual float wordSpacing
+		{
+			get => _wordSpacing;
+			set => _wordSpacing = value;
+		}
+
+		public virtual float lineSpacing
+		{
+			get => _lineSpacing;
+			set => _lineSpacing = value;
+		}
+
+		public virtual float paragraphSpacing
+		{
+			get => _paragraphSpacing;
+			set => _paragraphSpacing = value;
+		}
+
+		public virtual Color faceColor
+		{
+			get => _faceColor;
+			set => _faceColor = value;
+		}
+
+		public virtual Color outlineColor
+		{
+			get => _outlineColor;
+			set => _outlineColor = value;
+		}
+
+		public virtual float outlineWidth
+		{
+			get => _outlineWidth;
+			set => _outlineWidth = value;
+		}
+
+		public virtual bool enableWordWrapping
+		{
+			get => _enableWordWrapping;
+			set
+			{
+				_enableWordWrapping = value;
+				_textWrappingMode = value ? TextWrappin)UNITYSRC"
+R"UNITYSRC(gModes.Normal : TextWrappingModes.NoWrap;
+			}
+		}
+
+		public virtual TextWrappingModes textWrappingMode
+		{
+			get => _textWrappingMode;
+			set
+			{
+				_textWrappingMode = value;
+				_enableWordWrapping = value == TextWrappingModes.Normal || value == TextWrappingModes.PreserveWhitespace;
+			}
+		}
+
+		public virtual TextOverflowModes overflowMode
+		{
+			get => _overflowMode;
+			set => _overflowMode = value;
+		}
+
+		public virtual bool isRightToLeftText
+		{
+			get => _isRightToLeftText;
+			set => _isRightToLeftText = value;
+		}
+
+		public virtual bool enableCulling
+		{
+			get => _enableCulling;
+			set => _enableCulling = value;
+		}
+
+		public virtual bool ignoreVisibility
+		{
+			get => _ignoreVisibility;
+			set => _ignoreVisibility = value;
+		}
+
+		public override Color color
+		{
+			get => base.color;
+			set => base.color = value;
+		}
+
+		public bool isTextOverflowing => false;
+		public bool isTextTruncated => false;
+		public float preferredWidth => _text != null ? _text.Length * _fontSize * 0.5f : 0f;
+		public float preferredHeight => _fontSize;
+		public float renderedWidth => preferredWidth;
+		public float renderedHeight => preferredHeight;
+		public int maxVisibleCharacters { get; set; } = 99999;
+		public int firstVisibleCharacter { get; set; } = 0;
+		public int maxVisibleWords { get; set; } = 99999;
+		public float maxVisibleLines { get; set; } = 0f;
+		public int pageToDisplay { get; set; } = 0;
+		public Vector2 margin { get; set; } = Vector2.zero;
+		public Vector4 margin2 { get; set; } = Vector4.zero;
+		public TextRenderFlags renderMode { get; set; } = TextRenderFlags.Render;
+		public VertexSortingOrder geometrySortingOrder { get; set; } = VertexSortingOrder.Normal;
+		public TextureMappingOptions horizontalMapping { get; set; } = TextureMappingOptions.Character;
+		public TextureMappingOptions verticalMapping { get; set; } = TextureMappingOptions.Character;
+		public bool isOrthographic { get; set; } = false;
+		public float alpha { get; set; } = 1f;
+		private readonly TMP_TextInfo _textInfo = new TMP_TextInfo();
+		public TMP_TextInfo textInfo
+		{
+			get
+			{
+				_textInfo.characterCount = _text != null ? _text.Length : 0;
+				return _textInfo;
+			}
+		}
+		public Bounds bounds => new Bounds(new Vector3(preferredWidth * 0.5f, 0f, 0f), new Vector3(preferredWidth, preferredHeight, 0f));
+		public Bounds textBounds => bounds;
+		public Mesh mesh => textInfo.meshInfo[0].mesh ?? new Mesh();
+		public bool havePropertiesChanged { get; set; } = false;
+		public Material? fontSharedMaterial { get; set; }
+		public Material? fontMaterial
+		{
+			get => fontSharedMaterial;
+			set => fontSharedMaterial = value;
+		}
+		public List<OTL_FeatureTag> fontFeatures { get; } = new List<OTL_FeatureTag>();
+		public bool extraPadding { get; set; } = false;
+		public bool enableExtraPadding { get; set; } = false;
+		public bool isTextObjectScaleStatic { get; set; } = false;
+		public bool autoSizeTextContainer { get; set; } = false;
+		public bool isOverlay { get; set; } = false;
+
+		public Vector2 GetPreferredValues() => new Vector2(preferredWidth, preferredHeight);
+		public Vector2 GetPreferredValues(float width, float height) => new Vector2(preferredWidth, preferredHeight);
+		public Vector2 GetPreferredValues(string text) => new Vector2(preferredWidth, preferredHeight);
+		public Vector2 GetPreferredValues(string text, float width, float height) => new Vector2(preferredWidth, preferredHeight);
+
+		public void SetText(string text)
+		{
+			this.text = text;
+		}
+
+		public void SetText(string text, bool syncTextInputBox)
+		{
+			this.text = text;
+		}
+
+		public void SetText(string text, params object[] args)
+		{
+			this.text = args != null && args.Length > 0 ? string.Format(text ?? "", args) : (text ?? "");
+		}
+
+		public void UpdateVertexData() { }
+		public void UpdateVertexData(TMP_VertexDataUpdateFlags flags) { }
+		public void UpdateGeometry(Mesh mesh, int index) { }
+
+		public void SetCharArray(char[] sourceText, int start, int length)
+		{
+			this.text = sourceText != null && length > 0 && start >= 0 && start + length <= sourceText.Length
+				? new string(sourceText, start, length)
+				: "";
+		}
+
+		public void SetCharArray(char[] sourceText)
+		{
+			this.text = sourceText != null ? new string(sourceText) : "";
+		}
+
+		public void ForceMeshUpdate() { }
+		public void ForceMeshUpdate(bool ignoreActiveState, bool forceTextReparsing) { }
+		public void UpdateMeshPadding() { }
+		public override void SetAllDirty()
+		{
+			base.SetAllDirty();
+			SyncGodotText();
+		}
+
+		public override void SetVerticesDirty()
+		{
+			base.SetVerticesDirty();
+			SyncGodotText();
+		}
+
+		protected virtual void SyncGodotText()
+		{
+			if (gameObject?.godot is Godot.Label label)
+			{
+				label.Text = _text;
+			}
+		}
+	}
+
+	public partial class TextMeshProUGUI : TMP_Text
+	{
+		private bool _enableAutoSizing2 = false;
+		public bool enableAutoSizing2
+		{
+			get => _enableAutoSizing2;
+			set => _enableAutoSizing2 = value;
+		}
+		public bool isOverlayEnabled { get; set; } = false;
+	}
+
+	public partial class TextMeshPro : TMP_Text
+	{
+		public bool isOverlayEnabled { get; set; } = false;
+		public TextContainer? textContainer { get; set; }
+	}
+
+	public enum TextContainerAnchors
+	{
+		TopLeft = 0,
+		Top = 1,
+		TopRight = 2,
+		Left = 3,
+		Middle = 4,
+		Right = 5,
+		BottomLeft = 6,
+		Bottom = 7,
+		BottomRight = 8
+	}
+
+	public class TextContainer : Component
+	{
+		public Vector2 margin { get; set; } = Vector2.zero;
+		public bool enableAutoSizing { get; set; } = false;
+		public float width { get; set; } = 0f;
+		public float height { get; set; } = 0f;
+		public TextContainerAnchors anchorPosition { get; set; } = TextContainerAnchors.TopLeft;
+	}
+
+	public partial class TMP_InputField : Selectable
+	{
+		private string _text = "";
+		private bool _isFocused = false;
+		private int _caretPosition = 0;
+		private int _selectionAnchorPosition = 0;
+		private int _selectionFocusPosition = 0;
+
+		public class OnChangeEvent : UnityEvent<string> { }
+		public class SubmitEvent : UnityEvent<string> { }
+		public class SelectionEvent : UnityEvent<string> { }
+		public class TextSelectionEvent : UnityEvent<string, int, int> { }
+		public class TouchScreenKeyboardEvent : UnityEvent<object> { }
+
+		public string text
+		{
+			get => _text;
+			set
+			{
+				string newValue = value ?? "";
+				if (_text != newValue)
+				{
+					_text = newValue;
+					onValueChanged.Invoke(_text);
+					SyncGodotText();
+				}
+			}
+		}
+
+		public OnChangeEvent onValueChanged = new OnChangeEvent();
+		public SubmitEvent onEndEdit = new SubmitEvent();
+		public SubmitEvent onSubmit = new SubmitEvent();
+		public SelectionEvent onSelect = new SelectionEvent();
+		public SelectionEvent onDeselect = new SelectionEvent();
+		public TextSelectionEvent onTextSelection = new TextSelectionEvent();
+		public TextSelectionEvent onEndTextSelection = new TextSelectionEvent();
+		public TouchScreenKeyboardEvent onTouchScreenKeyboardStatusChanged = new TouchScreenKeyboardEvent();
+
+		public TMP_Text? textComponent { get; set; }
+		public Graphic? placeholder { get; set; }
+		public ContentType contentType { get; set; } = ContentType.Standard;
+		public InputType inputType { get; set; } = InputType.Standard;
+		public LineType lineType { get; set; } = LineType.SingleLine;
+		public CharacterValidation characterValidation { get; set; } = CharacterValidation.None;
+		public int characterLimit { get; set; } = 0;
+		public bool readOnly { get; set; } = false;
+		public bool isFocused => _isFocused;
+		public int caretPosition
+		{
+			get => _caretPosition;
+			set => _caretPosition = value;
+		}
+		public int caretWidth { get; set; } = 1;
+		public Color caretColor { get; set; } = Color.black;
+		public bool customCaretColor { get; set; } = false;
+		public Color selectionColor { get; set; } = new Color(0.658f, 0.807f, 1f, 0.5f);
+		public bool shouldHideMobileInput { get; set; } = true;
+		public bool shouldHideSoftKeyboard { get; set; } = false;
+		public bool multiLine => lineType == LineType.MultiLineNewline || lineType == LineType.MultiLineSubmit;
+		p)UNITYSRC"
+R"UNITYSRC(ublic int selectionAnchorPosition
+		{
+			get => _selectionAnchorPosition;
+			set => _selectionAnchorPosition = value;
+		}
+		public int selectionFocusPosition
+		{
+			get => _selectionFocusPosition;
+			set => _selectionFocusPosition = value;
+		}
+		public bool isReadOnly => readOnly;
+		public float pointSize { get; set; } = 14f;
+		public float fontSize { get; set; } = 14f;
+		public bool richText { get; set; } = true;
+
+		public void ActivateInputField() { _isFocused = true; }
+		public void DeactivateInputField()
+		{
+			if (_isFocused)
+			{
+				_isFocused = false;
+				onEndEdit.Invoke(_text);
+			}
+		}
+		public void SetTextWithoutNotify(string input)
+		{
+			_text = input ?? "";
+			SyncGodotText();
+		}
+		public void MoveTextEnd(bool shift) { }
+		public void MoveTextStart(bool shift) { }
+		public void ForceLabelUpdate() { }
+		public void ReleaseSelection() { }
+
+		private void SyncGodotText()
+		{
+			if (gameObject?.godot is Godot.LineEdit edit)
+			{
+				edit.Text = _text;
+			}
+		}
+
+		public enum ContentType
+		{
+			Standard = 0,
+			Autocorrected = 1,
+			IntegerNumber = 2,
+			DecimalNumber = 3,
+			Alphanumeric = 4,
+			Name = 5,
+			EmailAddress = 6,
+			Password = 7,
+			Pin = 8,
+			Custom = 9
+		}
+
+		public enum InputType
+		{
+			Standard = 0,
+			AutoCorrect = 1,
+			Password = 2
+		}
+
+		public enum LineType
+		{
+			SingleLine = 0,
+			MultiLineSubmit = 1,
+			MultiLineNewline = 2
+		}
+
+		public enum CharacterValidation
+		{
+			None = 0,
+			Digit = 1,
+			Integer = 2,
+			Decimal = 3,
+			Alphanumeric = 4,
+			Name = 5,
+			Regex = 6,
+			EmailAddress = 7,
+			CustomValidator = 8
+		}
+	}
+
+	public partial class TMP_Dropdown : Selectable
+	{
+		private int _value = 0;
+
+		[Serializable]
+		public class OptionData
+		{
+			public string text;
+			public Sprite? image;
+
+			public OptionData() { }
+			public OptionData(string text) { this.text = text; }
+			public OptionData(Sprite image) { this.image = image; }
+			public OptionData(string text, Sprite image)
+			{
+				this.text = text;
+				this.image = image;
+			}
+		}
+
+		public class DropdownEvent : UnityEvent<int> { }
+		public class ToggleEvent : UnityEvent<bool> { }
+
+		public List<OptionData> options = new List<OptionData>();
+		public DropdownEvent onValueChanged = new DropdownEvent();
+		public ToggleEvent onShow = new ToggleEvent();
+		public TMP_Text? captionText { get; set; }
+		public Image? captionImage { get; set; }
+		public TMP_Text? itemText { get; set; }
+		public Image? itemImage { get; set; }
+		public RectTransform? template { get; set; }
+		public float alphaFadeSpeed { get; set; } = 0.15f;
+		public bool IsExpanded => false;
+		public bool multiSelect { get; set; } = false;
+
+		public int value
+		{
+			get => _value;
+			set
+			{
+				int clamped = options.Count == 0 ? 0 : Mathf.Clamp(value, 0, options.Count - 1);
+				if (_value != clamped)
+				{
+					_value = clamped;
+					RefreshShownValue();
+					onValueChanged.Invoke(_value);
+				}
+			}
+		}
+
+		public void AddOptions(List<OptionData> options)
+		{
+			this.options.AddRange(options);
+			RefreshShownValue();
+		}
+		public void AddOptions(List<string> options)
+		{
+			foreach (string option in options)
+			{
+				this.options.Add(new OptionData(option));
+			}
+			RefreshShownValue();
+		}
+		public void AddOptions(List<Sprite> options)
+		{
+			foreach (Sprite option in options)
+			{
+				this.options.Add(new OptionData(option));
+			}
+			RefreshShownValue();
+		}
+		public void ClearOptions()
+		{
+			options.Clear();
+			RefreshShownValue();
+		}
+		public void RefreshShownValue()
+		{
+			if (captionText != null)
+			{
+				captionText.text = options.Count > 0 && _value >= 0 && _value < options.Count ? options[_value].text : "";
+			}
+		}
+		public void SetValueWithoutNotify(int input)
+		{
+			_value = options.Count == 0 ? 0 : Mathf.Clamp(input, 0, options.Count - 1);
+			RefreshShownValue();
+		}
+		public void Show() { }
+		public void Hide() { }
+		public void SetValueWithoutNotify(int input, bool dummy) => SetValueWithoutNotify(input);
+	}
+
+	public partial class TMP_Scrollbar : Selectable
+	{
+		public float value { get; set; } = 0f;
+		public float size { get; set; } = 0.2f;
+	}
+
+	public partial class TMP_SpriteAnimator : Component
+	{
+		public void StopAllAnimations() { }
+	}
+
+	[Flags]
+	public enum TMP_VertexDataUpdateFlags
+	{
+		None = 0,
+		Vertices = 1,
+		Uv0 = 2,
+		Uv2 = 4,
+		Uv4 = 8,
+		Colors32 = 16,
+		Normals = 32,
+		Tangents = 64,
+		All = 255
+	}
+
+	public enum TMP_TextElementType
+	{
+		Character = 0,
+		Sprite = 1
+	}
+
+	public struct TMP_CharacterInfo
+	{
+		public char character;
+		public int index;
+		public int vertexIndex;
+		public int materialReferenceIndex;
+		public int lineNumber;
+		public int pageNumber;
+		public bool isVisible;
+		public Vector3 bottomLeft;
+		public Vector3 topLeft;
+		public Vector3 topRight;
+		public Vector3 bottomRight;
+		public float baseLine;
+		public float origin;
+		public float xAdvance;
+		public float ascender;
+		public float descender;
+		public float scale;
+		public TMP_FontAsset? fontAsset;
+		public TMP_TextElementType elementType;
+	}
+
+	public struct TMP_WordInfo
+	{
+		public int firstCharacterIndex;
+		public int lastCharacterIndex;
+		public int characterCount;
+		public string GetWord() => characterCount > 0 ? new string(' ', characterCount) : "";
+		public string GetWord(TMP_CharacterInfo[] characterInfo)
+		{
+			if (characterInfo == null || characterCount <= 0)
+			{
+				return "";
+			}
+			char[] chars = new char[characterCount];
+			for (int i = 0; i < characterCount; i++)
+			{
+				int index = firstCharacterIndex + i;
+				chars[i] = index >= 0 && index < characterInfo.Length ? characterInfo[index].character : ' ';
+			}
+			return new string(chars);
+		}
+	}
+
+	public struct TMP_LinkInfo
+	{
+		public int hashCode;
+		public int linkIdFirstCharacterIndex;
+		public int linkIdLength;
+		public int linkTextfirstCharacterIndex;
+		public int linkTextLength;
+		public int firstCharacterIndex;
+		public int characterCount;
+		public string GetLinkID()
+		{
+			return linkIdLength > 0 ? new string(' ', linkIdLength) : "";
+		}
+		public string GetLinkText()
+		{
+			return linkTextLength > 0 ? new string(' ', linkTextLength) : "";
+		}
+	}
+
+	public struct TMP_LineInfo
+	{
+		public int characterCount;
+		public int visibleCharacterCount;
+		public int spaceCount;
+		public int wordCount;
+		public int firstCharacterIndex;
+		public int firstVisibleCharacterIndex;
+		public int lastCharacterIndex;
+		public int lastVisibleCharacterIndex;
+		public float length;
+		public float lineHeight;
+		public float ascender;
+		public float baseline;
+		public float descender;
+		public float maxAdvance;
+		public float width;
+		public float marginLeft;
+		public float marginRight;
+		public HorizontalAlignmentOptions alignment;
+		public UnityEngine.Bounds lineExtents;
+	}
+
+	public class TMP_MeshInfo
+	{
+		public Vector3[] vertices = Array.Empty<Vector3>();
+		public Vector3[] normals = Array.Empty<Vector3>();
+		public Vector4[] tangents = Array.Empty<Vector4>();
+		public Vector4[] uvs0 = Array.Empty<Vector4>();
+		public Vector2[] uvs2 = Array.Empty<Vector2>();
+		public Color32[] colors32 = Array.Empty<Color32>();
+		public UIVertex[] uiVertices = Array.Empty<UIVertex>();
+		public Mesh? mesh = new Mesh();
+		public int vertexCount => vertices.Length;
+
+		public void SortGeometry(VertexSortingOrder order) { }
+		public void SortGeometry(int order) { }
+		public void SortGeometry(List<int> sortingOrder) { }
+
+		public void SwapVertexData(int src, int dst)
+		{
+			if (vertices != null && src >= 0 && dst >= 0 && src < vertices.Length && dst < vertices.Length)
+			{
+				for (int i = 0; i < 4 && src + i < vertices.Length && dst + i < vertices.Length; i++)
+				{
+					(vertices[src + i], vertices[dst + i]) = (vertices[dst + i], vertices[src + i]);
+					if (colors32 != null && src + i < colors32.Length && dst + i < colors32.Length)
+					{
+						(colors32[src + i], colors32[dst + i]) = (colors32[dst + i], colors32[src + i]);
+					}
+				}
+			}
+		}
+	}
+
+	public class TMP_TextInfo
+	{
+		public int characterCount;
+		public int lineCount;
+		public int wordCount;
+		public)UNITYSRC"
+R"UNITYSRC( int spaceCount;
+		public int spriteCount;
+		public int linkCount;
+		public int pageCount = 1;
+		public TMP_CharacterInfo[] characterInfo = Array.Empty<TMP_CharacterInfo>();
+		public TMP_WordInfo[] wordInfo = Array.Empty<TMP_WordInfo>();
+		public TMP_LineInfo[] lineInfo = Array.Empty<TMP_LineInfo>();
+		public TMP_LinkInfo[] linkInfo = Array.Empty<TMP_LinkInfo>();
+		public TMP_MeshInfo[] meshInfo = new TMP_MeshInfo[] { new TMP_MeshInfo() };
+
+		public TMP_MeshInfo[] CopyMeshInfoVertexData()
+		{
+			TMP_MeshInfo[] copy = new TMP_MeshInfo[meshInfo.Length];
+			for (int i = 0; i < meshInfo.Length; i++)
+			{
+				copy[i] = new TMP_MeshInfo
+				{
+					vertices = (Vector3[])meshInfo[i].vertices.Clone(),
+					normals = (Vector3[])meshInfo[i].normals.Clone(),
+					tangents = (Vector4[])meshInfo[i].tangents.Clone(),
+					uvs0 = (Vector4[])meshInfo[i].uvs0.Clone(),
+					uvs2 = (Vector2[])meshInfo[i].uvs2.Clone(),
+					colors32 = (Color32[])meshInfo[i].colors32.Clone(),
+					uiVertices = (UIVertex[])meshInfo[i].uiVertices.Clone()
+				};
+			}
+			return copy;
+		}
+	}
+
+	public static class ShaderUtilities
+	{
+		public static int ID_MainTex => 0;
+		public static int ID_FaceTex => 1;
+		public static int ID_FaceColor => 2;
+		public static int ID_FaceDilate => 3;
+		public static int ID_Shininess => 4;
+		public static int ID_UnderlayColor => 5;
+		public static int ID_UnderlayOffsetX => 6;
+		public static int ID_UnderlayOffsetY => 7;
+		public static int ID_UnderlayDilate => 8;
+		public static int ID_UnderlaySoftness => 9;
+		public static int ID_WeightNormal => 10;
+		public static int ID_WeightBold => 11;
+		public static int ID_OutlineTex => 12;
+		public static int ID_OutlineWidth => 13;
+		public static int ID_OutlineSoftness => 14;
+		public static int ID_OutlineColor => 15;
+		public static int ID_Outline2Color => 16;
+		public static int ID_Outline2Width => 17;
+		public static int ID_Padding => 18;
+		public static int ID_GradientScale => 19;
+		public static int ID_ScaleX => 20;
+		public static int ID_ScaleY => 21;
+		public static int ID_PerspectiveFilter => 22;
+		public static int ID_Sharpness => 23;
+		public static int ID_TextureWidth => 24;
+		public static int ID_TextureHeight => 25;
+		public static int ID_BevelAmount => 26;
+		public static int ID_GlowColor => 27;
+		public static int ID_GlowOffset => 28;
+		public static int ID_GlowPower => 29;
+		public static int ID_GlowOuter => 30;
+		public static int ID_GlowInner => 31;
+		public static int ID_LightAngle => 32;
+		public static int ID_EnvMap => 33;
+		public static int ID_EnvMatrix => 34;
+		public static int ID_EnvMatrixRotation => 35;
+		public static int ID_MaskCoord => 36;
+		public static int ID_ClipRect => 37;
+		public static int ID_MaskSoftnessX => 38;
+		public static int ID_MaskSoftnessY => 39;
+		public static int ID_VertexOffsetX => 40;
+		public static int ID_VertexOffsetY => 41;
+		public static int ID_UseClipRect => 42;
+		public static int ID_StencilID => 43;
+		public static int ID_StencilOp => 44;
+		public static int ID_StencilComp => 45;
+		public static int ID_StencilReadMask => 46;
+		public static int ID_StencilWriteMask => 47;
+		public static int ID_ShaderFlags => 48;
+		public static int ID_ScaleRatio_A => 49;
+		public static int ID_ScaleRatio_B => 50;
+		public static int ID_ScaleRatio_C => 51;
+		public static bool IsShaderPropertyId(int id) => id >= 0 && id <= 51;
+	}
+
+	public class FastAction
+	{
+		private readonly List<Action> _callbacks = new List<Action>();
+		public void Add(Action rhs)
+		{
+			if (!_callbacks.Contains(rhs))
+			{
+				_callbacks.Add(rhs);
+			}
+		}
+		public void Remove(Action rhs) => _callbacks.Remove(rhs);
+		public void Call()
+		{
+			foreach (Action callback in _callbacks.ToArray())
+			{
+				callback();
+			}
+		}
+	}
+
+	public class FastAction<T>
+	{
+		private readonly List<Action<T>> _callbacks = new List<Action<T>>();
+		public void Add(Action<T> rhs)
+		{
+			if (!_callbacks.Contains(rhs))
+			{
+				_callbacks.Add(rhs);
+			}
+		}
+		public void Remove(Action<T> rhs) => _callbacks.Remove(rhs);
+		public void Call(T value)
+		{
+			foreach (Action<T> callback in _callbacks.ToArray())
+			{
+				callback(value);
+			}
+		}
+	}
+
+	public static class TMPro_EventManager
+	{
+		public static readonly FastAction<UnityEngine.Object> TEXT_CHANGED_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object, UnityEngine.Object> MATERIAL_PROPERTY_EVENT = new FastAction<UnityEngine.Object, UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> FONT_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> SPRITE_ASSET_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> TEXTMESHPRO_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object, Material> DRAG_AND_DROP_MATERIAL_EVENT = new FastAction<UnityEngine.Object, Material>();
+		public static readonly FastAction<UnityEngine.Object> TEXT_STYLE_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> TMP_SETTINGS_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> FONT_ASSET_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> TEXT_OBJECT_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<float> COMPUTE_DT_EVENT = new FastAction<float>();
+		public static void Clear()
+		{
+			TEXT_CHANGED_EVENT.Call(null!);
+		}
+	}
+
+	public class FastAction<T1, T2>
+	{
+		private readonly List<Action<T1, T2>> _callbacks = new List<Action<T1, T2>>();
+		public void Add(Action<T1, T2> rhs)
+		{
+			if (!_callbacks.Contains(rhs))
+			{
+				_callbacks.Add(rhs);
+			}
+		}
+		public void Remove(Action<T1, T2> rhs) => _callbacks.Remove(rhs);
+		public void Call(T1 a, T2 b)
+		{
+			foreach (Action<T1, T2> callback in _callbacks.ToArray())
+			{
+				callback(a, b);
+			}
+		}
+	}
+
+	public static class TMP_TextUtilities
+	{
+		public static bool IsIntersectingRectTransform(RectTransform rectTransform, Vector3 position, Camera? camera) => false;
+		public static int FindIntersectingCharacter(TMP_Text text, Vector3 position, Camera? camera, bool visibleOnly) => -1;
+		public static int FindNearestCharacterOnLine(TMP_Text text, Vector3 position, int line, Camera? camera, bool visibleOnly) => -1;
+		public static int FindIntersectingWord(TMP_Text text, Vector3 position, Camera? camera) => -1;
+		public static int FindIntersectingLine(TMP_Text text, Vector3 position, Camera? camera) => -1;
+		public static int FindIntersectingLink(TMP_Text text, Vector3 position, Camera? camera) => -1;
+		public static bool IsPointInsideRectangle(Rect rect, Vector2 point) => false;
+		public static int GetSimpleHashCode(string text) => text != null ? text.GetHashCode() : 0;
+		public static uint GetSimpleHashCodeLowercase(string text) => 0;
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(TMPro/TextCore.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.TextCore
+{
+	public struct FaceInfo
+	{
+		public string familyName;
+		public string styleName;
+		public int pointSize;
+		public float scale;
+		public int unitsPerEM;
+		public float lineHeight;
+		public float ascentLine;
+		public float capLine;
+		public float meanLine;
+		public float baseline;
+		public float descentLine;
+		public float superscriptOffset;
+		public float superscriptSize;
+		public float subscriptOffset;
+		public float subscriptSize;
+		public float underlineOffset;
+		public float underlineThickness;
+		public float strikethroughOffset;
+		public float strikethroughThickness;
+		public float tabWidth;
+	}
+}
+
+namespace UnityEngine.TextCore.LowLevel
+{
+	public enum GlyphRenderMode
+	{
+		SMOOTH_HINTED = 0x1001,
+		SMOOTH = 0x1002,
+		RASTER_HINTED = 0x1003,
+		RASTER = 0x1004,
+		SDF = 0x1005,
+		SDF8 = 0x1006,
+		SDF16 = 0x1007,
+		SDF32 = 0x1008,
+		SDFAA_HINTED = 0x1009,
+		SDFAA = 0x100A
+	}
+
+	public enum GlyphLoadFlags
+	{
+		LOAD_DEFAULT = 0,
+		LOAD_NO_SCALE = 1
+	}
+
+	public enum FontEngineError
+	{
+		Success = 0,
+		Invalid_File_Path = 1,
+		Invalid_File_Format = 2,
+		Invalid_File_Data = 3
 	}
 }
 )UNITYSRC" },
@@ -9446,33 +15253,1276 @@ namespace UnityEngine.Scripting
 		}
 	}
 })UNITYSRC" },
-	{ R"UNITYPATH(UnityEngine.UI/Canvas.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.UI
+	{ R"UNITYPATH(UnityEngine.UI/Button.cs)UNITYPATH", R"UNITYSRC(using UnityEngine.Events;
+
+namespace UnityEngine.UI
 {
-	public partial class Canvas : MonoBehaviour
+	public partial class Button : Selectable
 	{
+		public ButtonClickedEvent onClick = new ButtonClickedEvent();
+		public bool OnSubmit() => false;
+
+		[System.Serializable]
+		public class ButtonClickedEvent : UnityEvent
+		{
+		}
 	}
-})UNITYSRC" },
-	{ R"UNITYPATH(UnityEngine.UI/Image.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.UI
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/CanvasScaler.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.UI
 {
-	public partial class Image : MonoBehaviour
+	public partial class CanvasScaler : Component
 	{
-		public Color color = Color.white;
+		public ScaleMode uiScaleMode { get; set; } = ScaleMode.ConstantPixelSize;
+		public float referencePixelsPerUnit { get; set; } = 100f;
+		public float scaleFactor { get; set; } = 1f;
+		public Vector2 referenceResolution { get; set; } = new Vector2(800f, 600f);
+		public ScreenMatchMode screenMatchMode { get; set; } = ScreenMatchMode.MatchWidthOrHeight;
+		public float matchWidthOrHeight { get; set; } = 0f;
+		public Unit physicalUnit { get; set; } = Unit.Points;
+		public float fallbackScreenDPI { get; set; } = 96f;
+		public float defaultSpriteDPI { get; set; } = 96f;
+		public float dynamicPixelsPerUnit { get; set; } = 1f;
+
+		public enum ScaleMode
+		{
+			ConstantPixelSize = 0,
+			ScaleWithScreenSize = 1,
+			ConstantPhysicalSize = 2
+		}
+
+		public enum ScreenMatchMode
+		{
+			MatchWidthOrHeight = 0,
+			Expand = 1,
+			Shrink = 2
+		}
+
+		public enum Unit
+		{
+			Centimeters = 0,
+			Millimeters = 1,
+			Inches = 2,
+			Points = 3,
+			Picas = 4
+		}
 	}
-})UNITYSRC" },
-	{ R"UNITYPATH(UnityEngine.UI/Text.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.UI
+
+	public partial class GraphicRaycaster : Component
+	{
+		public bool ignoreReversedGraphics { get; set; } = true;
+		public BlockingObjects blockingObjects { get; set; } = BlockingObjects.None;
+		public LayerMask blockingMask { get; set; } = -1;
+		public Camera? eventCamera { get; set; }
+		public int renderOrderPriority => 0;
+
+		public enum BlockingObjects
+		{
+			None = 0,
+			TwoD = 1,
+			ThreeD = 2,
+			All = 3
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/Dropdown.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using UnityEngine.Events;
+
+namespace UnityEngine.UI
 {
-	public partial class Text : MonoBehaviour
+	public partial class Dropdown : Selectable
 	{
-		public string text = "";
+		private int _value = 0;
+
+		public List<OptionData> options = new List<OptionData>();
+		public DropdownEvent onValueChanged = new DropdownEvent();
+		public Text? captionText { get; set; }
+		public Image? captionImage { get; set; }
+		public Text? itemText { get; set; }
+		public Image? itemImage { get; set; }
+		public RectTransform? template { get; set; }
+		public float alphaFadeSpeed { get; set; } = 0.15f;
+		public bool IsExpanded => false;
+
+		public int value
+		{
+			get => _value;
+			set
+			{
+				int clamped = options.Count == 0 ? 0 : Mathf.Clamp(value, 0, options.Count - 1);
+				if (_value != clamped)
+				{
+					_value = clamped;
+					RefreshShownValue();
+					onValueChanged.Invoke(_value);
+				}
+			}
+		}
+
+		public void AddOptions(List<OptionData> options)
+		{
+			this.options.AddRange(options);
+			RefreshShownValue();
+		}
+
+		public void AddOptions(List<string> options)
+		{
+			foreach (string option in options)
+			{
+				this.options.Add(new OptionData(option));
+			}
+			RefreshShownValue();
+		}
+
+		public void AddOptions(List<Sprite> options)
+		{
+			foreach (Sprite option in options)
+			{
+				this.options.Add(new OptionData(option));
+			}
+			RefreshShownValue();
+		}
+
+		public void ClearOptions()
+		{
+			options.Clear();
+			RefreshShownValue();
+		}
+
+		public void RefreshShownValue()
+		{
+			if (captionText != null)
+			{
+				captionText.text = options.Count > 0 && _value >= 0 && _value < options.Count ? options[_value].text : "";
+			}
+		}
+
+		public void SetValueWithoutNotify(int input)
+		{
+			_value = options.Count == 0 ? 0 : Mathf.Clamp(input, 0, options.Count - 1);
+			RefreshShownValue();
+		}
+
+		public void Show() { }
+		public void Hide() { }
+
+		[Serializable]
+		public class OptionData
+		{
+			public string text;
+			public Sprite? image;
+
+			public OptionData() { }
+			public OptionData(string text) { this.text = text; }
+			public OptionData(Sprite image) { this.image = image; }
+			public OptionData(string text, Sprite image)
+			{
+				this.text = text;
+				this.image = image;
+			}
+		}
+
+		[Serializable]
+		public class DropdownEvent : UnityEvent<int>
+		{
+		}
 	}
-})UNITYSRC" },
-	{ R"UNITYPATH(UnityEngine.UI/Toggle.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.UI
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/Graphic.cs)UNITYPATH", R"UNITYSRC(using Godot;
+using UnityEngine.Events;
+
+namespace UnityEngine.UI
 {
-	public partial class Toggle : MonoBehaviour
+	public partial class Graphic : Component
 	{
-		public bool isOn = false;
+		private Color _color = Color.white;
+		private bool _raycastTarget = true;
+		private Material? _material;
+
+		public virtual Color color
+		{
+			get => _color;
+			set => _color = value;
+		}
+
+		public bool raycastTarget
+		{
+			get => _raycastTarget;
+			set => _raycastTarget = value;
+		}
+
+		public Material? material
+		{
+			get => _material;
+			set => _material = value;
+		}
+
+		public Material? defaultMaterial { get; set; }
+		public Material materialForRendering => material ?? (defaultMaterial ??= new Material());
+
+		public virtual Texture? mainTexture => null;
+		public int depth => 0;
+		public RectTransform? rectTransform => gameObject?.GetComponent<RectTransform>();
+		public Canvas? canvas => GetComponentInParent<Canvas>();
+		private CanvasRenderer? _canvasRenderer;
+		public CanvasRenderer canvasRenderer
+		{
+			get
+			{
+				if (_canvasRenderer == null)
+				{
+					_canvasRenderer = gameObject?.GetComponent<CanvasRenderer>() ?? new CanvasRenderer();
+				}
+				return _canvasRenderer;
+			}
+		}
+
+		public virtual void SetAllDirty() { }
+		public virtual void SetLayoutDirty() { }
+		public virtual void SetVerticesDirty() { }
+		public virtual void SetMaterialDirty() { }
+		public virtual void SetNativeSize() { }
+		public virtual bool Raycast(Vector2 sp, Camera? eventCamera) => false;
+		public Vector2 GetPixelAdjustedRect() => new Vector2(100f, 100f);
+		public void CrossFadeColor(Color targetColor, float duration, bool ignoreTimeScale, bool useAlpha) { }
+		public void CrossFadeAlpha(float alpha, float duration, bool ignoreTimeScale) { }
 	}
-})UNITYSRC" },
+
+	public partial class MaskableGraphic : Graphic
+	{
+		private bool _maskable = true;
+		public bool maskable
+		{
+			get => _maskable;
+			set => _maskable = value;
+		}
+	}
+
+	public partial class Image : MaskableGraphic
+	{
+		private Sprite? _sprite;
+		private Sprite? _overrideSprite;
+		private Image.Type _type = Image.Type.Simple;
+		private bool _preserveAspect = false;
+		private float _fillAmount = 1f;
+		private bool _fillCenter = true;
+		private Image.FillMethod _fillMethod = Image.FillMethod.Radial360;
+		private int _fillOrigin = 0;
+		private bool _fillClockwise = true;
+		private float _pixelsPerUnitMultiplier = 1f;
+
+		public Sprite? sprite
+		{
+			get => _sprite;
+			set => _sprite = value;
+		}
+
+		public Sprite? overrideSprite
+		{
+			get => _overrideSprite ?? _sprite;
+			set => _overrideSprite = value;
+		}
+
+		public Image.Type type
+		{
+			get => _type;
+			set => _type = value;
+		}
+
+		public bool preserveAspect
+		{
+			get => _preserveAspect;
+			set => _preserveAspect = value;
+		}
+
+		public float fillAmount
+		{
+			get => _fillAmount;
+			set => _fillAmount = value;
+		}
+
+		public bool fillCenter
+		{
+			get => _fillCenter;
+			set => _fillCenter = value;
+		}
+
+		public Image.FillMethod fillMethod
+		{
+			get => _fillMethod;
+			set => _fillMethod = value;
+		}
+
+		public int fillOrigin
+		{
+			get => _fillOrigin;
+			set => _fillOrigin = value;
+		}
+
+		public bool fillClockwise
+		{
+			get => _fillClockwise;
+			set => _fillClockwise = value;
+		}
+
+		public float pixelsPerUnitMultiplier
+		{
+			get => _pixelsPerUnitMultiplier;
+			set => _pixelsPerUnitMultiplier = value;
+		}
+
+		public float pixelsPerUnit => 100f;
+		public float alphaHitTestMinimumThreshold { get; set; } = 0f;
+		public bool useSpriteMesh { get; set; } = false;
+
+		public override Texture? mainTexture => sprite?.texture;
+
+		public enum Type
+		{
+			Simple = 0,
+			Sliced = 1,
+			Tiled = 2,
+			Filled = 3
+		}
+
+		public enum FillMethod
+		{
+			Horizontal = 0,
+			Vertical = 1,
+			Radial90 = 2,
+			Radial180 = 3,
+			Radial360 = 4
+		}
+	}
+
+	public partial class RawImage : MaskableGraphic
+	{
+		private Texture? _texture;
+		private Rect _uvRect = new Rect(0f, 0f, 1f, 1f);
+
+		public Texture? texture
+		{
+			get => _texture;
+			set => _texture = value;
+		}
+
+		public Rect uvRect
+		{
+			get => _uvRect;
+			set => _uvRect = value;
+		}
+
+		public override Texture? mainTexture => texture;
+	}
+
+	public partial class Text : MaskableGraphic
+	{
+		private string _text = "";
+		private Font? _font;
+		private int _fontSize = 14;
+		private FontStyle _fontStyle = FontStyle.Normal;
+		private TextAnchor _alignment = TextAnchor.UpperLeft;
+		private bool _supportRichText = true;
+		private bool _resizeTextForBestFit = false;
+		private bool _alignByGeometry = false;
+		private float _lineSpacing = 1f;
+		private HorizontalWrapMode _horizontalOverflow = HorizontalWrapMode.Wrap;
+		private VerticalWrapMode _verticalOverflow = VerticalWrapMode.Truncate;
+
+		public virtual string text
+		{
+			get => _text;
+			set => _text = value ?? "";
+		}
+
+		public Font? font
+		{
+			get => _font;
+			set => _font = value;
+		}
+
+		public int fontSize
+		{
+			get => _fontSize;
+			set => _fontSize = value;
+		}
+
+		public FontStyle fontStyle
+		{
+			get => _fontStyle;
+			set => _fontStyle = value;
+		}
+
+		public TextAnchor alignment
+		{
+			get => _alignment;
+			set => _alignment = value;
+		}
+
+		public bool supportRichText
+		{
+			get => _supportRichText;
+			set => _supportRichText = value;
+		}
+
+		public bool resizeTextForBestFit
+		{
+			get => _resizeTextForBestFit;
+			set => _resizeTextForBestFit = value;
+		}
+
+		public int resizeTextMinSize { get; set; } = 1;
+		public int resizeTextMaxSize { get; set; } = 40;
+		public bool alignByGeometry
+		{
+			get => _alignByGeometry;
+			set => _alignByGeometry = value;
+		}
+
+		public float lineSpacing
+		{
+			get => _lineSpacing;
+			set => _lineSpacing = value;
+		}
+
+		public HorizontalWrapMode horizontalOverflow
+		{
+			get => _horizontalOverflow;
+			set => _horizontalOverflow = value;
+		}
+
+		public VerticalWrapMode verticalOverflow
+		{
+			get => _verticalOverflow;
+			set => _verticalOverflow = value;
+		}
+
+		public float preferredWidth => _text != null ? _text.Length * _fontSize * 0.5f : 0f;
+		public float preferredHeight => _fontSize;
+		public float flexibleWidth => 0f;
+		public float minWidth => 0f;
+		public float minHeight => 0f;
+		public float flexibleHeight => 0f;
+		public int layoutPriority => 0;
+	}
+
+	public partial class Selectable : Component
+	{
+		private bool _interactable = true;
+
+		public bool interactable
+		{
+			get => _interactable;
+			set => _interactable = value;
+		}
+
+		public Transition transition { get; set; } = Transition.ColorTint;
+		public Graphic? targetGraphic { get; set; }
+		public ColorBlock colors { get; set; } = ColorBlock.defaultColorBlock;
+		public SpriteState spriteState { get; set; } = new SpriteState();
+		public AnimationTriggers animationTriggers { get; set; } = new AnimationTriggers();
+		public Navigation navigation { get; set; } = new Navigation();
+
+		public bool IsInteractable() => _interactable && enabledInHierarchy;
+		public virtual void Select() { }
+		public virtual void OnPointerEnter() { }
+		public virtual void OnPointerExit() { }
+		public virtual void OnPointerDown() { }
+		public virtual void OnPointerUp() { }
+		public virtual void OnSelect() { }
+		public virtual void OnDeselect() { }
+
+		public enum Transition
+		{
+			None = 0,
+			ColorTint = 1,
+			SpriteSwap = 2,
+			Animation = 3
+		}
+
+		public enum SelectionState
+		{
+			Normal = 0,
+			Highlighted = 1,
+			Pressed = 2,
+			Selected = 3,
+			Disabled = 4
+		}
+	}
+
+	[System.Serializable]
+	public struct ColorBlock
+	{
+		public Color normalColor;
+		public Color highlightedColor;
+		public Color pressedColor;
+		public Color selectedColor;
+		public Color disabledColor;
+		public float colorMultiplier;
+		public float fadeDuration;
+
+		public static ColorBlock defaultColorBlock => new ColorBlock
+		{
+			normalColor = new Color(1f, 1f, 1f, 1f),
+			highlightedColor = new Color(0.9608f, 0.9608f, 0.9608f, 1f),
+			pressedColor = new Color(0.7843f, 0.7843f, 0.7843f, 1f),
+			selectedColor = new Color(0.9608f, 0.9608f, 0.9608f, 1f),
+			disabledColor = new Color(0.7843f, 0.7843f, 0.7843f, 0.50196f),
+			colorMultiplier = 1f,
+			fadeDuration = 0.1f
+		};
+	}
+
+	[System.Serializable]
+	public struct SpriteState
+	{
+		public Sprite? highlightedSprite;
+		public S)UNITYSRC"
+R"UNITYSRC(prite? pressedSprite;
+		public Sprite? selectedSprite;
+		public Sprite? disabledSprite;
+	}
+
+	[System.Serializable]
+	public class AnimationTriggers
+	{
+		public string normalTrigger = "Normal";
+		public string highlightedTrigger = "Highlighted";
+		public string pressedTrigger = "Pressed";
+		public string selectedTrigger = "Selected";
+		public string disabledTrigger = "Disabled";
+	}
+
+	[System.Serializable]
+	public struct Navigation
+	{
+		public Mode mode;
+		public bool wrapAround;
+		public Selectable? selectOnUp;
+		public Selectable? selectOnDown;
+		public Selectable? selectOnLeft;
+		public Selectable? selectOnRight;
+
+		public enum Mode
+		{
+			None = 0,
+			Horizontal = 1,
+			Vertical = 2,
+			Automatic = 3,
+			Explicit = 4
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/InputField.cs)UNITYPATH", R"UNITYSRC(using UnityEngine.Events;
+
+namespace UnityEngine.UI
+{
+	public partial class InputField : Selectable
+	{
+		private string _text = "";
+		private bool _isFocused = false;
+
+		public string text
+		{
+			get => _text;
+			set
+			{
+				string newValue = value ?? "";
+				if (_text != newValue)
+				{
+					_text = newValue;
+					onValueChanged.Invoke(_text);
+				}
+			}
+		}
+
+		public OnChangeEvent onValueChanged = new OnChangeEvent();
+		public SubmitEvent onEndEdit = new SubmitEvent();
+		public SubmitEvent onSubmit = new SubmitEvent();
+		public OnValidateInput? onValidateInput;
+		public Text? textComponent { get; set; }
+		public Graphic? placeholder { get; set; }
+		public ContentType contentType { get; set; } = ContentType.Standard;
+		public InputType inputType { get; set; } = InputType.Standard;
+		public LineType lineType { get; set; } = LineType.SingleLine;
+		public CharacterValidation characterValidation { get; set; } = CharacterValidation.None;
+		public int characterLimit { get; set; } = 0;
+		public int characterValidation2 { get; set; } = 0;
+		public bool readOnly { get; set; } = false;
+		public bool isFocused => _isFocused;
+		public int caretPosition { get; set; } = 0;
+		public int caretWidth { get; set; } = 1;
+		public Color selectionColor { get; set; } = new Color(0.658f, 0.807f, 1f, 0.5f);
+		public Color caretColor { get; set; } = Color.black;
+		public bool customCaretColor { get; set; } = false;
+		public bool shouldHideMobileInput { get; set; } = true;
+		public bool shouldHideSoftKeyboard { get; set; } = false;
+		public int caretBlinkRate { get; set; } = 0;
+		public float caretBlinkRate2 { get; set; } = 0f;
+		public bool multiLine => lineType == LineType.MultiLineNewline || lineType == LineType.MultiLineSubmit;
+		public int selectionAnchorPosition { get; set; } = 0;
+		public int selectionFocusPosition { get; set; } = 0;
+		public bool isReadOnly => readOnly;
+
+		public delegate char OnValidateInput(string text, int charIndex, char addedChar);
+
+		public void ActivateInputField()
+		{
+			_isFocused = true;
+		}
+
+		public void DeactivateInputField()
+		{
+			if (_isFocused)
+			{
+				_isFocused = false;
+				onEndEdit.Invoke(_text);
+			}
+		}
+
+		public void SetTextWithoutNotify(string input)
+		{
+			_text = input ?? "";
+			if (textComponent != null)
+			{
+				textComponent.text = _text;
+			}
+		}
+
+		public void MoveTextEnd(bool shift) { }
+		public void MoveTextStart(bool shift) { }
+		public void ForceLabelUpdate() { }
+
+		public enum ContentType
+		{
+			Standard = 0,
+			Autocorrected = 1,
+			IntegerNumber = 2,
+			DecimalNumber = 3,
+			Alphanumeric = 4,
+			Name = 5,
+			EmailAddress = 6,
+			Password = 7,
+			Pin = 8,
+			Custom = 9
+		}
+
+		public enum InputType
+		{
+			Standard = 0,
+			AutoCorrect = 1,
+			Password = 2
+		}
+
+		public enum LineType
+		{
+			SingleLine = 0,
+			MultiLineSubmit = 1,
+			MultiLineNewline = 2
+		}
+
+		public enum CharacterValidation
+		{
+			None = 0,
+			Digit = 1,
+			Integer = 2,
+			Decimal = 3,
+			Alphanumeric = 4,
+			Name = 5,
+			EmailAddress = 6
+		}
+
+		[System.Serializable]
+		public class OnChangeEvent : UnityEvent<string>
+		{
+		}
+
+		[System.Serializable]
+		public class SubmitEvent : UnityEvent<string>
+		{
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/Layout.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+
+namespace UnityEngine.UI
+{
+	public interface ILayoutElement
+	{
+		float minWidth { get; }
+		float preferredWidth { get; }
+		float flexibleWidth { get; }
+		float minHeight { get; }
+		float preferredHeight { get; }
+		float flexibleHeight { get; }
+		int layoutPriority { get; }
+		void CalculateLayoutInputHorizontal();
+		void CalculateLayoutInputVertical();
+	}
+
+	public interface ILayoutController
+	{
+		void SetLayoutHorizontal();
+		void SetLayoutVertical();
+	}
+
+	public interface ILayoutGroup : ILayoutController { }
+	public interface ILayoutSelfController : ILayoutController { }
+	public interface ILayoutIgnorer
+	{
+		bool ignoreLayout { get; }
+	}
+
+	public interface IMeshModifier
+	{
+		void ModifyMesh(VertexHelper verts);
+	}
+
+	[Serializable]
+	public struct Vertex
+	{
+		public Vector3 position;
+		public Color color;
+		public Vector2 uv0;
+		public Vector2 uv1;
+		public Vector2 uv2;
+		public Vector2 uv3;
+		public Vector3 normal;
+		public Vector3 tangent;
+		public int x;
+		public int y;
+		public int z;
+	}
+
+	public partial class VertexHelper : IDisposable
+	{
+		private readonly List<Vector3> _positions = new List<Vector3>();
+		private readonly List<Color32> _colors = new List<Color32>();
+		private readonly List<Vector2> _uvs = new List<Vector2>();
+		private readonly List<int> _indices = new List<int>();
+
+		public int currentVertCount => _positions.Count;
+		public int currentIndexCount => _indices.Count;
+
+		public void Clear()
+		{
+			_positions.Clear();
+			_colors.Clear();
+			_uvs.Clear();
+			_indices.Clear();
+		}
+
+		public void AddVert(Vector3 position, Color32 color, Vector2 uv0) { _positions.Add(position); _colors.Add(color); _uvs.Add(uv0); }
+		public void AddVert(Vector3 position, Color32 color, Vector2 uv0, Vector2 uv1) { AddVert(position, color, uv0); }
+		public void AddVert(Vector3 position, Color32 color, Vector2 uv0, Vector2 uv1, Vector2 uv2, Vector2 uv3) { AddVert(position, color, uv0); }
+		public void AddVert(Vector3 position, Color32 color, Vector2 uv0, Vector2 uv1, Vector3 normal, Vector3 tangent) { AddVert(position, color, uv0); }
+		public void AddVert(Vector3 position, Color32 color, Vector2 uv0, Vector2 uv1, Vector3 normal, Vector4 tangent) { AddVert(position, color, uv0); }
+		public void AddVert(Vertex v) { _positions.Add(v.position); _colors.Add(v.color); _uvs.Add(v.uv0); }
+		public void AddTriangle(int idx0, int idx1, int idx2) { _indices.Add(idx0); _indices.Add(idx1); _indices.Add(idx2); }
+		public void AddUIVertexQuad(Vertex[] verts) { }
+		public void AddUIVertexStream(List<Vertex> verts, List<int> indices) { }
+		public void AddUIVertexTriangleStream(List<Vertex> verts) { }
+		public void FillMesh(Godot.Mesh mesh) { }
+		public void GetUIVertexStream(List<Vertex> stream) { }
+		public void PopulateUIVertex(ref Vertex vertex, int i) { }
+		public void SetUIVertex(Vertex vertex, int i) { }
+		public void Dispose() { }
+	}
+
+	[Serializable]
+	public struct Vector3Round
+	{
+		public float value;
+	}
+
+	public partial class LayoutElement : Component, ILayoutElement, ILayoutIgnorer
+	{
+		public bool ignoreLayout { get; set; }
+		public float minWidth { get; set; } = -1f;
+		public float minHeight { get; set; } = -1f;
+		public float preferredWidth { get; set; } = -1f;
+		public float preferredHeight { get; set; } = -1f;
+		public float flexibleWidth { get; set; } = -1f;
+		public float flexibleHeight { get; set; } = -1f;
+		public int layoutPriority { get; set; } = 1;
+
+		public void CalculateLayoutInputHorizontal() { }
+		public void CalculateLayoutInputVertical() { }
+	}
+
+	public abstract partial class LayoutGroup : Component, ILayoutElement, ILayoutGroup
+	{
+		public RectOffset padding { get; set; } = new RectOffset();
+		public TextAnchor childAlignment { get; set; } = TextAnchor.UpperLeft;
+		public float minWidth { get; set; }
+		public float preferredWidth { get; set; }
+		public float flexibleWidth { get; set; }
+		public float minHeight { get; set; }
+		public float preferredHeight { get; set; }
+		public float flexibleHeight { get; set; }
+		public int layoutPriority => 0;
+
+		public virtual void CalculateLayoutInputHorizontal() { }
+		public virtual void CalculateLayoutInputVertical() { }
+		public virtual void SetLayoutHorizontal() { }
+		public virtual void SetLayoutVertical() { }
+	}
+
+	public abstract partial class HorizontalOrVerticalLayoutGroup : LayoutGroup
+	{
+		public float spacing { get; set; }
+		public bool childForceExpandWidth { get; set; } = true;
+		public bool childForceExpandHeight { get; set; } = true;
+		public bool childControlWidth { get; set; } = true;
+		public bool childControlHeight { get; set; } = true;
+		public bool childScaleWidth { get; set; }
+		public bool childScaleHeight { get; set; }
+		public bool reverseArrangement { get; set; }
+	}
+
+	public partial class HorizontalLayoutGroup : HorizontalOrVerticalLayoutGroup { }
+	public partial class VerticalLayoutGroup : HorizontalOrVerticalLayoutGroup { }
+
+	public partial class GridLayoutGroup : LayoutGroup
+	{
+		public Corner startCorner { get; set; } = Corner.UpperLeft;
+		public Axis startAxis { get; set; } = Axis.Horizontal;
+		public Vector2 cellSize { get; set; } = new Vector2(100f, 100f);
+		public Vector2 spacing { get; set; } = Vector2.zero;
+		public Constraint constraint { get; set; } = Constraint.Flexible;
+		public int constraintCount { get; set; } = 2;
+
+		public enum Corner { UpperLeft = 0, UpperRight = 1, LowerLeft = 2, LowerRight = 3 }
+		public enum Axis { Horizontal = 0, Vertical = 1 }
+		public enum Constraint { Flexible = 0, FixedColumnCount = 1, FixedRowCount = 2 }
+	}
+
+	public partial class ContentSizeFitter : Component, ILayoutSelfController
+	{
+		public FitMode horizontalFit { get; set; } = FitMode.Unconstrained;
+		public FitMode verticalFit { get; set; } = FitMode.Unconstrained;
+
+		public enum FitMode
+		{
+			Unconstrained = 0,
+			MinSize = 1,
+			PreferredSize = 2
+		}
+
+		public void SetLayoutHorizontal() { }
+		public void SetLayoutVertical() { }
+	}
+
+	public partial class AspectRatioFitter : Component, ILayoutSelfController
+	{
+		public AspectMode aspectMode { get; set; } = AspectMode.None;
+		public float aspectRatio { get; set; } = 1f;
+
+		public enum AspectMode
+		{
+			None = 0,
+			WidthControlsHeight = 1,
+			HeightControlsWidth = 2,
+			FitInParent = 3,
+			EnvelopeParent = 4
+		}
+
+		public void SetLayoutHorizontal() { }
+		public void SetLayoutVertical() { }
+	}
+
+	public partial class Mask : Component
+	{
+		public bool showMaskGraphic { get; set; } = true;
+		public Graphic? graphic { get; set; }
+	}
+
+	public partial class RectMask2D : Component
+	{
+		public Vector4 padding { get; set; } = Vector4.zero;
+		public Vector2Int softness { get; set; } = Vector2Int.zero;
+	}
+
+	public abstract partial class BaseMeshEffect : Component
+	{
+		public virtual void ModifyMesh(VertexHelper vh) { }
+	}
+
+	public partial class Shadow : BaseMeshEffect
+	{
+		public Color effectColor { get; set; } = new Color(0f, 0f, 0f, 0.5f);
+		public Vector2 effectDistance { get; set; } = new Vector2(1f, -1f);
+		public bool useGraphicAlpha { get; set; } = true;
+	}
+
+	public partial class Outline : Shadow { }
+
+	public partial class PositionAsUV1 : BaseMeshEffect { }
+
+	public static class LayoutRebuilder
+	{
+		public static void ForceRebuildLayoutImmediate(RectTransform layoutRoot) { }
+		public static void MarkLayoutForRebuild(RectTransform rect) { }
+	}
+
+	public static class LayoutUtility
+	{
+		public static float GetMinWidth(RectTransform rect) => 0f;
+		public static float GetPreferredWidth(RectTransform rect) => 100f;
+		public static float GetFlexibleWidth(RectTransform rect) => 0f;
+		public static float GetMinHeight(RectTransform rect) => 0f;
+		public static float GetPreferredHeight(RectTransform rect) => 100f;
+		public static float GetFlexibleHeight(RectTransform rect) => 0f;
+		public static float GetLayoutProperty(RectTransform rect, Func<ILayoutElement, float> property, float defaultValue) => defaultValue;
+	}
+
+	public static class CanvasUpdateRegistry
+	{
+		public static void RegisterCanvasElement)UNITYSRC"
+R"UNITYSRC(ForLayoutRebuild(ICanvasElement element) { }
+		public static void RegisterCanvasElementForGraphicRebuild(ICanvasElement element) { }
+		public static void UnRegisterCanvasElementForRebuild(ICanvasElement element) { }
+		public static bool IsRebuildingLayout() => false;
+		public static bool IsRebuildingGraphics() => false;
+		public static void PerformUpdate() { }
+	}
+
+	public interface ICanvasElement
+	{
+		void Rebuild(CanvasUpdate executing);
+		RectTransform transform { get; }
+		void LayoutComplete();
+		void GraphicUpdateComplete();
+		bool IsDestroyed();
+	}
+
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/ScrollRect.cs)UNITYPATH", R"UNITYSRC(using UnityEngine.Events;
+
+namespace UnityEngine.UI
+{
+	public partial class ScrollRect : Component
+	{
+		public RectTransform? content { get; set; }
+		public RectTransform? viewport { get; set; }
+		public bool horizontal { get; set; } = true;
+		public bool vertical { get; set; } = true;
+		public MovementType movementType { get; set; } = MovementType.Elastic;
+		public float elasticity { get; set; } = 0.1f;
+		public bool inertia { get; set; } = true;
+		public float decelerationRate { get; set; } = 0.135f;
+		public float scrollSensitivity { get; set; } = 1f;
+		public Scrollbar? horizontalScrollbar { get; set; }
+		public Scrollbar? verticalScrollbar { get; set; }
+		public float horizontalScrollbarSpacing { get; set; } = 0f;
+		public float verticalScrollbarSpacing { get; set; } = 0f;
+		public ScrollbarVisibility horizontalScrollbarVisibility { get; set; } = ScrollbarVisibility.AutoHide;
+		public ScrollbarVisibility verticalScrollbarVisibility { get; set; } = ScrollbarVisibility.AutoHide;
+		public RectTransform? viewRect => viewport;
+		public Vector2 velocity { get; set; } = Vector2.zero;
+		public Vector2 normalizedPosition { get; set; } = new Vector2(0f, 1f);
+
+		public float horizontalNormalizedPosition
+		{
+			get => normalizedPosition.x;
+			set => normalizedPosition = new Vector2(Mathf.Clamp01(value), normalizedPosition.y);
+		}
+
+		public float verticalNormalizedPosition
+		{
+			get => normalizedPosition.y;
+			set => normalizedPosition = new Vector2(normalizedPosition.x, Mathf.Clamp01(value));
+		}
+
+		public ScrollRectEvent onValueChanged = new ScrollRectEvent();
+
+		public void StopMovement() { }
+		public void SetNormalizedPosition(float value, int axis)
+		{
+			if (axis == 0)
+			{
+				horizontalNormalizedPosition = value;
+			}
+			else
+			{
+				verticalNormalizedPosition = value;
+			}
+			onValueChanged.Invoke(normalizedPosition);
+		}
+		public void Rebuild(CanvasUpdate executing) { }
+		public void LayoutComplete() { }
+		public void GraphicUpdateComplete() { }
+
+		public enum MovementType
+		{
+			Unrestricted = 0,
+			Elastic = 1,
+			Clamped = 2
+		}
+
+		public enum ScrollbarVisibility
+		{
+			Permanent = 0,
+			AutoHide = 1,
+			AutoHideAndExpandViewport = 2
+		}
+
+		[System.Serializable]
+		public class ScrollRectEvent : UnityEvent<Vector2>
+		{
+		}
+	}
+
+	public enum CanvasUpdate
+	{
+		Prelayout = 0,
+		Layout = 1,
+		PostLayout = 2,
+		PreRender = 3,
+		LatePreRender = 4,
+		MaxUpdateValue = 5
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/Scrollbar.cs)UNITYPATH", R"UNITYSRC(using UnityEngine.Events;
+
+namespace UnityEngine.UI
+{
+	public partial class Scrollbar : Selectable
+	{
+		private float _value = 0f;
+
+		public float value
+		{
+			get => _value;
+			set
+			{
+				float clamped = Mathf.Clamp01(value);
+				if (!Mathf.Approximately(_value, clamped))
+				{
+					_value = clamped;
+					onValueChanged.Invoke(_value);
+				}
+			}
+		}
+
+		public float size { get; set; } = 0.2f;
+		public int numberOfSteps { get; set; } = 0;
+		public Direction direction { get; set; } = Direction.LeftToRight;
+		public RectTransform? handleRect { get; set; }
+		public ScrollEvent onValueChanged = new ScrollEvent();
+
+		public void SetValueWithoutNotify(float input)
+		{
+			_value = Mathf.Clamp01(input);
+		}
+
+		public enum Direction
+		{
+			LeftToRight = 0,
+			RightToLeft = 1,
+			BottomToTop = 2,
+			TopToBottom = 3
+		}
+
+		[System.Serializable]
+		public class ScrollEvent : UnityEvent<float>
+		{
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/Slider.cs)UNITYPATH", R"UNITYSRC(using UnityEngine.Events;
+
+namespace UnityEngine.UI
+{
+	public partial class Slider : Selectable
+	{
+		private float _value = 0f;
+
+		public float minValue { get; set; } = 0f;
+		public float maxValue { get; set; } = 1f;
+		public bool wholeNumbers { get; set; } = true;
+		public Direction direction { get; set; } = Direction.LeftToRight;
+		public SliderEvent onValueChanged = new SliderEvent();
+		public RectTransform? fillRect { get; set; }
+		public RectTransform? handleRect { get; set; }
+		public Graphic? fillContainer { get; set; }
+		public float normalizedValue
+		{
+			get => maxValue > minValue ? (_value - minValue) / (maxValue - minValue) : 0f;
+			set => this.value = minValue + (maxValue - minValue) * Mathf.Clamp01(value);
+		}
+
+		public float value
+		{
+			get => _value;
+			set
+			{
+				float clamped = Mathf.Clamp(value, minValue, maxValue);
+				if (wholeNumbers)
+				{
+					clamped = Mathf.Round(clamped);
+				}
+				if (!Mathf.Approximately(_value, clamped))
+				{
+					_value = clamped;
+					onValueChanged.Invoke(_value);
+				}
+			}
+		}
+
+		protected virtual void Set(float input, bool sendCallback = true)
+		{
+			float clamped = Mathf.Clamp(input, minValue, maxValue);
+			if (wholeNumbers)
+			{
+				clamped = Mathf.Round(clamped);
+			}
+			if (_value != clamped)
+			{
+				_value = clamped;
+				if (sendCallback)
+				{
+					onValueChanged.Invoke(_value);
+				}
+			}
+		}
+
+		public void SetValueWithoutNotify(float input)
+		{
+			Set(input, false);
+		}
+
+		public void SetDirection(Direction direction, bool includeRectLayouts)
+		{
+			this.direction = direction;
+		}
+
+		public enum Direction
+		{
+			LeftToRight = 0,
+			RightToLeft = 1,
+			BottomToTop = 2,
+			TopToBottom = 3
+		}
+
+		[System.Serializable]
+		public class SliderEvent : UnityEvent<float>
+		{
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/Toggle.cs)UNITYPATH", R"UNITYSRC(using UnityEngine.Events;
+
+namespace UnityEngine.UI
+{
+	public partial class Toggle : Selectable
+	{
+		private bool _isOn = false;
+
+		public ToggleEvent onValueChanged = new ToggleEvent();
+		public Graphic? graphic { get; set; }
+		public ToggleGroup? group { get; set; }
+		public ToggleTransition toggleTransition { get; set; } = ToggleTransition.Fade;
+
+		public bool isOn
+		{
+			get => _isOn;
+			set
+			{
+				if (_isOn != value)
+				{
+					_isOn = value;
+					onValueChanged.Invoke(value);
+				}
+			}
+		}
+
+		public void SetIsOnWithoutNotify(bool value)
+		{
+			_isOn = value;
+		}
+
+		public void SetIsOnWithoutNotify(bool value, bool dummy)
+		{
+			_isOn = value;
+		}
+
+		public enum ToggleTransition
+		{
+			None = 0,
+			Fade = 1
+		}
+
+		[System.Serializable]
+		public class ToggleEvent : UnityEvent<bool>
+		{
+		}
+	}
+
+	public partial class ToggleGroup : Component
+	{
+		public bool allowSwitchOff { get; set; } = false;
+		public void RegisterToggle(Toggle toggle) { }
+		public void UnregisterToggle(Toggle toggle) { }
+		public void NotifyToggleOn(Toggle toggle, bool sendCallback = true) { }
+		public bool AnyTogglesOn() => false;
+		public Toggle[] ActiveToggles() => new Toggle[0];
+		public Toggle[] GetToggles() => new Toggle[0];
+		public void SetAllTogglesOff(bool sendCallback = true) { }
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.UI/UIVertex.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public struct UIVertex
+	{
+		public Vector3 position;
+		public Vector3 normal;
+		public Vector4 tangent;
+		public Color32 color;
+		public Vector4 uv0;
+		public Vector4 uv1;
+		public Vector4 uv2;
+		public Vector4 uv3;
+
+		private static UIVertex? _defaultValue;
+
+		public static UIVertex simpleVert => new UIVertex
+		{
+			position = Vector3.zero,
+			normal = Vector3.back,
+			tangent = new Vector4(1f, 0f, 0f, -1f),
+			color = new Color32(255, 255, 255, 255),
+			uv0 = Vector4.zero,
+			uv1 = Vector4.zero,
+			uv2 = Vector4.zero,
+			uv3 = Vector4.zero
+		};
+
+		public static UIVertex defaultValue
+		{
+			get
+			{
+				if (_defaultValue == null)
+				{
+					_defaultValue = simpleVert;
+				}
+				return _defaultValue.Value;
+			}
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Utilities/Application.cs)UNITYPATH", R"UNITYSRC(using Godot;
 using System;
 
@@ -9628,65 +16678,257 @@ namespace UnityEngine
 		Switch
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Utilities/Cursor.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	public enum CursorMode
+	{
+		Auto = 0,
+		ForceSoftware = 1
+	}
+
+	public static class Cursor
+	{
+		private static bool _visible = true;
+
+		public static CursorLockMode lockState
+		{
+			get
+			{
+				if (!_visible)
+				{
+					return CursorLockMode.Locked;
+				}
+				return Godot.Input.MouseMode == Godot.Input.MouseModeEnum.Confined ? CursorLockMode.Confined : CursorLockMode.None;
+			}
+			set
+			{
+				switch (value)
+				{
+					case CursorLockMode.Locked:
+						_visible = false;
+						Godot.Input.MouseMode = Godot.Input.MouseModeEnum.Captured;
+						break;
+					case CursorLockMode.Confined:
+						_visible = true;
+						Godot.Input.MouseMode = Godot.Input.MouseModeEnum.Confined;
+						break;
+					default:
+						_visible = true;
+						Godot.Input.MouseMode = Godot.Input.MouseModeEnum.Visible;
+						break;
+				}
+			}
+		}
+
+		public static bool visible
+		{
+			get => _visible;
+			set
+			{
+				_visible = value;
+				if (!value)
+				{
+					Godot.Input.MouseMode = Godot.Input.MouseModeEnum.Captured;
+				}
+				else if (Godot.Input.MouseMode == Godot.Input.MouseModeEnum.Captured)
+				{
+					Godot.Input.MouseMode = Godot.Input.MouseModeEnum.Visible;
+				}
+			}
+		}
+
+		public static void SetCursor(Texture2D? texture, Vector2 hotspot, CursorMode cursorMode)
+		{
+			Godot.Texture2D? godotTexture = texture;
+			if (godotTexture != null)
+			{
+				Godot.Input.SetCustomMouseCursor(godotTexture, Godot.Input.CursorShape.Arrow, new Godot.Vector2(hotspot.x, hotspot.y));
+			}
+			else
+			{
+				Godot.Input.SetCustomMouseCursor(null);
+			}
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Utilities/GUI.cs)UNITYPATH", R"UNITYSRC(using System;
 
 namespace UnityEngine
 {
+	public enum ScaleMode
+	{
+		StretchToFill = 0,
+		ScaleAndCrop = 1,
+		ScaleToFit = 2
+	}
+
 	public static class GUI
 	{
-		public static GUISkin skin;
+		public static GUISkin skin = new GUISkin();
 		public static int depth;
-		public static Color color;
+		public static Color color = Color.white;
+		public static Color backgroundColor = Color.white;
+		public static Color contentColor = Color.white;
+		public static Matrix4x4 matrix = Matrix4x4.identity;
+		public static bool enabled = true;
 
+		public static void BeginGroup(Rect rect) { }
+		public static void BeginGroup(Rect rect, GUIStyle? style) { }
+		public static void BeginGroup(Rect rect, string? text) { }
+		public static void BeginGroup(Rect rect, Texture? image) { }
+		public static void BeginGroup(Rect rect, GUIContent? content, GUIStyle? style) { }
+		public static void EndGroup() { }
 
-		public static void BeginGroup(Rect rect)
-		{
-			throw new NotImplementedException();
-		}
+		public static bool Button(Rect rect, string content) => false;
+		public static bool Button(Rect rect, string content, GUIStyle style) => false;
+		public static bool Button(Rect rect, Texture image) => false;
+		public static bool Button(Rect rect, Texture image, GUIStyle style) => false;
+		public static bool Button(Rect rect, GUIContent content) => false;
+		public static bool Button(Rect rect, GUIContent content, GUIStyle style) => false;
+		public static bool Button(Rect rect, GUIContent content, GUIStyle style, bool dummy) => false;
 
+		public static bool Toggle(Rect rect, bool value, string content) => false;
+		public static bool Toggle(Rect rect, bool value, string content, GUIStyle style) => false;
+		public static bool Toggle(Rect rect, bool value, GUIContent content, GUIStyle style) => false;
+		public static bool Toggle(Rect rect, bool value, Texture image, GUIStyle style) => false;
 
-		public static void EndGroup()
-		{
-			throw new NotImplementedException();
-		}
+		public static void Label(Rect rect, string text) { }
+		public static void Label(Rect rect, string text, GUIStyle style) { }
+		public static void Label(Rect rect, Texture image) { }
+		public static void Label(Rect rect, Texture image, GUIStyle style) { }
+		public static void Label(Rect rect, GUIContent content) { }
+		public static void Label(Rect rect, GUIContent content, GUIStyle style) { }
 
+		public static void Box(Rect rect, string text) { }
+		public static void Box(Rect rect, string text, GUIStyle style) { }
+		public static void Box(Rect rect, Texture image) { }
+		public static void Box(Rect rect, Texture image, GUIStyle style) { }
+		public static void Box(Rect rect, GUIContent content) { }
+		public static void Box(Rect rect, GUIContent content, GUIStyle style) { }
 
-		public static bool Button(Rect rect, string content, GUIStyle style)
-		{
-			throw new NotImplementedException();
-		}
+		public static void DrawTexture(Rect position, Texture image) { }
+		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode) { }
+		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend) { }
+		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect) { }
+		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect, Color color, float borderWidth, float borderRadius) { }
+		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect, Color color, Vector4 borderWidths, Vector4 borderRadiuses) { }
+		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect, Color color, Vector4 borderWidths, Vector4 borderRadiuses, bool drawSmoothCorners) { }
 
+		public static string TextField(Rect rect, string text) => text;
+		public static string TextField(Rect rect, string text, GUIStyle style) => text;
+		public static string TextField(Rect rect, string text, int maxLength) => text;
+		public static string TextField(Rect rect, string text, int maxLength, GUIStyle style) => text;
 
-		public static bool Button(Rect rect, GUIContent content, GUIStyle style)
-		{
-			throw new NotImplementedException();
-		}
+		public static string TextArea(Rect rect, string text) => text;
+		public static string TextArea(Rect rect, string text, GUIStyle style) => text;
 
+		public static string PasswordField(Rect rect, string password) => password;
+		public static string PasswordField(Rect rect, string password, GUIStyle style) => password;
 
-		public static bool Toggle(Rect rect, bool value, string content, GUIStyle style)
-		{
-			throw new NotImplementedException();
-		}
+		public static float HorizontalSlider(Rect rect, float value, float leftValue, float rightValue) => value;
+		public static float HorizontalSlider(Rect rect, float value, float leftValue, float rightValue, GUIStyle style) => value;
+		public static float VerticalSlider(Rect rect, float value, float topValue, float bottomValue, GUIStyle style) => value;
+		public static float VerticalScrollbar(Rect rect, float value, float size, float topValue, float bottomValue) => value;
+		public static float VerticalScrollbar(Rect rect, float value, float size, float topValue, float bottomValue, GUIStyle style) => value;
+		public static float HorizontalScrollbar(Rect rect, float value, float size, float leftValue, float rightValue) => value;
+		public static float HorizontalScrollbar(Rect rect, float value, float size, float leftValue, float rightValue, GUIStyle style) => value;
 
-
-		public static bool Toggle(Rect rect, bool value, GUIContent content, GUIStyle style)
-		{
-			throw new NotImplementedException();
-		}
-
-
-		public static float VerticalScrollbar(Rect rect, float value, float size, float topValue, float bottomValue)
-		{
-			throw new NotImplementedException();
-		}
-
-
-		public static float VerticalScrollbar(Rect rect, float value, float size, float topValue, float bottomValue, GUIStyle style)
-		{
-			throw new NotImplementedException();
-		}
+		public static void FocusControl(string name) { }
+		public static void SetNextControlName(string name) { }
+		public static string GetNameOfFocusedControl() => "";
+		public static void Unfocus() { }
 	}
-})UNITYSRC" },
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Utilities/Gizmos.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Editor gizmo drawing calls. Redot has no direct equivalent during play,
+	/// so these are no-ops that preserve the API for converted scripts.
+	/// </summary>
+	public static class Gizmos
+	{
+		public static Color color { get; set; } = Color.white;
+		public static Matrix4x4 matrix { get; set; } = Matrix4x4.identity;
+
+		public static void DrawLine(Vector3 from, Vector3 to) { }
+		public static void DrawRay(Vector3 from, Vector3 direction) { }
+		public static void DrawRay(Ray ray) { }
+		public static void DrawRay(Ray ray, float distance) { }
+		public static void DrawSphere(Vector3 center, float radius) { }
+		public static void DrawWireSphere(Vector3 center, float radius) { }
+		public static void DrawCube(Vector3 center, Vector3 size) { }
+		public static void DrawWireCube(Vector3 center, Vector3 size) { }
+		public static void DrawMesh(Mesh mesh, Vector3 position) { }
+		public static void DrawMesh(Mesh mesh, Vector3 position, Quaternion rotation) { }
+		public static void DrawMesh(Mesh mesh, Vector3 position, Quaternion rotation, Vector3 scale) { }
+		public static void DrawWireMesh(Mesh mesh, Vector3 position) { }
+		public static void DrawWireMesh(Mesh mesh, Vector3 position, Quaternion rotation) { }
+		public static void DrawWireMesh(Mesh mesh, Vector3 position, Quaternion rotation, Vector3 scale) { }
+		public static void DrawIcon(Vector3 center, string name, bool allowScaling = true) { }
+		public static void DrawFrustum(Vector3 center, float fov, float maxRange, float minRange, float aspect) { }
+		public static void DrawGUITexture(Rect screenRect, Texture texture) { }
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Utilities/Graphics.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	/// <summary>
+	/// Graphics compatibility API. Godot does not run Unity's OnRenderImage
+	/// callback pipeline, so these entry points validate and record render
+	/// target copies instead of issuing immediate-mode draw calls.
+	/// </summary>
+	public static class Graphics
+	{
+		public static void Blit(Texture source, RenderTexture dest)
+		{
+			Blit(source, dest, null, -1);
+		}
+
+		public static void Blit(Texture source, RenderTexture dest, Vector2 scale, Vector2 offset)
+		{
+			Blit(source, dest, null, -1);
+		}
+
+		public static void Blit(Texture source, RenderTexture dest, Material? mat, int pass = -1)
+		{
+			if (dest != null && source != null)
+			{
+				dest.Create();
+				Godot.Texture2D? sourceTex = source.godotTex;
+				if (sourceTex != null && dest.godotTex is Godot.ImageTexture imageTexture)
+				{
+					imageTexture.Update(sourceTex.GetImage());
+				}
+			}
+		}
+
+		public static void Blit(Texture source, Material mat, int pass = -1) { }
+		public static void Blit(Texture source, RenderTexture dest, int sourceDepthSlice, int destDepthSlice) { Blit(source, dest); }
+		public static void Blit(Texture source, RenderTexture dest, Material mat, int sourceDepthSlice, int destDepthSlice) { Blit(source, dest, mat); }
+		public static void Blit(Texture source, RenderTexture dest, Vector2 scale, Vector2 offset, Material mat, int pass = -1) { Blit(source, dest, mat, pass); }
+
+		public static void CopyTexture(Texture src, Texture dst) { }
+		public static void CopyTexture(Texture src, int srcElement, Texture dst, int dstElement) { }
+		public static void CopyTexture(Texture src, int srcElement, int srcMip, Texture dst, int dstElement, int dstMip) { }
+		public static void CopyTexture(Texture src, int srcElement, int srcMip, int srcX, int srcY, int srcWidth, int srcHeight, Texture dst, int dstElement, int dstMip, int dstX, int dstY) { }
+
+		public static void ClearRandomWriteTargets() { }
+		public static void SetRenderTarget(RenderTexture? rt) { RenderTexture.active = rt; }
+		public static void SetRenderTarget(RenderTexture? rt, int mipLevel) { RenderTexture.active = rt; }
+		public static void SetRenderTarget(RenderTexture? rt, int mipLevel, CubemapFace face) { RenderTexture.active = rt; }
+		public static void DrawMesh(Mesh mesh, Vector3 position, Quaternion rotation, Material material, int layer) { }
+		public static void DrawMesh(Mesh mesh, Vector3 position, Quaternion rotation, Material material, int layer, Camera? camera, int submeshIndex = 0, MaterialPropertyBlock? properties = null, bool castShadows = true, bool receiveShadows = true, bool useLightProbes = true) { }
+		public static void DrawMeshNow(Mesh mesh, Vector3 position, Quaternion rotation) { }
+		public static void DrawMeshNow(Mesh mesh, Matrix4x4 matrix, int materialIndex) { }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Utilities/Hash128.cs)UNITYPATH", R"UNITYSRC(using System.Runtime.CompilerServices;
 using UnityEngine.Scripting;
 
@@ -10337,6 +17579,16 @@ R"UNITYSRC(num2) {
 		{
 			return (float)Math.Tan ((double)f);
 		}
+
+		public static float LinearToDb (float value)
+		{
+			return 20f * (float)Math.Log10 (Math.Max (value, 0.0001f));
+		}
+
+		public static float DbToLinear (float value)
+		{
+			return (float)Math.Pow (10.0, value / 20.0);
+		}
 	}
 }
 )UNITYSRC" },
@@ -10361,18 +17613,204 @@ namespace UnityEngineInternal
 	{ R"UNITYPATH(Utilities/Physics.cs)UNITYPATH", R"UNITYSRC(using System;
 namespace UnityEngine
 {
+	public enum QueryTriggerInteraction
+	{
+		UseGlobal = 0,
+		Ignore = 1,
+		Collide = 2
+	}
+
 	public static class Physics
 	{
-		public static RaycastHit[] RaycastAll(Ray ray)
+		public const int DefaultRaycastLayers = ~(1 << 5);
+		public const int AllLayers = ~0;
+
+		public static bool Raycast(Ray ray, out RaycastHit hitInfo, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
 		{
-			throw new NotImplementedException();
+			hitInfo = default;
+			return false;
 		}
 
+		public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hitInfo, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return Raycast(new Ray(origin, direction), out hitInfo, maxDistance, layerMask, queryTriggerInteraction);
+		}
+
+		public static bool Raycast(Ray ray, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return Raycast(ray, out _, maxDistance, layerMask, queryTriggerInteraction);
+		}
+
+		public static bool Raycast(Vector3 origin, Vector3 direction, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return Raycast(new Ray(origin, direction), out _, maxDistance, layerMask, queryTriggerInteraction);
+		}
+
+		public static RaycastHit[] RaycastAll(Ray ray)
+		{
+			return Array.Empty<RaycastHit>();
+		}
 
 		public static RaycastHit[] RaycastAll(Ray ray, float distance)
 		{
-			throw new NotImplementedException();
+			return Array.Empty<RaycastHit>();
 		}
+
+		public static RaycastHit[] RaycastAll(Ray ray, float distance, int layerMask)
+		{
+			return Array.Empty<RaycastHit>();
+		}
+
+		public static bool Linecast(Vector3 start, Vector3 end, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return false;
+		}
+
+		public static bool Linecast(Vector3 start, Vector3 end, out RaycastHit hitInfo, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			hitInfo = default;
+			return false;
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Utilities/Physics2D.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	public struct ContactFilter2D
+	{
+		public bool useTriggers;
+		public bool useLayerMask;
+		public bool useDepth;
+		public bool useOutsideDepth;
+		public bool useNormalAngle;
+		public bool useOutsideNormalAngle;
+		public LayerMask layerMask;
+		public float minDepth;
+		public float maxDepth;
+		public float minNormalAngle;
+		public float maxNormalAngle;
+		public bool isFiltering => useTriggers || useLayerMask || useDepth || useNormalAngle;
+
+		public ContactFilter2D NoFilter()
+		{
+			return default;
+		}
+
+		public void SetLayerMask(LayerMask layerMask)
+		{
+			this.layerMask = layerMask;
+			useLayerMask = true;
+		}
+
+		public void ClearLayerMask()
+		{
+			useLayerMask = false;
+		}
+
+		public void SetDepth(float minDepth, float maxDepth)
+		{
+			this.minDepth = minDepth;
+			this.maxDepth = maxDepth;
+		}
+
+		public void ClearDepth() { }
+		public void SetNormalAngle(float minNormalAngle, float maxNormalAngle)
+		{
+			this.minNormalAngle = minNormalAngle;
+			this.maxNormalAngle = maxNormalAngle;
+		}
+		public void ClearNormalAngle() { }
+	}
+
+	/// <summary>
+	/// 2D physics queries. The compatibility layer keeps the API surface so
+	/// converted scripts compile; queries that need physics space integration
+	/// return empty results unless a matching Godot 2D space is present.
+	/// </summary>
+	public static class Physics2D
+	{
+		public const int DefaultRaycastLayers = -5;
+		public const int AllLayers = -1;
+		public const int IgnoreRaycastLayer = 4;
+
+		public static Vector2 gravity { get; set; } = new Vector2(0f, -9.81f);
+		public static bool queriesHitTriggers { get; set; } = true;
+		public static bool queriesStartInColliders { get; set; } = true;
+		public static bool autoSyncTransforms { get; set; } = false;
+		public static bool callbacksOnDisable { get; set; } = true;
+		public static int velocityIterations { get; set; } = 8;
+		public static int positionIterations { get; set; } = 3;
+		public static bool reuseCollisionCallbacks { get; set; } = true;
+
+		public static void Simulate(float step) { }
+		public static void SyncTransforms() { }
+		public static bool IgnoreCollision(Collider2D collider1, Collider2D collider2, bool ignore = true) => false;
+		public static bool GetIgnoreCollision(Collider2D collider1, Collider2D collider2) => false;
+		public static void IgnoreLayerCollision(int layer1, int layer2, bool ignore = true) { }
+		public static bool GetIgnoreLayerCollision(int layer1, int layer2) => false;
+
+		private static RaycastHit2D EmptyHit() => default;
+
+		public static Collider2D? OverlapCircle(Vector2 point, float radius, int layerMask = DefaultRaycastLayers) => null;
+		public static Collider2D? OverlapCircle(Vector2 point, float radius, int layerMask, float minDepth) => null;
+		public static Collider2D? OverlapCircle(Vector2 point, float radius, int layerMask, float minDepth, float maxDepth) => null;
+
+		public static Collider2D[] OverlapCircleAll(Vector2 point, float radius, int layerMask = DefaultRaycastLayers) => Array.Empty<Collider2D>();
+		public static int OverlapCircle(Vector2 point, float radius, ContactFilter2D contactFilter, Collider2D[] results) => 0;
+		public static int OverlapCircle(Vector2 point, float radius, ContactFilter2D contactFilter, System.Collections.Generic.List<Collider2D> results) => 0;
+		public static int OverlapCircleNonAlloc(Vector2 point, float radius, Collider2D[] results, int layerMask = DefaultRaycastLayers) => 0;
+
+		public static Collider2D? OverlapBox(Vector2 point, Vector2 size, float angle, int layerMask = DefaultRaycastLayers) => null;
+		public static Collider2D? OverlapBox(Vector2 point, Vector2 size, float angle, int layerMask, float minDepth) => null;
+		public static Collider2D? OverlapBox(Vector2 point, Vector2 size, float angle, int layerMask, float minDepth, float maxDepth) => null;
+		public static Collider2D[] OverlapBoxAll(Vector2 point, Vector2 size, float angle, int layerMask = DefaultRaycastLayers) => Array.Empty<Collider2D>();
+		public static int OverlapBox(Vector2 point, Vector2 size, float angle, ContactFilter2D contactFilter, Collider2D[] results) => 0;
+		public static int OverlapBoxNonAlloc(Vector2 point, Vector2 size, float angle, Collider2D[] results, int layerMask = DefaultRaycastLayers) => 0;
+
+		public static Collider2D? OverlapArea(Vector2 pointA, Vector2 pointB, int layerMask = DefaultRaycastLayers) => null;
+		public static Collider2D[] OverlapAreaAll(Vector2 pointA, Vector2 pointB, int layerMask = DefaultRaycastLayers) => Array.Empty<Collider2D>();
+
+		public static Collider2D? OverlapPoint(Vector2 point, int layerMask = DefaultRaycastLayers) => null;
+		public static Collider2D[] OverlapPointAll(Vector2 point, int layerMask = DefaultRaycastLayers) => Array.Empty<Collider2D>();
+
+		public static Collider2D? OverlapCapsule(Vector2 point, Vector2 size, CapsuleDirection2D direction, float angle, int layerMask = DefaultRaycastLayers) => null;
+		public static Collider2D[] OverlapCapsuleAll(Vector2 point, Vector2 size, CapsuleDirection2D direction, float angle, int layerMask = DefaultRaycastLayers) => Array.Empty<Collider2D>();
+
+		public static RaycastHit2D Raycast(Vector2 origin, Vector2 direction) => EmptyHit();
+		public static RaycastHit2D Raycast(Vector2 origin, Vector2 direction, float distance) => EmptyHit();
+		public static RaycastHit2D Raycast(Vector2 origin, Vector2 direction, float distance, int layerMask) => EmptyHit();
+		public static RaycastHit2D Raycast(Vector2 origin, Vector2 direction, float distance, int layerMask, float minDepth) => EmptyHit();
+		public static RaycastHit2D Raycast(Vector2 origin, Vector2 direction, float distance, int layerMask, float minDepth, float maxDepth) => EmptyHit();
+		public static int Raycast(Vector2 origin, Vector2 direction, ContactFilter2D contactFilter, RaycastHit2D[] results) => 0;
+		public static int Raycast(Vector2 origin, Vector2 direction, ContactFilter2D contactFilter, RaycastHit2D[] results, float distance) => 0;
+		public static int Raycast(Vector2 origin, Vector2 direction, ContactFilter2D contactFilter, System.Collections.Generic.List<RaycastHit2D> results, float distance = Mathf.Infinity) => 0;
+		public static int RaycastNonAlloc(Vector2 origin, Vector2 direction, RaycastHit2D[] results) => 0;
+		public static int RaycastNonAlloc(Vector2 origin, Vector2 direction, RaycastHit2D[] results, float distance) => 0;
+		public static int RaycastNonAlloc(Vector2 origin, Vector2 direction, RaycastHit2D[] results, float distance, int layerMask) => 0;
+		public static RaycastHit2D[] RaycastAll(Vector2 origin, Vector2 direction) => Array.Empty<RaycastHit2D>();
+		public static RaycastHit2D[] RaycastAll(Vector2 origin, Vector2 direction, float distance) => Array.Empty<RaycastHit2D>();
+		public static RaycastHit2D[] RaycastAll(Vector2 origin, Vector2 direction, float distance, int layerMask) => Array.Empty<RaycastHit2D>();
+
+		public static RaycastHit2D Linecast(Vector2 start, Vector2 end) => EmptyHit();
+		public static RaycastHit2D Linecast(Vector2 start, Vector2 end, int layerMask) => EmptyHit();
+		public static RaycastHit2D Linecast(Vector2 start, Vector2 end, int layerMask, bool includeTriggers) => EmptyHit();
+		public static RaycastHit2D[] LinecastAll(Vector2 start, Vector2 end, int layerMask = DefaultRaycastLayers) => Array.Empty<RaycastHit2D>();
+		public static int LinecastNonAlloc(Vector2 start, Vector2 end, RaycastHit2D[] results, int layerMask = DefaultRaycastLayers) => 0;
+
+		public static RaycastHit2D CircleCast(Vector2 origin, float radius, Vector2 direction) => EmptyHit();
+		public static RaycastHit2D CircleCast(Vector2 origin, float radius, Vector2 direction, float distance) => EmptyHit();
+		public static RaycastHit2D CircleCast(Vector2 origin, float radius, Vector2 direction, float distance, int layerMask) => EmptyHit();
+		public static RaycastHit2D[] CircleCastAll(Vector2 origin, float radius, Vector2 direction, float distance = Mathf.Infinity, int layerMask = DefaultRaycastLayers) => Array.Empty<RaycastHit2D>();
+
+		public)UNITYSRC"
+R"UNITYSRC( static RaycastHit2D BoxCast(Vector2 origin, Vector2 size, float angle, Vector2 direction) => EmptyHit();
+		public static RaycastHit2D BoxCast(Vector2 origin, Vector2 size, float angle, Vector2 direction, float distance) => EmptyHit();
+		public static RaycastHit2D BoxCast(Vector2 origin, Vector2 size, float angle, Vector2 direction, float distance, int layerMask) => EmptyHit();
+		public static RaycastHit2D[] BoxCastAll(Vector2 origin, Vector2 size, float angle, Vector2 direction, float distance = Mathf.Infinity, int layerMask = DefaultRaycastLayers) => Array.Empty<RaycastHit2D>();
+
+		public static RaycastHit2D CapsuleCast(Vector2 origin, Vector2 size, CapsuleDirection2D direction, float angle, Vector2 castDirection, float distance = Mathf.Infinity, int layerMask = DefaultRaycastLayers) => EmptyHit();
 	}
 }
 )UNITYSRC" },
@@ -10483,6 +17921,51 @@ namespace UnityEngine
 		}
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Utilities/QualitySettings.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	public enum ShadowQuality
+	{
+		Disable = 0,
+		HardOnly = 1,
+		All = 2
+	}
+
+	public enum ShadowResolution
+	{
+		Low = 0,
+		Medium = 1,
+		High = 2,
+		VeryHigh = 3
+	}
+
+	public static class QualitySettings
+	{
+		public static int vSyncCount { get; set; } = 1;
+		public static int antiAliasing { get; set; } = 0;
+		public static int masterTextureLimit { get; set; } = 0;
+		public static int pixelLightCount { get; set; } = 4;
+		public static float shadowDistance { get; set; } = 150f;
+		public static float lodBias { get; set; } = 1f;
+		public static int maximumLODLevel { get; set; } = 0;
+		public static int shadowCascades { get; set; } = 4;
+		public static ShadowQuality shadows { get; set; } = ShadowQuality.All;
+		public static ShadowResolution shadowResolution { get; set; } = ShadowResolution.High;
+		public static AnisotropicFiltering anisotropicFiltering { get; set; } = AnisotropicFiltering.Enable;
+		public static bool softParticles { get; set; } = false;
+		public static bool realtimeReflectionProbes { get; set; } = true;
+		public static bool billboardsFaceCameraPosition { get; set; } = true;
+
+		public static string[] names => new string[] { "Default" };
+
+		public static void SetQualityLevel(int index) { }
+		public static void SetQualityLevel(int index, bool applyExpensiveChanges) { }
+		public static int GetQualityLevel() => 0;
+		public static int AddQualityLevel() => 0;
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Utilities/Random.cs)UNITYPATH", R"UNITYSRC(using System;
 
 namespace UnityEngine
@@ -10629,6 +18112,76 @@ namespace UnityEngine
 			[SerializeField]
 			private int s3;
 		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Utilities/RectTransformUtility.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public static class RectTransformUtility
+	{
+		public static bool ScreenPointToWorldPointInRectangle(RectTransform rect, Vector2 screenPoint, Camera? cam, out Vector3 worldPoint)
+		{
+			if (rect == null)
+			{
+				worldPoint = Vector3.zero;
+				return false;
+			}
+			Vector3 world = cam != null ? cam.ScreenToWorldPoint(new Vector3(screenPoint.x, screenPoint.y, 0f)) : new Vector3(screenPoint.x, screenPoint.y, 0f);
+			worldPoint = world;
+			return true;
+		}
+
+		public static bool ScreenPointToLocalPointInRectangle(RectTransform rect, Vector2 screenPoint, Camera? cam, out Vector2 localPoint)
+		{
+			if (!ScreenPointToWorldPointInRectangle(rect, screenPoint, cam, out Vector3 world))
+			{
+				localPoint = Vector2.zero;
+				return false;
+			}
+			Vector3 local = rect.InverseTransformPoint(world);
+			localPoint = new Vector2(local.x, local.y);
+			return true;
+		}
+
+		public static bool RectangleContainsScreenPoint(RectTransform rect, Vector2 screenPoint, Camera? cam)
+		{
+			if (rect == null)
+			{
+				return false;
+			}
+			if (!ScreenPointToLocalPointInRectangle(rect, screenPoint, cam, out Vector2 local))
+			{
+				return false;
+			}
+			Rect r = rect.rect;
+			return r.Contains(local);
+		}
+
+		public static Ray ScreenPointToRay(RectTransform rect, Vector2 screenPoint, Camera? cam)
+		{
+			if (cam != null)
+			{
+				return cam.ScreenPointToRay(new Vector3(screenPoint.x, screenPoint.y, 0f));
+			}
+			return new Ray(new Vector3(screenPoint.x, screenPoint.y, 0f), new Vector3(0f, 0f, 1f));
+		}
+
+		public static Vector2 WorldToScreenPoint(Camera cam, Vector3 worldPoint)
+		{
+			if (cam == null)
+			{
+				return new Vector2(worldPoint.x, worldPoint.y);
+			}
+			Vector3 screen = cam.WorldToScreenPoint(worldPoint);
+			return new Vector2(screen.x, screen.y);
+		}
+
+		public static Bounds CalculateRelativeRectTransformBounds(Transform root)
+		{
+			return new Bounds(root != null ? root.position : Vector3.zero, Vector3.zero);
+		}
+
+		public static Bounds CalculateRelativeRectTransformBounds(Transform trans, Transform child) => CalculateRelativeRectTransformBounds(child);
 	}
 }
 )UNITYSRC" },
@@ -11556,7 +19109,7 @@ namespace UnityEngine
 }
 )UNITYSRC" },
 };
-static const int kFileCount = 139;
+static const int kFileCount = 180;
 
 static const char *const kLicense = R"UNITYLIC(MIT License
 

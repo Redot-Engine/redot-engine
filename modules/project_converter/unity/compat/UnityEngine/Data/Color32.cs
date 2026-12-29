@@ -45,6 +45,16 @@ namespace UnityEngine
 		//
 		// Methods
 		//
+		public Color32 Tint (float tint)
+		{
+			return new Color32 ((byte)Mathf.Clamp ((float)r * tint, 0f, 255f), (byte)Mathf.Clamp ((float)g * tint, 0f, 255f), (byte)Mathf.Clamp ((float)b * tint, 0f, 255f), a);
+		}
+
+		public Color32 Tint (Color32 tint)
+		{
+			return new Color32 ((byte)((float)r * tint.r / 255f), (byte)((float)g * tint.g / 255f), (byte)((float)b * tint.b / 255f), (byte)((float)a * tint.a / 255f));
+		}
+
 		public override string ToString ()
 		{
 			return UnityString.Format ("RGBA({0}, {1}, {2}, {3})", new object[] {

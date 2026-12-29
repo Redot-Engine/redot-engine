@@ -6,6 +6,16 @@ using Godot;
 
 namespace UnityEngine
 {
+	public enum PrimitiveType
+	{
+		Sphere = 0,
+		Capsule = 1,
+		Cylinder = 2,
+		Cube = 3,
+		Plane = 4,
+		Quad = 5
+	}
+
 	public class GameObject : Object
 	{
 		/// <summary>The underlying Godot Node for this GameObject.</summary>
@@ -116,6 +126,86 @@ namespace UnityEngine
 		internal GameObject(Node existingNode)
 		{
 			godot = existingNode;
+		}
+
+		public GameObject(string? name, Type componentType, params Type[] extraComponents) : this(name, (Node?)null)
+		{
+			AddComponent(componentType);
+			foreach (Type type in extraComponents)
+			{
+				AddComponent(type);
+			}
+		}
+
+		public GameObject(Type componentType, params Type[] extraComponents) : this(null, (Node?)null)
+		{
+			AddComponent(componentType);
+			foreach (Type type in extraComponents)
+			{
+				AddComponent(type);
+			}
+		}
+
+		public static GameObject CreatePrimitive(PrimitiveType type)
+		{
+			GameObject go = new GameObject(type.ToString());
+			go.AddComponent<MeshRenderer>();
+			MeshFilter filter = go.AddComponent<MeshFilter>();
+			filter.sharedMesh = CreatePrimitiveMesh(type);
+			switch (type)
+			{
+				case PrimitiveType.Sphere:
+					go.AddComponent<SphereCollider>();
+					break;
+				case PrimitiveType.Capsule:
+					go.AddComponent<CapsuleCollider>();
+					break;
+				case PrimitiveType.Cylinder:
+					CapsuleCollider cylinderCollider = go.AddComponent<CapsuleCollider>();
+					cylinderCollider.radius = 0.5f;
+					cylinderCollider.height = 2f;
+					break;
+				case PrimitiveType.Plane:
+				case PrimitiveType.Quad:
+					go.AddComponent<MeshCollider>();
+					break;
+				default:
+					go.AddComponent<BoxCollider>();
+					break;
+			}
+			return go;
+		}
+
+		internal static Mesh CreatePrimitiveMesh(PrimitiveType type)
+		{
+			Godot.Mesh godotMesh = type switch
+			{
+				PrimitiveType.Sphere => new SphereMesh(),
+				PrimitiveType.Capsule => new CapsuleMesh(),
+				PrimitiveType.Cylinder => new CylinderMesh(),
+				PrimitiveType.Plane => new PlaneMesh { Size = new Godot.Vector2(10f, 10f) },
+				PrimitiveType.Quad => new QuadMesh(),
+				_ => new BoxMesh()
+			};
+			Mesh mesh = new Mesh();
+			mesh.SetGodotMesh(godotMesh);
+			return mesh;
+		}
+
+		public Component? AddComponent(Type componentType)
+		{
+			if (componentType == null || !typeof(IComponent).IsAssignableFrom(componentType))
+			{
+				Debug.LogWarning($"GameObject.AddComponent: type '{componentType?.Name}' is not a component.");
+				return null;
+			}
+			System.Reflection.MethodInfo? method = typeof(GameObject).GetMethod(nameof(AddComponent), Type.EmptyTypes);
+			if (method == null)
+			{
+				return null;
+			}
+			object? result = method.MakeGenericMethod(componentType).Invoke(this, null);
+			return result as Component;
 		}
 
 		// ---- Mesh validation ----
@@ -440,6 +530,8 @@ namespace UnityEngine
 			GameObject[] all = FindGameObjectsWithTag(tag);
 			return all.Length > 0 ? all[0] : null;
 		}
+
+		public static GameObject? FindGameObjectWithTag(string tag) => FindWithTag(tag);
 
 		private static void CollectByTag(Node parent, string tag, List<GameObject> results)
 		{

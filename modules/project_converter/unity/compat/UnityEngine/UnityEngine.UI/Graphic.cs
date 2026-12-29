@@ -3,7 +3,7 @@ using UnityEngine.Events;
 
 namespace UnityEngine.UI
 {
-	public partial class Graphic : MonoBehaviour
+	public partial class Graphic : Component
 	{
 		private Color _color = Color.white;
 		private bool _raycastTarget = true;
@@ -28,12 +28,24 @@ namespace UnityEngine.UI
 		}
 
 		public Material? defaultMaterial { get; set; }
+		public Material materialForRendering => material ?? (defaultMaterial ??= new Material());
 
 		public virtual Texture? mainTexture => null;
 		public int depth => 0;
 		public RectTransform? rectTransform => gameObject?.GetComponent<RectTransform>();
 		public Canvas? canvas => GetComponentInParent<Canvas>();
-		public int canvasRenderer { get; set; }
+		private CanvasRenderer? _canvasRenderer;
+		public CanvasRenderer canvasRenderer
+		{
+			get
+			{
+				if (_canvasRenderer == null)
+				{
+					_canvasRenderer = gameObject?.GetComponent<CanvasRenderer>() ?? new CanvasRenderer();
+				}
+				return _canvasRenderer;
+			}
+		}
 
 		public virtual void SetAllDirty() { }
 		public virtual void SetLayoutDirty() { }
@@ -264,7 +276,7 @@ namespace UnityEngine.UI
 		public int layoutPriority => 0;
 	}
 
-	public partial class Selectable : MonoBehaviour
+	public partial class Selectable : Component
 	{
 		private bool _interactable = true;
 

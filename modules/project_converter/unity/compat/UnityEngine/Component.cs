@@ -26,6 +26,8 @@ namespace UnityEngine
 
 		public Transform transform => _gameObject!.transform;
 
+		public Renderer? renderer => _gameObject?.GetComponent<Renderer>();
+
 		public bool enabledInHierarchy => _enabled && (_gameObject?.activeInHierarchy ?? false);
 
 		public string tag

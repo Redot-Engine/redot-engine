@@ -181,10 +181,49 @@ namespace UnityEngine
 		}
 
 		// ---- Unity API ----
+		public static implicit operator bool(MonoBehaviour? behaviour)
+		{
+			return behaviour != null && GodotObject.IsInstanceValid(behaviour);
+		}
+
+		public static bool operator !(MonoBehaviour? behaviour)
+		{
+			return behaviour == null || !GodotObject.IsInstanceValid(behaviour);
+		}
+
 		public Coroutine StartCoroutine(IEnumerator routine)
 		{
 			_coroutines.Add(routine);
 			return new Coroutine(routine);
+		}
+
+		public Coroutine StartCoroutine(string methodName)
+		{
+			return StartCoroutine(methodName, null);
+		}
+
+		public Coroutine StartCoroutine(string methodName, object? value)
+		{
+			MethodInfo? method = GetType().GetMethod(
+				methodName,
+				BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			if (method == null)
+			{
+				Debug.LogError($"MonoBehaviour.StartCoroutine: method '{methodName}' not found on {GetType().FullName}");
+				return new Coroutine(EmptyRoutine());
+			}
+			object?[] args = method.GetParameters().Length > 0 ? new object?[] { value } : Array.Empty<object?>();
+			object? result = method.Invoke(this, args);
+			if (result is IEnumerator routine)
+			{
+				return StartCoroutine(routine);
+			}
+			return new Coroutine(EmptyRoutine());
+		}
+
+		private static IEnumerator EmptyRoutine()
+		{
+			yield break;
 		}
 
 		public void StopCoroutine(Coroutine coroutine)
@@ -203,17 +242,31 @@ namespace UnityEngine
 			set => gameObject.tag = value;
 		}
 
-		public static new void Destroy(Object obj, float t = 0f)
+		public static new void Destroy(object? obj, float t = 0f)
 		{
-			Object.Destroy(obj, t);
+			if (obj is Object unityObject)
+			{
+				Object.Destroy(unityObject, t);
+			}
+			else if (obj is Node node)
+			{
+				node.QueueFree();
+			}
 		}
 
-		public static new void DestroyImmediate(Object obj)
+		public static new void DestroyImmediate(object? obj)
 		{
-			Object.DestroyImmediate(obj);
+			if (obj is Object unityObject)
+			{
+				Object.DestroyImmediate(unityObject);
+			}
+			else if (obj is Node node)
+			{
+				node.Free();
+			}
 		}
 
-		public static void DontDestroyOnLoad(Object obj) { /* no-op */ }
+		public static void DontDestroyOnLoad(object? obj) { /* no-op */ }
 
 		public static T Instantiate<T>(T original) where T : class
 			=> UnityObjectOps.Instantiate(original);

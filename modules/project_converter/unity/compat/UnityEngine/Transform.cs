@@ -395,8 +395,10 @@ namespace UnityEngine
 		}
 
 		public Vector3 TransformDirection(Vector3 direction) => rotation * direction;
+		public Vector3 TransformDirection(float x, float y, float z) => TransformDirection(new Vector3(x, y, z));
 
 		public Vector3 InverseTransformDirection(Vector3 direction) => Quaternion.Inverse(rotation) * direction;
+		public Vector3 InverseTransformDirection(float x, float y, float z) => InverseTransformDirection(new Vector3(x, y, z));
 
 		// ---- IEnumerable ----
 		public IEnumerator<Transform> GetEnumerator()

@@ -193,6 +193,12 @@ if (s < kEpsilon) axis = new Vector3(1, 0, 0);
 else axis = new Vector3(q.x / s, q.y / s, q.z / s);
 }
 
+public bool Compare(Quaternion other, float precision = 0.0001f)
+{
+float tolerance = precision > 0f ? 1f / precision : 0.0001f;
+return Mathf.Abs(Dot(this, other)) > 1f - tolerance;
+}
+
 public override bool Equals(object? other) => other is Quaternion q && this == q;
 public override int GetHashCode() => x.GetHashCode() ^ y.GetHashCode() << 2 ^ z.GetHashCode() >> 2 ^ w.GetHashCode() >> 1;
 public override string ToString() => $"({x:F1}, {y:F1}, {z:F1}, {w:F1})";

@@ -57,6 +57,17 @@ namespace UnityEngine
 				m10 * vector.x + m11 * vector.y + m12 * vector.z,
 				m20 * vector.x + m21 * vector.y + m22 * vector.z);
 
+		public Vector3 MultiplyPoint3x4(Vector3 point)
+			=> new Vector3(
+				m00 * point.x + m01 * point.y + m02 * point.z + m03,
+				m10 * point.x + m11 * point.y + m12 * point.z + m13,
+				m20 * point.x + m21 * point.y + m22 * point.z + m23);
+
+		public void SetTRS(Vector3 pos, Quaternion q, Vector3 s)
+		{
+			this = TRS(pos, q, s);
+		}
+
 		public static Matrix4x4 TRS(Vector3 pos, Quaternion rot, Vector3 scale)
 		{
 			var m = identity;

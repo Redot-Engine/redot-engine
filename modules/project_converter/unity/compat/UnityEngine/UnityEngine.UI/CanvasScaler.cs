@@ -1,6 +1,6 @@
 namespace UnityEngine.UI
 {
-	public partial class CanvasScaler : MonoBehaviour
+	public partial class CanvasScaler : Component
 	{
 		public ScaleMode uiScaleMode { get; set; } = ScaleMode.ConstantPixelSize;
 		public float referencePixelsPerUnit { get; set; } = 100f;
@@ -37,7 +37,7 @@ namespace UnityEngine.UI
 		}
 	}
 
-	public partial class GraphicRaycaster : MonoBehaviour
+	public partial class GraphicRaycaster : Component
 	{
 		public bool ignoreReversedGraphics { get; set; } = true;
 		public BlockingObjects blockingObjects { get; set; } = BlockingObjects.None;

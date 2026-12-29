@@ -93,7 +93,7 @@ namespace UnityEngine.EventSystems
 		public void Clear() { gameObject = null; }
 	}
 
-	public abstract partial class UIBehaviour : MonoBehaviour
+	public abstract partial class UIBehaviour : Component
 	{
 		protected virtual void Awake() { }
 		protected virtual void OnEnable() { }
@@ -227,7 +227,7 @@ namespace UnityEngine.EventSystems
 	public interface ISubmitHandler : IEventSystemHandler { void OnSubmit(BaseEventData eventData); }
 	public interface ICancelHandler : IEventSystemHandler { void OnCancel(BaseEventData eventData); }
 
-	public partial class EventTrigger : MonoBehaviour
+	public partial class EventTrigger : Component
 	{
 		[Serializable]
 		public class TriggerEvent : UnityEngine.Events.UnityEvent<BaseEventData> { }

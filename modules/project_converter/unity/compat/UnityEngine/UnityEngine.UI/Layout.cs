@@ -91,7 +91,7 @@ namespace UnityEngine.UI
 		public float value;
 	}
 
-	public partial class LayoutElement : MonoBehaviour, ILayoutElement, ILayoutIgnorer
+	public partial class LayoutElement : Component, ILayoutElement, ILayoutIgnorer
 	{
 		public bool ignoreLayout { get; set; }
 		public float minWidth { get; set; } = -1f;
@@ -106,7 +106,7 @@ namespace UnityEngine.UI
 		public void CalculateLayoutInputVertical() { }
 	}
 
-	public abstract partial class LayoutGroup : MonoBehaviour, ILayoutElement, ILayoutGroup
+	public abstract partial class LayoutGroup : Component, ILayoutElement, ILayoutGroup
 	{
 		public RectOffset padding { get; set; } = new RectOffset();
 		public TextAnchor childAlignment { get; set; } = TextAnchor.UpperLeft;
@@ -153,7 +153,7 @@ namespace UnityEngine.UI
 		public enum Constraint { Flexible = 0, FixedColumnCount = 1, FixedRowCount = 2 }
 	}
 
-	public partial class ContentSizeFitter : MonoBehaviour, ILayoutSelfController
+	public partial class ContentSizeFitter : Component, ILayoutSelfController
 	{
 		public FitMode horizontalFit { get; set; } = FitMode.Unconstrained;
 		public FitMode verticalFit { get; set; } = FitMode.Unconstrained;
@@ -169,7 +169,7 @@ namespace UnityEngine.UI
 		public void SetLayoutVertical() { }
 	}
 
-	public partial class AspectRatioFitter : MonoBehaviour, ILayoutSelfController
+	public partial class AspectRatioFitter : Component, ILayoutSelfController
 	{
 		public AspectMode aspectMode { get; set; } = AspectMode.None;
 		public float aspectRatio { get; set; } = 1f;
@@ -187,19 +187,19 @@ namespace UnityEngine.UI
 		public void SetLayoutVertical() { }
 	}
 
-	public partial class Mask : MonoBehaviour
+	public partial class Mask : Component
 	{
 		public bool showMaskGraphic { get; set; } = true;
 		public Graphic? graphic { get; set; }
 	}
 
-	public partial class RectMask2D : MonoBehaviour
+	public partial class RectMask2D : Component
 	{
 		public Vector4 padding { get; set; } = Vector4.zero;
 		public Vector2Int softness { get; set; } = Vector2Int.zero;
 	}
 
-	public abstract partial class BaseMeshEffect : MonoBehaviour
+	public abstract partial class BaseMeshEffect : Component
 	{
 		public virtual void ModifyMesh(VertexHelper vh) { }
 	}

@@ -2,10 +2,38 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.TextCore;
+using UnityEngine.TextCore.LowLevel;
 using UnityEngine.UI;
 
 namespace TMPro
 {
+	public enum AtlasPopulationMode
+	{
+		Static = 0,
+		Dynamic = 1,
+		DynamicOS = 2
+	}
+
+	public enum OTL_FeatureTag
+	{
+		kern = 0,
+		liga = 1,
+		clig = 2,
+		calt = 3,
+		frac = 4,
+		numr = 5,
+		dnom = 6,
+		sups = 7,
+		subs = 8,
+		smcp = 9,
+		c2sc = 10,
+		onum = 11,
+		lnum = 12,
+		pnum = 13,
+		tnum = 14
+	}
+
 	public enum TextAlignmentOptions
 	{
 		TopLeft = 257,
@@ -128,8 +156,11 @@ namespace TMPro
 		public int atlasWidth { get; set; } = 1024;
 		public int atlasHeight { get; set; } = 1024;
 		public int atlasPadding { get; set; } = 9;
-		public string name { get; set; } = "";
 		public bool isMultiAtlasTexturesEnabled { get; set; } = true;
+		public FaceInfo faceInfo { get; set; } = new FaceInfo();
+		public Material? material { get; set; } = new Material();
+		public AtlasPopulationMode atlasPopulationMode { get; set; } = AtlasPopulationMode.Dynamic;
+		public Texture2D? atlasTexture { get; set; }
 
 		public TMP_FontAsset() { }
 		public TMP_FontAsset(string name)
@@ -139,6 +170,30 @@ namespace TMPro
 
 		public static TMP_FontAsset? CreateFontAsset(Font font) => new TMP_FontAsset(font?.name ?? "");
 		public static TMP_FontAsset? CreateFontAsset(string fontPath) => new TMP_FontAsset();
+		public static TMP_FontAsset? CreateFontAsset(Font font, int samplingPointSize, int atlasPadding, GlyphRenderMode renderMode, int atlasWidth, int atlasHeight, AtlasPopulationMode atlasPopulationMode, bool enableMultiAtlasSupport = true)
+		{
+			return new TMP_FontAsset(font?.name ?? "")
+			{
+				sourceFontFile = font,
+				atlasWidth = atlasWidth,
+				atlasHeight = atlasHeight,
+				atlasPadding = atlasPadding,
+				atlasPopulationMode = atlasPopulationMode,
+				isMultiAtlasTexturesEnabled = enableMultiAtlasSupport
+			};
+		}
+		public bool TryAddCharacters(string characters, out string missingCharacters)
+		{
+			missingCharacters = "";
+			return true;
+		}
+		public bool TryAddCharacters(uint[] unicodes, out uint[] missingUnicodes)
+		{
+			missingUnicodes = Array.Empty<uint>();
+			return true;
+		}
+		public bool HasCharacter(int character) => true;
+		public bool HasCharacter(char character) => true;
 	}
 
 	public class TMP_SpriteAsset : UnityEngine.Object
@@ -155,6 +210,13 @@ namespace TMPro
 		public Color bottomLeft { get; set; } = Color.white;
 		public Color bottomRight { get; set; } = Color.white;
 	}
+
+	public abstract partial class TMP_InputValidator : ScriptableObject
+	{
+		public abstract char Validate(ref string text, ref int pos, char ch);
+	}
+
+	public class TMP_TextInfoDebug { }
 
 	public class TMP_Settings : UnityEngine.Object
 	{
@@ -361,6 +423,36 @@ namespace TMPro
 		public TextureMappingOptions verticalMapping { get; set; } = TextureMappingOptions.Character;
 		public bool isOrthographic { get; set; } = false;
 		public float alpha { get; set; } = 1f;
+		private readonly TMP_TextInfo _textInfo = new TMP_TextInfo();
+		public TMP_TextInfo textInfo
+		{
+			get
+			{
+				_textInfo.characterCount = _text != null ? _text.Length : 0;
+				return _textInfo;
+			}
+		}
+		public Bounds bounds => new Bounds(new Vector3(preferredWidth * 0.5f, 0f, 0f), new Vector3(preferredWidth, preferredHeight, 0f));
+		public Bounds textBounds => bounds;
+		public Mesh mesh => textInfo.meshInfo[0].mesh ?? new Mesh();
+		public bool havePropertiesChanged { get; set; } = false;
+		public Material? fontSharedMaterial { get; set; }
+		public Material? fontMaterial
+		{
+			get => fontSharedMaterial;
+			set => fontSharedMaterial = value;
+		}
+		public List<OTL_FeatureTag> fontFeatures { get; } = new List<OTL_FeatureTag>();
+		public bool extraPadding { get; set; } = false;
+		public bool enableExtraPadding { get; set; } = false;
+		public bool isTextObjectScaleStatic { get; set; } = false;
+		public bool autoSizeTextContainer { get; set; } = false;
+		public bool isOverlay { get; set; } = false;
+
+		public Vector2 GetPreferredValues() => new Vector2(preferredWidth, preferredHeight);
+		public Vector2 GetPreferredValues(float width, float height) => new Vector2(preferredWidth, preferredHeight);
+		public Vector2 GetPreferredValues(string text) => new Vector2(preferredWidth, preferredHeight);
+		public Vector2 GetPreferredValues(string text, float width, float height) => new Vector2(preferredWidth, preferredHeight);
 
 		public void SetText(string text)
 		{
@@ -371,6 +463,15 @@ namespace TMPro
 		{
 			this.text = text;
 		}
+
+		public void SetText(string text, params object[] args)
+		{
+			this.text = args != null && args.Length > 0 ? string.Format(text ?? "", args) : (text ?? "");
+		}
+
+		public void UpdateVertexData() { }
+		public void UpdateVertexData(TMP_VertexDataUpdateFlags flags) { }
+		public void UpdateGeometry(Mesh mesh, int index) { }
 
 		public void SetCharArray(char[] sourceText, int start, int length)
 		{
@@ -387,13 +488,13 @@ namespace TMPro
 		public void ForceMeshUpdate() { }
 		public void ForceMeshUpdate(bool ignoreActiveState, bool forceTextReparsing) { }
 		public void UpdateMeshPadding() { }
-		public void SetAllDirty()
+		public override void SetAllDirty()
 		{
 			base.SetAllDirty();
 			SyncGodotText();
 		}
 
-		public void SetVerticesDirty()
+		public override void SetVerticesDirty()
 		{
 			base.SetVerticesDirty();
 			SyncGodotText();
@@ -417,27 +518,25 @@ namespace TMPro
 			set => _enableAutoSizing2 = value;
 		}
 		public bool isOverlayEnabled { get; set; } = false;
-		public bool autoSizeTextContainer { get; set; } = false;
-		public Vector2 GetPreferredValues()
-		{
-			return new Vector2(preferredWidth, preferredHeight);
-		}
-		public Vector2 GetPreferredValues(float width, float height)
-		{
-			return new Vector2(preferredWidth, preferredHeight);
-		}
-		public Vector2 GetPreferredValues(string text)
-		{
-			return new Vector2(preferredWidth, preferredHeight);
-		}
 	}
 
 	public partial class TextMeshPro : TMP_Text
 	{
 		public bool isOverlayEnabled { get; set; } = false;
-		public bool autoSizeTextContainer { get; set; } = false;
 		public TextContainer? textContainer { get; set; }
-		public Vector2 GetPreferredValues() => new Vector2(preferredWidth, preferredHeight);
+	}
+
+	public enum TextContainerAnchors
+	{
+		TopLeft = 0,
+		Top = 1,
+		TopRight = 2,
+		Left = 3,
+		Middle = 4,
+		Right = 5,
+		BottomLeft = 6,
+		Bottom = 7,
+		BottomRight = 8
 	}
 
 	public class TextContainer : Component
@@ -446,6 +545,7 @@ namespace TMPro
 		public bool enableAutoSizing { get; set; } = false;
 		public float width { get; set; } = 0f;
 		public float height { get; set; } = 0f;
+		public TextContainerAnchors anchorPosition { get; set; } = TextContainerAnchors.TopLeft;
 	}
 
 	public partial class TMP_InputField : Selectable
@@ -690,9 +790,148 @@ namespace TMPro
 		public float size { get; set; } = 0.2f;
 	}
 
-	public partial class TMP_SpriteAnimator : MonoBehaviour
+	public partial class TMP_SpriteAnimator : Component
 	{
 		public void StopAllAnimations() { }
+	}
+
+	[Flags]
+	public enum TMP_VertexDataUpdateFlags
+	{
+		None = 0,
+		Vertices = 1,
+		Uv0 = 2,
+		Uv2 = 4,
+		Uv4 = 8,
+		Colors32 = 16,
+		Normals = 32,
+		Tangents = 64,
+		All = 255
+	}
+
+	public enum TMP_TextElementType
+	{
+		Character = 0,
+		Sprite = 1
+	}
+
+	public struct TMP_CharacterInfo
+	{
+		public char character;
+		public int index;
+		public int vertexIndex;
+		public int materialReferenceIndex;
+		public int lineNumber;
+		public int pageNumber;
+		public bool isVisible;
+		public Vector3 bottomLeft;
+		public Vector3 topLeft;
+		public Vector3 topRight;
+		public Vector3 bottomRight;
+		public float baseLine;
+		public float origin;
+		public float xAdvance;
+		public float ascender;
+		public float descender;
+		public float scale;
+		public TMP_FontAsset? fontAsset;
+		public TMP_TextElementType elementType;
+	}
+
+	public struct TMP_WordInfo
+	{
+		public int firstCharacterIndex;
+		public int lastCharacterIndex;
+		public int characterCount;
+		public string GetWord() => characterCount > 0 ? new string(' ', characterCount) : "";
+		public string GetWord(TMP_CharacterInfo[] characterInfo)
+		{
+			if (characterInfo == null || characterCount <= 0)
+			{
+				return "";
+			}
+			char[] chars = new char[characterCount];
+			for (int i = 0; i < characterCount; i++)
+			{
+				int index = firstCharacterIndex + i;
+				chars[i] = index >= 0 && index < characterInfo.Length ? characterInfo[index].character : ' ';
+			}
+			return new string(chars);
+		}
+	}
+
+	public struct TMP_LinkInfo
+	{
+		public int hashCode;
+		public int linkIdFirstCharacterIndex;
+		public int linkIdLength;
+		public int linkTextfirstCharacterIndex;
+		public int linkTextLength;
+		public int firstCharacterIndex;
+		public int characterCount;
+		public string GetLinkID()
+		{
+			return linkIdLength > 0 ? new string(' ', linkIdLength) : "";
+		}
+		public string GetLinkText()
+		{
+			return linkTextLength > 0 ? new string(' ', linkTextLength) : "";
+		}
+	}
+
+	public struct TMP_LineInfo
+	{
+		public int characterCount;
+		public int visibleCharacterCount;
+		public int spaceCount;
+		public int wordCount;
+		public int firstCharacterIndex;
+		public int firstVisibleCharacterIndex;
+		public int lastCharacterIndex;
+		public int lastVisibleCharacterIndex;
+		public float length;
+		public float lineHeight;
+		public float ascender;
+		public float baseline;
+		public float descender;
+		public float maxAdvance;
+		public float width;
+		public float marginLeft;
+		public float marginRight;
+		public HorizontalAlignmentOptions alignment;
+		public UnityEngine.Bounds lineExtents;
+	}
+
+	public class TMP_MeshInfo
+	{
+		public Vector3[] vertices = Array.Empty<Vector3>();
+		public Vector3[] normals = Array.Empty<Vector3>();
+		public Vector4[] tangents = Array.Empty<Vector4>();
+		public Vector4[] uvs0 = Array.Empty<Vector4>();
+		public Vector2[] uvs2 = Array.Empty<Vector2>();
+		public Color32[] colors32 = Array.Empty<Color32>();
+		public UIVertex[] uiVertices = Array.Empty<UIVertex>();
+		public Mesh? mesh = new Mesh();
+		public int vertexCount => vertices.Length;
+
+		public void SortGeometry(VertexSortingOrder order) { }
+		public void SortGeometry(int order) { }
+		public void SortGeometry(List<int> sortingOrder) { }
+
+		public void SwapVertexData(int src, int dst)
+		{
+			if (vertices != null && src >= 0 && dst >= 0 && src < vertices.Length && dst < vertices.Length)
+			{
+				for (int i = 0; i < 4 && src + i < vertices.Length && dst + i < vertices.Length; i++)
+				{
+					(vertices[src + i], vertices[dst + i]) = (vertices[dst + i], vertices[src + i]);
+					if (colors32 != null && src + i < colors32.Length && dst + i < colors32.Length)
+					{
+						(colors32[src + i], colors32[dst + i]) = (colors32[dst + i], colors32[src + i]);
+					}
+				}
+			}
+		}
 	}
 
 	public class TMP_TextInfo
@@ -700,13 +939,182 @@ namespace TMPro
 		public int characterCount;
 		public int lineCount;
 		public int wordCount;
+		public int spaceCount;
+		public int spriteCount;
+		public int linkCount;
+		public int pageCount = 1;
+		public TMP_CharacterInfo[] characterInfo = Array.Empty<TMP_CharacterInfo>();
+		public TMP_WordInfo[] wordInfo = Array.Empty<TMP_WordInfo>();
+		public TMP_LineInfo[] lineInfo = Array.Empty<TMP_LineInfo>();
+		public TMP_LinkInfo[] linkInfo = Array.Empty<TMP_LinkInfo>();
+		public TMP_MeshInfo[] meshInfo = new TMP_MeshInfo[] { new TMP_MeshInfo() };
+
+		public TMP_MeshInfo[] CopyMeshInfoVertexData()
+		{
+			TMP_MeshInfo[] copy = new TMP_MeshInfo[meshInfo.Length];
+			for (int i = 0; i < meshInfo.Length; i++)
+			{
+				copy[i] = new TMP_MeshInfo
+				{
+					vertices = (Vector3[])meshInfo[i].vertices.Clone(),
+					normals = (Vector3[])meshInfo[i].normals.Clone(),
+					tangents = (Vector4[])meshInfo[i].tangents.Clone(),
+					uvs0 = (Vector4[])meshInfo[i].uvs0.Clone(),
+					uvs2 = (Vector2[])meshInfo[i].uvs2.Clone(),
+					colors32 = (Color32[])meshInfo[i].colors32.Clone(),
+					uiVertices = (UIVertex[])meshInfo[i].uiVertices.Clone()
+				};
+			}
+			return copy;
+		}
+	}
+
+	public static class ShaderUtilities
+	{
+		public static int ID_MainTex => 0;
+		public static int ID_FaceTex => 1;
+		public static int ID_FaceColor => 2;
+		public static int ID_FaceDilate => 3;
+		public static int ID_Shininess => 4;
+		public static int ID_UnderlayColor => 5;
+		public static int ID_UnderlayOffsetX => 6;
+		public static int ID_UnderlayOffsetY => 7;
+		public static int ID_UnderlayDilate => 8;
+		public static int ID_UnderlaySoftness => 9;
+		public static int ID_WeightNormal => 10;
+		public static int ID_WeightBold => 11;
+		public static int ID_OutlineTex => 12;
+		public static int ID_OutlineWidth => 13;
+		public static int ID_OutlineSoftness => 14;
+		public static int ID_OutlineColor => 15;
+		public static int ID_Outline2Color => 16;
+		public static int ID_Outline2Width => 17;
+		public static int ID_Padding => 18;
+		public static int ID_GradientScale => 19;
+		public static int ID_ScaleX => 20;
+		public static int ID_ScaleY => 21;
+		public static int ID_PerspectiveFilter => 22;
+		public static int ID_Sharpness => 23;
+		public static int ID_TextureWidth => 24;
+		public static int ID_TextureHeight => 25;
+		public static int ID_BevelAmount => 26;
+		public static int ID_GlowColor => 27;
+		public static int ID_GlowOffset => 28;
+		public static int ID_GlowPower => 29;
+		public static int ID_GlowOuter => 30;
+		public static int ID_GlowInner => 31;
+		public static int ID_LightAngle => 32;
+		public static int ID_EnvMap => 33;
+		public static int ID_EnvMatrix => 34;
+		public static int ID_EnvMatrixRotation => 35;
+		public static int ID_MaskCoord => 36;
+		public static int ID_ClipRect => 37;
+		public static int ID_MaskSoftnessX => 38;
+		public static int ID_MaskSoftnessY => 39;
+		public static int ID_VertexOffsetX => 40;
+		public static int ID_VertexOffsetY => 41;
+		public static int ID_UseClipRect => 42;
+		public static int ID_StencilID => 43;
+		public static int ID_StencilOp => 44;
+		public static int ID_StencilComp => 45;
+		public static int ID_StencilReadMask => 46;
+		public static int ID_StencilWriteMask => 47;
+		public static int ID_ShaderFlags => 48;
+		public static int ID_ScaleRatio_A => 49;
+		public static int ID_ScaleRatio_B => 50;
+		public static int ID_ScaleRatio_C => 51;
+		public static bool IsShaderPropertyId(int id) => id >= 0 && id <= 51;
+	}
+
+	public class FastAction
+	{
+		private readonly List<Action> _callbacks = new List<Action>();
+		public void Add(Action rhs)
+		{
+			if (!_callbacks.Contains(rhs))
+			{
+				_callbacks.Add(rhs);
+			}
+		}
+		public void Remove(Action rhs) => _callbacks.Remove(rhs);
+		public void Call()
+		{
+			foreach (Action callback in _callbacks.ToArray())
+			{
+				callback();
+			}
+		}
+	}
+
+	public class FastAction<T>
+	{
+		private readonly List<Action<T>> _callbacks = new List<Action<T>>();
+		public void Add(Action<T> rhs)
+		{
+			if (!_callbacks.Contains(rhs))
+			{
+				_callbacks.Add(rhs);
+			}
+		}
+		public void Remove(Action<T> rhs) => _callbacks.Remove(rhs);
+		public void Call(T value)
+		{
+			foreach (Action<T> callback in _callbacks.ToArray())
+			{
+				callback(value);
+			}
+		}
+	}
+
+	public static class TMPro_EventManager
+	{
+		public static readonly FastAction<UnityEngine.Object> TEXT_CHANGED_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object, UnityEngine.Object> MATERIAL_PROPERTY_EVENT = new FastAction<UnityEngine.Object, UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> FONT_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> SPRITE_ASSET_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> TEXTMESHPRO_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object, Material> DRAG_AND_DROP_MATERIAL_EVENT = new FastAction<UnityEngine.Object, Material>();
+		public static readonly FastAction<UnityEngine.Object> TEXT_STYLE_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> TMP_SETTINGS_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> FONT_ASSET_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<UnityEngine.Object> TEXT_OBJECT_PROPERTY_EVENT = new FastAction<UnityEngine.Object>();
+		public static readonly FastAction<float> COMPUTE_DT_EVENT = new FastAction<float>();
+		public static void Clear()
+		{
+			TEXT_CHANGED_EVENT.Call(null!);
+		}
+	}
+
+	public class FastAction<T1, T2>
+	{
+		private readonly List<Action<T1, T2>> _callbacks = new List<Action<T1, T2>>();
+		public void Add(Action<T1, T2> rhs)
+		{
+			if (!_callbacks.Contains(rhs))
+			{
+				_callbacks.Add(rhs);
+			}
+		}
+		public void Remove(Action<T1, T2> rhs) => _callbacks.Remove(rhs);
+		public void Call(T1 a, T2 b)
+		{
+			foreach (Action<T1, T2> callback in _callbacks.ToArray())
+			{
+				callback(a, b);
+			}
+		}
 	}
 
 	public static class TMP_TextUtilities
 	{
 		public static bool IsIntersectingRectTransform(RectTransform rectTransform, Vector3 position, Camera? camera) => false;
 		public static int FindIntersectingCharacter(TMP_Text text, Vector3 position, Camera? camera, bool visibleOnly) => -1;
+		public static int FindNearestCharacterOnLine(TMP_Text text, Vector3 position, int line, Camera? camera, bool visibleOnly) => -1;
+		public static int FindIntersectingWord(TMP_Text text, Vector3 position, Camera? camera) => -1;
+		public static int FindIntersectingLine(TMP_Text text, Vector3 position, Camera? camera) => -1;
 		public static int FindIntersectingLink(TMP_Text text, Vector3 position, Camera? camera) => -1;
 		public static bool IsPointInsideRectangle(Rect rect, Vector2 point) => false;
+		public static int GetSimpleHashCode(string text) => text != null ? text.GetHashCode() : 0;
+		public static uint GetSimpleHashCodeLowercase(string text) => 0;
 	}
 }

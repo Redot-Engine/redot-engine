@@ -12,6 +12,9 @@ namespace UnityEngine
 	{
 		private readonly List<Keyframe> _keys = new();
 
+		public WrapMode preWrapMode { get; set; } = WrapMode.Default;
+		public WrapMode postWrapMode { get; set; } = WrapMode.Default;
+
 		public AnimationCurve() { }
 
 		public AnimationCurve(params Keyframe[] keys)

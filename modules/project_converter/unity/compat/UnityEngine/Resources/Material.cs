@@ -15,11 +15,11 @@ namespace UnityEngine
 			godot = new Godot.ShaderMaterial();
 		}
 
-		public Material(Shader shader)
+		public Material(Shader? shader)
 		{
 			_shader = shader;
 			godot = new Godot.ShaderMaterial();
-			if (shader.godot != null)
+			if (shader?.godot != null)
 				godot.Shader = shader.godot;
 		}
 
@@ -155,17 +155,25 @@ namespace UnityEngine
 		public void SetFloat(string name, float value)
 			=> godot?.SetShaderParameter(name, value);
 
+		public void SetFloat(int nameID, float value) => SetFloat(nameID.ToString(), value);
+
 		public void SetInt(string name, int value)
 			=> godot?.SetShaderParameter(name, value);
+
+		public void SetInt(int nameID, int value) => SetInt(nameID.ToString(), value);
 
 		public void SetColor(string name, Color value)
 			=> godot?.SetShaderParameter(name, value.toGodot());
 
+		public void SetColor(int nameID, Color value) => SetColor(nameID.ToString(), value);
+
 		public void SetVector(string name, Vector4 value)
 			=> godot?.SetShaderParameter(name, value.toGodot());
 
+		public void SetVector(int nameID, Vector4 value) => SetVector(nameID.ToString(), value);
 		public void SetVector(string name, Vector3 value)
 			=> godot?.SetShaderParameter(name, (Godot.Vector3)value);
+		public void SetVector(int nameID, Vector3 value) => SetVector(nameID.ToString(), value);
 
 		public void SetMatrix(string name, Matrix4x4 value)
 		{

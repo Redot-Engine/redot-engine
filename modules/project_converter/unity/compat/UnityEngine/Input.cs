@@ -127,6 +127,9 @@ namespace UnityEngine
 		public static bool anyKey => Godot.Input.IsAnythingPressed();
 		public static bool anyKeyDown => false;
 		public static string inputString => "";
+		public static bool simulateMouseWithTouches { get; set; } = true;
+		public static bool mousePresent => true;
+		public static Vector2 mouseScrollDelta => Vector2.zero;
 
 		private static KeyCode NameToKeyCode(string name)
 		{

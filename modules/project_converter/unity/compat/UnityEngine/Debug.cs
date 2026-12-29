@@ -15,7 +15,7 @@ namespace UnityEngine
 			GD.Print(obj?.ToString() ?? nullString);
 		}
 
-		public static void Log(object? obj, Object? context)
+		public static void Log(object? obj, object? context)
 		{
 			GD.Print(obj?.ToString() ?? nullString);
 		}
@@ -25,7 +25,7 @@ namespace UnityEngine
 			GD.Print(string.Format(format, args));
 		}
 
-		public static void LogFormat(Object? context, string format, params object?[] args)
+		public static void LogFormat(object? context, string format, params object?[] args)
 		{
 			GD.Print(string.Format(format, args));
 		}
@@ -36,7 +36,7 @@ namespace UnityEngine
 			GD.Print("WARNING: " + (obj?.ToString() ?? nullString));
 		}
 
-		public static void LogWarning(object? obj, Object? context)
+		public static void LogWarning(object? obj, object? context)
 		{
 			GD.Print("WARNING: " + (obj?.ToString() ?? nullString));
 		}
@@ -46,7 +46,7 @@ namespace UnityEngine
 			GD.Print("WARNING: " + string.Format(format, args));
 		}
 
-		public static void LogWarningFormat(Object? context, string format, params object?[] args)
+		public static void LogWarningFormat(object? context, string format, params object?[] args)
 		{
 			GD.Print("WARNING: " + string.Format(format, args));
 		}
@@ -57,7 +57,7 @@ namespace UnityEngine
 			GD.PrintErr(obj?.ToString() ?? nullString);
 		}
 
-		public static void LogError(object? obj, Object? context)
+		public static void LogError(object? obj, object? context)
 		{
 			GD.PrintErr(obj?.ToString() ?? nullString);
 		}
@@ -67,7 +67,7 @@ namespace UnityEngine
 			GD.PrintErr(string.Format(format, args));
 		}
 
-		public static void LogErrorFormat(Object? context, string format, params object?[] args)
+		public static void LogErrorFormat(object? context, string format, params object?[] args)
 		{
 			GD.PrintErr(string.Format(format, args));
 		}
@@ -78,10 +78,20 @@ namespace UnityEngine
 			GD.PrintErr($"Exception: {exception.Message}\n{exception.StackTrace}");
 		}
 
-		public static void LogException(Exception exception, Object? context)
+		public static void LogException(Exception exception, object? context)
 		{
 			GD.PrintErr($"Exception: {exception.Message}\n{exception.StackTrace}");
 		}
+
+		// ---- Drawing ----
+		public static void DrawLine(Vector3 start, Vector3 end) { }
+		public static void DrawLine(Vector3 start, Vector3 end, Color color) { }
+		public static void DrawLine(Vector3 start, Vector3 end, Color color, float duration) { }
+		public static void DrawLine(Vector3 start, Vector3 end, Color color, float duration, bool depthTest) { }
+		public static void DrawRay(Vector3 start, Vector3 dir) { }
+		public static void DrawRay(Vector3 start, Vector3 dir, Color color) { }
+		public static void DrawRay(Vector3 start, Vector3 dir, Color color, float duration) { }
+		public static void DrawRay(Vector3 start, Vector3 dir, Color color, float duration, bool depthTest) { }
 
 		// ---- Assert ----
 		public static void Assert(bool condition)

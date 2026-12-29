@@ -42,7 +42,7 @@ namespace UnityEngine
 			set => godotMeshInstance3D.Visible = value;
 		}
 
-		public bool shadowCastingMode { get; set; } = true;
+		public UnityEngine.Rendering.ShadowCastingMode shadowCastingMode { get; set; } = UnityEngine.Rendering.ShadowCastingMode.On;
 		public bool receiveShadows { get; set; } = true;
 
 		public override void Init()
