@@ -75,7 +75,8 @@ void ProjectConverterPlugin::_notification(int p_what) {
 			project_choice_dialog = memnew(AcceptDialog);
 			project_choice_dialog->set_title(TTR("Open or Convert Project"));
 			project_choice_dialog->add_button(TTR("Open In Place"), true, "open_in_place");
-			project_choice_dialog->add_button(TTR("Convert A Copy"), true, "convert_copy");
+			project_choice_dialog->add_button(TTR("Convert A Copy (C#)"), true, "convert_copy");
+			project_choice_dialog->add_button(TTR("Convert A Copy as GDScript"), true, "convert_copy_gdscript");
 			project_choice_dialog->connect("custom_action",
 					callable_mp(this, &ProjectConverterPlugin::_on_project_choice));
 			EditorNode::get_singleton()->call_deferred("add_child", project_choice_dialog);
@@ -121,7 +122,7 @@ void ProjectConverterPlugin::_on_project_selected(const String &p_path) {
 	if (importer->supports_direct_open()) {
 		const Dictionary info = importer->get_project_info(p_path);
 		project_choice_dialog->set_text(vformat(
-				TTR("Redot can open this %s project directly, without converting it.\n\nThe original files are read in place and are never modified, so you can keep working in %s. Alternatively, convert a standalone copy into a new Redot project.\n\nProject: %s\nPath: %s"),
+				TTR("Redot can open this %s project directly, without converting it.\n\nThe original files are read in place and are never modified, so you can keep working in %s. Alternatively, convert a standalone copy into a new Redot project. Converted scripts target Redot C# by default; GDScript conversion is available as an explicit option.\n\nProject: %s\nPath: %s"),
 				importer->get_engine_name(),
 				importer->get_engine_name(),
 				info.get("name", p_path.get_file()),
@@ -151,10 +152,12 @@ void ProjectConverterPlugin::_on_project_choice(const StringName &p_action) {
 		}
 	} else if (p_action == SNAME("convert_copy")) {
 		_start_project_import(pending_project_path);
+	} else if (p_action == SNAME("convert_copy_gdscript")) {
+		_start_project_import(pending_project_path, "gdscript");
 	}
 }
 
-void ProjectConverterPlugin::_start_project_import(const String &p_path) {
+void ProjectConverterPlugin::_start_project_import(const String &p_path, const String &p_script_language) {
 	Ref<EngineImporter> importer = ProjectImportRegistry::get_singleton()->find_importer_for(p_path);
 	if (importer.is_null()) {
 		return;
@@ -174,7 +177,9 @@ void ProjectConverterPlugin::_start_project_import(const String &p_path) {
 
 	EditorNode::get_singleton()->show_warning(vformat(TTR("Converting %s project \"%s\".\nThe editor may be unresponsive while assets are converted."), importer->get_engine_name(), project_name));
 
-	const Dictionary result = importer->import_project(p_path, target);
+	Dictionary options;
+	options["script_language"] = p_script_language;
+	const Dictionary result = importer->import_project(p_path, target, options);
 	const int errors = result.get("errors", 0);
 	const int converted = result.get("converted", 0);
 	const int warnings = result.get("warnings", 0);

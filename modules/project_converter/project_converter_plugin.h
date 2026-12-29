@@ -50,7 +50,7 @@ class ProjectConverterPlugin : public EditorPlugin {
 	String pending_project_path;
 	void _show_project_dialog();
 	void _on_project_selected(const String &p_path);
-	void _start_project_import(const String &p_path);
+	void _start_project_import(const String &p_path, const String &p_script_language = "csharp");
 	void _on_project_choice(const StringName &p_action);
 
 	// Single-file import.
