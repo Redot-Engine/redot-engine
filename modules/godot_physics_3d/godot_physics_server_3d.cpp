@@ -1745,6 +1745,19 @@ void GodotPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedAr
 		}
 	}
 
+	// Integration queues the callbacks of moving bodies again, so pending ones are taken off first.
+	LocalVector<GodotBody3D *> simulated_queries;
+	for (GodotCollisionObject3D *E : space->get_objects()) {
+		if (E->get_type() != GodotCollisionObject3D::TYPE_BODY || !static_cast<GodotBody3D *>(E)->is_state_query_pending()) {
+			continue;
+		}
+		GodotBody3D *body = static_cast<GodotBody3D *>(E);
+		if (simulated.is_empty() || simulated.has(body)) {
+			simulated_queries.push_back(body);
+		}
+		body->cancel_state_query();
+	}
+
 	_update_shapes();
 	stepper->step(space, p_delta);
 
@@ -1757,6 +1770,10 @@ void GodotPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedAr
 			E.body->cancel_state_query();
 			pending_queries.push_back(E.body->get_self());
 		}
+	}
+
+	for (GodotBody3D *body : simulated_queries) {
+		body->queue_state_query();
 	}
 
 	flushing_queries = true;

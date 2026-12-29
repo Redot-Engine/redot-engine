@@ -616,9 +616,10 @@ static bool _connect_pair(Ref<ENetConnection> &r_a, Ref<ENetConnection> &r_b) {
 	}
 	const uint64_t deadline = OS::get_singleton()->get_ticks_msec() + 5000;
 	while (OS::get_singleton()->get_ticks_msec() < deadline) {
-		ENetConnection::Event event;
-		r_a->service(1, event);
-		r_b->service(1, event);
+		ENetConnection::Event event_a;
+		ENetConnection::Event event_b;
+		r_a->service(1, event_a);
+		r_b->service(1, event_b);
 		List<Ref<ENetPacketPeer>> a_peers;
 		List<Ref<ENetPacketPeer>> b_peers;
 		r_a->get_peers(a_peers);
@@ -643,6 +644,7 @@ static void _mesh_broadcast(void *p_job) {
 	job->err = _put(job->peer, job->data);
 }
 
+#ifdef THREADS_ENABLED
 void test_unreliable_mesh_broadcasts_from_a_thread_reach_every_peer() {
 	const int count = 3;
 	Ref<ENetMultiplayerPeer> mesh[count];
@@ -689,5 +691,6 @@ void test_unreliable_mesh_broadcasts_from_a_thread_reach_every_peer() {
 		mesh[i]->close();
 	}
 }
+#endif // THREADS_ENABLED
 
 } // namespace TestENetMultiplayerPeer

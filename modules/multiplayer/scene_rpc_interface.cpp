@@ -290,7 +290,7 @@ void SceneRPCInterface::_process_rpc(Node *p_node, const uint16_t p_rpc_method_i
 	int out;
 	Error err = MultiplayerAPI::decode_and_decompress_variants(args, &p_packet[p_offset], p_packet_len - p_offset, out, byte_only_or_no_args, multiplayer->is_object_decoding_allowed());
 	ERR_FAIL_COND_MSG(err != OK, vformat("Invalid packet received. Unable to decode arguments for RPC \"%s\".", config.name));
-	if (p_rpc_method_id & (1 << 15)) {
+	if ((p_rpc_method_id & (1 << 15)) && !(p_node->get_script_instance() && p_node->get_script_instance()->has_method(config.name))) {
 		// Release builds don't check the argument count of native methods (script methods always do).
 		const MethodBind *method = ClassDB::get_method(p_node->get_class_name(), config.name);
 		ERR_FAIL_COND_MSG(method && !method->is_vararg() && (argc > method->get_argument_count() || argc < method->get_argument_count() - method->get_default_argument_count()), vformat("Invalid packet received. Wrong number of arguments (%d) for RPC \"%s\".", argc, config.name));

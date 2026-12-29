@@ -67,6 +67,10 @@
 
 #include "modules/modules_enabled.gen.h"
 
+#ifdef MODULE_GDSCRIPT_ENABLED
+#include "modules/gdscript/gdscript.h"
+#endif
+
 #ifndef _3D_DISABLED
 
 namespace TestNetcodeLoopback {
@@ -1346,7 +1350,43 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Native RPCs with the wrong number o
 	targets[1]->rpc_id(1, "set_meta", "ok", 7);
 	world.poll();
 	CHECK(int(targets[0]->get_meta("ok", 0)) == 7);
+
+	Dictionary rpc_cfg;
+	rpc_cfg["rpc_mode"] = MultiplayerAPI::RPC_MODE_ANY_PEER;
+	for (Node *t : targets) {
+		t->rpc_config("add_to_group", rpc_cfg);
+		t->rpc_config("call", rpc_cfg);
+	}
+	targets[1]->rpc_id(1, "add_to_group", "defaulted");
+	targets[1]->rpc_id(1, "call", "set_meta", "vararg", 9);
+	world.poll();
+	CHECK_MESSAGE(targets[0]->is_in_group("defaulted"), "Defaulted arguments may be omitted.");
+	CHECK_MESSAGE(int(targets[0]->get_meta("vararg", 0)) == 9, "Vararg methods take any number of arguments.");
 }
+
+#ifdef MODULE_GDSCRIPT_ENABLED
+TEST_CASE("[Multiplayer][Netcode][SceneTree] RPCs to script methods that shadow native ones use the script's arguments") {
+	GDScriptLanguage::get_singleton()->init();
+	LoopbackWorld world(1);
+	world.poll();
+	Ref<GDScript> script;
+	script.instantiate();
+	script->set_source_code("extends Node\n@warning_ignore(\"native_method_override\")\nfunc set_meta(p_name: StringName, p_value: Variant = 5) -> void:\n\tsuper.set_meta(p_name, p_value)\n");
+	REQUIRE(script->reload() == OK);
+	Vector<Node *> targets = _make_rpc_targets(world);
+	for (Node *t : targets) {
+		t->set_script(script);
+	}
+	targets[1]->rpc_id(1, "set_meta", "defaulted");
+	world.poll();
+	CHECK(int(targets[0]->get_meta("defaulted", 0)) == 5);
+	for (Node *t : targets) {
+		t->set_script(Variant());
+	}
+	script.unref();
+	GDScriptLanguage::get_singleton()->finish();
+}
+#endif // MODULE_GDSCRIPT_ENABLED
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Changing rpc_config at runtime takes effect") {
 	LoopbackWorld world(1);

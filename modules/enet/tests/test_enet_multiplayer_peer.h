@@ -117,10 +117,12 @@ TEST_CASE("[Network][ENet][SceneTree][Fuzz][Benchmark] Deep ENet datagram fuzz" 
 	test_deep_enet_datagram_fuzz();
 }
 
+#ifdef THREADS_ENABLED
 void test_unreliable_mesh_broadcasts_from_a_thread_reach_every_peer();
 
 TEST_CASE("[Network][ENet][SceneTree] Unreliable mesh broadcasts from a thread reach every peer") {
 	test_unreliable_mesh_broadcasts_from_a_thread_reach_every_peer();
 }
+#endif // THREADS_ENABLED
 
 } // namespace TestENetMultiplayerPeer

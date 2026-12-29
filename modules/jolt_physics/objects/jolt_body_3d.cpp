@@ -426,9 +426,8 @@ void JoltBody3D::restore_step_snapshot(const StepSnapshot &p_snapshot) {
 		jolt_body->AddForce(p_snapshot.force);
 		jolt_body->AddTorque(p_snapshot.torque);
 	}
-	// A pending kinematic move or force wakes the body in the next step, so such bodies stay awake.
-	const bool pending = p_snapshot.force != JPH::Vec3::sZero() || p_snapshot.torque != JPH::Vec3::sZero() ||
-			(is_kinematic() && (to_jolt_r(kinematic_transform.origin) != p_snapshot.position || to_jolt(kinematic_transform.basis) != p_snapshot.rotation));
+	// A pending force wakes the body in the next step, so such bodies stay awake.
+	const bool pending = p_snapshot.force != JPH::Vec3::sZero() || p_snapshot.torque != JPH::Vec3::sZero();
 	if (p_snapshot.sleeping && !pending) {
 		body_iface.DeactivateBody(jolt_body->GetID());
 	} else {

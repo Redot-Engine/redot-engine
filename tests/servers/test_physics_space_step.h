@@ -34,6 +34,7 @@
 
 #include "core/variant/typed_array.h"
 #include "tests/test_macros.h"
+#include "tests/test_tools.h"
 
 #ifndef PHYSICS_2D_DISABLED
 #include "servers/physics_2d/physics_server_2d.h"
@@ -193,12 +194,16 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 	SUBCASE("Callbacks pending from a regular step are left for the regular flush") {
 		const RID a = make_body(Vector2(0, 0), Vector2(10, 0));
 		const RID b = make_body(Vector2(0, 100), Vector2(0, 10));
+		ps->body_set_state_sync_callback(a, callable_mp(&counter_a, &StateCounter::on_state));
 		ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
 		TypedArray<RID> only_a;
 		only_a.push_back(a);
 
 		ps->step(0.1);
+		ErrorDetector ed;
 		ps->space_step(space, 0.1, only_a);
+		CHECK_FALSE(ed.has_error);
+		CHECK(counter_a.calls == 1);
 		CHECK(counter_b.calls == 0);
 		ps->flush_queries();
 		CHECK(counter_b.calls == 1);
@@ -236,6 +241,7 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 	};
 	auto pos = [&](RID p_body) { return Transform3D(ps->body_get_state(p_body, PhysicsServer3D::BODY_STATE_TRANSFORM)).get_origin(); };
 
+	StateCounter counter_a;
 	StateCounter counter_b;
 
 	SUBCASE("Only listed bodies move") {
@@ -318,15 +324,38 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		ps->free(b);
 	}
 
+	SUBCASE("Other kinematic bodies put to sleep with a pending move stay asleep") {
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(10, 0, 0));
+		const RID kinematic = ps->body_create();
+		ps->body_set_mode(kinematic, PhysicsServer3D::BODY_MODE_KINEMATIC);
+		ps->body_add_shape(kinematic, shape);
+		ps->body_set_space(kinematic, space);
+		ps->body_set_state(kinematic, PhysicsServer3D::BODY_STATE_TRANSFORM, Transform3D(Basis(), Vector3(10, 50, 0)));
+		// Engines that never let kinematic bodies sleep keep them awake.
+		ps->body_set_state(kinematic, PhysicsServer3D::BODY_STATE_SLEEPING, true);
+		const bool sleeping = ps->body_get_state(kinematic, PhysicsServer3D::BODY_STATE_SLEEPING);
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+
+		ps->space_step(space, 1.0 / 60.0, only_a);
+		CHECK(bool(ps->body_get_state(kinematic, PhysicsServer3D::BODY_STATE_SLEEPING)) == sleeping);
+		ps->free(a);
+		ps->free(kinematic);
+	}
+
 	SUBCASE("Callbacks pending from a regular step are left for the regular flush") {
 		const RID a = make_body(Vector3(0, 0, 0), Vector3(10, 0, 0));
 		const RID b = make_body(Vector3(0, 100, 0), Vector3(0, 10, 0));
+		ps->body_set_state_sync_callback(a, callable_mp(&counter_a, &StateCounter::on_state));
 		ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
 		TypedArray<RID> only_a;
 		only_a.push_back(a);
 
 		ps->step(0.1);
+		ErrorDetector ed;
 		ps->space_step(space, 0.1, only_a);
+		CHECK_FALSE(ed.has_error);
+		CHECK(counter_a.calls == 1);
 		CHECK(counter_b.calls == 0);
 		ps->flush_queries();
 		CHECK(counter_b.calls == 1);
