@@ -1694,6 +1694,7 @@ void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArr
 		}
 	}
 
+	const float regular_step = space->get_last_step();
 	job_system->pre_step();
 	space->step((float)p_delta);
 	job_system->post_step();
@@ -1709,6 +1710,7 @@ void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedArr
 	flushing_queries = true;
 	space->call_queries();
 	flushing_queries = false;
+	space->set_last_step(regular_step);
 
 	for (const RID &rid : pending_queries) {
 		JoltBody3D *body = body_owner.get_or_null(rid);

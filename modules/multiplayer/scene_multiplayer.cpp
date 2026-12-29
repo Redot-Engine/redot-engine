@@ -65,10 +65,21 @@ void SceneMultiplayer::_profile_peers() {
 		return;
 	}
 	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	if (last_peer_profile_msec == 0) {
+		// The first sample after profiling starts would cover time spent not profiling.
+		last_peer_profile_msec = now;
+		for (const ObjectID &oid : replicator->get_sync_nodes()) {
+			MultiplayerSynchronizer *sync = ObjectDB::get_instance<MultiplayerSynchronizer>(oid);
+			if (sync) {
+				sync->take_prediction_stats();
+			}
+		}
+		return;
+	}
 	if (now - last_peer_profile_msec < 250) {
 		return;
 	}
-	const uint64_t interval = last_peer_profile_msec ? now - last_peer_profile_msec : 250;
+	const uint64_t interval = now - last_peer_profile_msec;
 	last_peer_profile_msec = now;
 	Dictionary peers;
 	for (const KeyValue<int, PeerStats> &E : peer_stats) {

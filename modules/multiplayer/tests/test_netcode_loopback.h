@@ -1373,7 +1373,7 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] RPCs return the transport's send er
 	const Error err = targets[1]->rpc_id(1, "set_meta", "refused", 1);
 	ERR_PRINT_ON;
 	world.endpoints[1].peer->refuse_send = false;
-	CHECK(err != OK);
+	CHECK(err == ERR_UNAVAILABLE);
 	CHECK(targets[1]->rpc_id(1, "set_meta", "sent", 1) == OK);
 }
 

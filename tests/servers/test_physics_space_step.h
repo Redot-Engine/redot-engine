@@ -52,7 +52,11 @@ class StateCounter : public Object {
 
 public:
 	int calls = 0;
-	void on_state(Object *p_state) { calls++; }
+	real_t step = 0;
+	void on_state(Object *p_state) {
+		calls++;
+		step = p_state->call("get_step");
+	}
 };
 
 #ifndef PHYSICS_2D_DISABLED
@@ -205,7 +209,7 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 		ps->step(0.1);
 		ps->body_set_mode(c, PhysicsServer2D::BODY_MODE_STATIC);
 		ErrorDetector ed;
-		ps->space_step(space, 0.1, only_a);
+		ps->space_step(space, 0.05, only_a);
 		CHECK_FALSE(ed.has_error);
 		CHECK(counter_a.calls == 1);
 		CHECK(counter_b.calls == 0);
@@ -213,6 +217,8 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 		ps->flush_queries();
 		CHECK(counter_b.calls == 1);
 		CHECK_MESSAGE(counter_c.calls == 1, "Bodies made static after the step keep their pending callback.");
+		CHECK(counter_a.step == doctest::Approx(0.05));
+		CHECK_MESSAGE(counter_b.step == doctest::Approx(0.1), "Deferred callbacks report the step that queued them.");
 		ps->free(a);
 		ps->free(b);
 		ps->free(c);
@@ -364,7 +370,7 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		ps->step(0.1);
 		ps->body_set_mode(c, PhysicsServer3D::BODY_MODE_STATIC);
 		ErrorDetector ed;
-		ps->space_step(space, 0.1, only_a);
+		ps->space_step(space, 0.05, only_a);
 		CHECK_FALSE(ed.has_error);
 		CHECK(counter_a.calls == 1);
 		CHECK(counter_b.calls == 0);
@@ -372,6 +378,8 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		ps->flush_queries();
 		CHECK(counter_b.calls == 1);
 		CHECK_MESSAGE(counter_c.calls == 1, "Bodies made static after the step keep their pending callback.");
+		CHECK(counter_a.step == doctest::Approx(0.05));
+		CHECK_MESSAGE(counter_b.step == doctest::Approx(0.1), "Deferred callbacks report the step that queued them.");
 		ps->free(a);
 		ps->free(b);
 		ps->free(c);
