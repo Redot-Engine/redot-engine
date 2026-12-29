@@ -61,6 +61,7 @@ _FORCE_INLINE_ void SceneMultiplayer::_profile_bandwidth(const char *p_what, int
 
 void SceneMultiplayer::_profile_peers() {
 	if (!EngineDebugger::is_profiling(SNAME("multiplayer:peers"))) {
+		last_peer_profile_msec = 0;
 		return;
 	}
 	const uint64_t now = OS::get_singleton()->get_ticks_msec();
