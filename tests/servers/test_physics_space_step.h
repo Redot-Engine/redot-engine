@@ -107,6 +107,7 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 
 	StateCounter counter_a;
 	StateCounter counter_b;
+	StateCounter counter_c;
 
 	SUBCASE("Only listed bodies move") {
 		const RID a = make_body(Vector2(0, 0), Vector2(10, 0));
@@ -196,19 +197,25 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 		const RID b = make_body(Vector2(0, 100), Vector2(0, 10));
 		ps->body_set_state_sync_callback(a, callable_mp(&counter_a, &StateCounter::on_state));
 		ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
+		const RID c = make_body(Vector2(0, -100), Vector2(0, 10));
+		ps->body_set_state_sync_callback(c, callable_mp(&counter_c, &StateCounter::on_state));
 		TypedArray<RID> only_a;
 		only_a.push_back(a);
 
 		ps->step(0.1);
+		ps->body_set_mode(c, PhysicsServer2D::BODY_MODE_STATIC);
 		ErrorDetector ed;
 		ps->space_step(space, 0.1, only_a);
 		CHECK_FALSE(ed.has_error);
 		CHECK(counter_a.calls == 1);
 		CHECK(counter_b.calls == 0);
+		CHECK(counter_c.calls == 0);
 		ps->flush_queries();
 		CHECK(counter_b.calls == 1);
+		CHECK_MESSAGE(counter_c.calls == 1, "Bodies made static after the step keep their pending callback.");
 		ps->free(a);
 		ps->free(b);
+		ps->free(c);
 	}
 
 	ps->free(shape);
@@ -243,6 +250,7 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 
 	StateCounter counter_a;
 	StateCounter counter_b;
+	StateCounter counter_c;
 
 	SUBCASE("Only listed bodies move") {
 		const RID a = make_body(Vector3(0, 0, 0), Vector3(10, 0, 0));
@@ -348,19 +356,25 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		const RID b = make_body(Vector3(0, 100, 0), Vector3(0, 10, 0));
 		ps->body_set_state_sync_callback(a, callable_mp(&counter_a, &StateCounter::on_state));
 		ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
+		const RID c = make_body(Vector3(0, -100, 0), Vector3(0, 10, 0));
+		ps->body_set_state_sync_callback(c, callable_mp(&counter_c, &StateCounter::on_state));
 		TypedArray<RID> only_a;
 		only_a.push_back(a);
 
 		ps->step(0.1);
+		ps->body_set_mode(c, PhysicsServer3D::BODY_MODE_STATIC);
 		ErrorDetector ed;
 		ps->space_step(space, 0.1, only_a);
 		CHECK_FALSE(ed.has_error);
 		CHECK(counter_a.calls == 1);
 		CHECK(counter_b.calls == 0);
+		CHECK(counter_c.calls == 0);
 		ps->flush_queries();
 		CHECK(counter_b.calls == 1);
+		CHECK_MESSAGE(counter_c.calls == 1, "Bodies made static after the step keep their pending callback.");
 		ps->free(a);
 		ps->free(b);
+		ps->free(c);
 	}
 
 	ps->free(shape);

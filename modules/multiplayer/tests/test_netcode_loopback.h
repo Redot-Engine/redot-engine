@@ -1364,6 +1364,19 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Native RPCs with the wrong number o
 	CHECK_MESSAGE(int(targets[0]->get_meta("vararg", 0)) == 9, "Vararg methods take any number of arguments.");
 }
 
+TEST_CASE("[Multiplayer][Netcode][SceneTree] RPCs return the transport's send error") {
+	LoopbackWorld world(1);
+	world.poll();
+	Vector<Node *> targets = _make_rpc_targets(world);
+	world.endpoints[1].peer->refuse_send = true;
+	ERR_PRINT_OFF;
+	const Error err = targets[1]->rpc_id(1, "set_meta", "refused", 1);
+	ERR_PRINT_ON;
+	world.endpoints[1].peer->refuse_send = false;
+	CHECK(err != OK);
+	CHECK(targets[1]->rpc_id(1, "set_meta", "sent", 1) == OK);
+}
+
 #ifdef MODULE_GDSCRIPT_ENABLED
 TEST_CASE("[Multiplayer][Netcode][SceneTree] RPCs to script methods that shadow native ones use the script's arguments") {
 	GDScriptLanguage::get_singleton()->init();

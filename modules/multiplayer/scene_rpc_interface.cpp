@@ -290,7 +290,9 @@ void SceneRPCInterface::_process_rpc(Node *p_node, const uint16_t p_rpc_method_i
 	int out;
 	Error err = MultiplayerAPI::decode_and_decompress_variants(args, &p_packet[p_offset], p_packet_len - p_offset, out, byte_only_or_no_args, multiplayer->is_object_decoding_allowed());
 	ERR_FAIL_COND_MSG(err != OK, vformat("Invalid packet received. Unable to decode arguments for RPC \"%s\".", config.name));
-	if ((p_rpc_method_id & (1 << 15)) && !(p_node->get_script_instance() && p_node->get_script_instance()->has_method(config.name))) {
+	ScriptInstance *si = p_node->get_script_instance();
+	const bool script_method = si && si->has_method(config.name);
+	if ((p_rpc_method_id & (1 << 15)) && !script_method) {
 		// Release builds don't check the argument count of native methods (script methods always do).
 		const MethodBind *method = ClassDB::get_method(p_node->get_class_name(), config.name);
 		ERR_FAIL_COND_MSG(method && !method->is_vararg() && (argc > method->get_argument_count() || argc < method->get_argument_count() - method->get_default_argument_count()), vformat("Invalid packet received. Wrong number of arguments (%d) for RPC \"%s\".", argc, config.name));
@@ -301,7 +303,12 @@ void SceneRPCInterface::_process_rpc(Node *p_node, const uint16_t p_rpc_method_i
 
 	Callable::CallError ce;
 
-	p_node->callp(config.name, (const Variant **)argp.ptr(), argc, ce);
+	if (script_method) {
+		// A call the script rejects must not fall back to the native method.
+		si->callp(config.name, (const Variant **)argp.ptr(), argc, ce);
+	} else {
+		p_node->callp(config.name, (const Variant **)argp.ptr(), argc, ce);
+	}
 	if (ce.error != Callable::CallError::CALL_OK) {
 		String error = Variant::get_call_error_text(p_node, config.name, (const Variant **)argp.ptr(), argc, ce);
 		error = "RPC - " + error;
@@ -447,7 +454,8 @@ Error SceneRPCInterface::_send_rpc(Node *p_node, int p_to, uint16_t p_rpc_id, co
 
 	if (has_all_peers) {
 		for (const int P : targets) {
-			multiplayer->send_command(P, packet_cache.ptr(), ofs);
+			const Error send_err = multiplayer->send_command(P, packet_cache.ptr(), ofs);
+			err = err == OK ? send_err : err;
 		}
 	} else {
 		// Unreachable because the node ID is never compressed if the peers doesn't know it.
@@ -467,15 +475,17 @@ Error SceneRPCInterface::_send_rpc(Node *p_node, int p_to, uint16_t p_rpc_id, co
 			if (confirmed) {
 				// This one confirmed path, so use id.
 				encode_uint32(psc_id, &(packet_cache.write[1]));
-				multiplayer->send_command(P, packet_cache.ptr(), ofs);
+				const Error send_err = multiplayer->send_command(P, packet_cache.ptr(), ofs);
+				err = err == OK ? send_err : err;
 			} else {
 				// This one did not confirm path yet, so use entire path (sorry!).
 				encode_uint32(0x80000000 | ofs, &(packet_cache.write[1])); // Offset to path and flag.
-				multiplayer->send_command(P, packet_cache.ptr(), ofs + path_len);
+				const Error send_err = multiplayer->send_command(P, packet_cache.ptr(), ofs + path_len);
+				err = err == OK ? send_err : err;
 			}
 		}
 	}
-	return OK;
+	return err;
 }
 
 Error SceneRPCInterface::rpcp(Object *p_obj, int p_peer_id, const StringName &p_method, const Variant **p_arg, int p_argcount) {

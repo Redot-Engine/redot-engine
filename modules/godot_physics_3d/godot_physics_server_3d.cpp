@@ -1746,7 +1746,9 @@ void GodotPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedAr
 	}
 
 	// Integration queues the callbacks of moving bodies again, so pending ones are taken off first.
+	// Callbacks of other bodies are left for the regular flush.
 	LocalVector<GodotBody3D *> simulated_queries;
+	LocalVector<RID> pending_queries;
 	for (GodotCollisionObject3D *E : space->get_objects()) {
 		if (E->get_type() != GodotCollisionObject3D::TYPE_BODY || !static_cast<GodotBody3D *>(E)->is_state_query_pending()) {
 			continue;
@@ -1754,6 +1756,8 @@ void GodotPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedAr
 		GodotBody3D *body = static_cast<GodotBody3D *>(E);
 		if (simulated.is_empty() || simulated.has(body)) {
 			simulated_queries.push_back(body);
+		} else {
+			pending_queries.push_back(body->get_self());
 		}
 		body->cancel_state_query();
 	}
@@ -1762,13 +1766,10 @@ void GodotPhysicsServer3D::space_step(RID p_space, real_t p_delta, const TypedAr
 	stepper->step(space, p_delta);
 
 	// Bodies that were not simulated only acted as obstacles.
-	// Callbacks they had pending from a regular step are left for the regular flush.
-	LocalVector<RID> pending_queries;
 	for (const SavedBody &E : saved) {
 		E.body->restore_step_snapshot(E.snapshot);
 		if (E.snapshot.query_pending) {
 			E.body->cancel_state_query();
-			pending_queries.push_back(E.body->get_self());
 		}
 	}
 

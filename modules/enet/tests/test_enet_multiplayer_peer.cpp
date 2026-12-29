@@ -601,6 +601,7 @@ void test_deep_enet_datagram_fuzz() {
 	}
 }
 
+#ifdef THREADS_ENABLED
 static bool _connect_pair(Ref<ENetConnection> &r_a, Ref<ENetConnection> &r_b) {
 	r_a.instantiate();
 	r_b.instantiate();
@@ -644,7 +645,6 @@ static void _mesh_broadcast(void *p_job) {
 	job->err = _put(job->peer, job->data);
 }
 
-#ifdef THREADS_ENABLED
 void test_unreliable_mesh_broadcasts_from_a_thread_reach_every_peer() {
 	const int count = 3;
 	Ref<ENetMultiplayerPeer> mesh[count];
