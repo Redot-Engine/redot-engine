@@ -422,6 +422,10 @@ Error MultiplayerSynchronizer::apply_sync_state(const List<NodePath> &p_properti
 	}
 	const Vector<int> &modes = set->interpolations;
 	ERR_FAIL_COND_V(modes.size() != p_state.size(), ERR_BUG);
+	const uint64_t layout = _get_sync_layout();
+	if (!snapshots.is_empty() && snapshots[0].layout != layout) {
+		snapshots.clear(); // Recorded for other properties.
+	}
 
 	const bool snap = snapshots.is_empty();
 	int i = 0;
@@ -442,6 +446,7 @@ Error MultiplayerSynchronizer::apply_sync_state(const List<NodePath> &p_properti
 	}
 	Snapshot s;
 	s.time_ms = double(sender_time_ms);
+	s.layout = layout;
 	s.values = p_state;
 	snapshots.push_back(s);
 	snapshot_held = false;
@@ -449,6 +454,9 @@ Error MultiplayerSynchronizer::apply_sync_state(const List<NodePath> &p_properti
 }
 
 bool MultiplayerSynchronizer::process_interpolation(uint64_t p_local_usec) {
+	if (!snapshots.is_empty() && snapshots[0].layout != _get_sync_layout()) {
+		snapshots.clear(); // Recorded for other properties.
+	}
 	if (snapshots.is_empty()) {
 		return false;
 	}
@@ -471,6 +479,17 @@ bool MultiplayerSynchronizer::process_interpolation(uint64_t p_local_usec) {
 	_apply_interpolated(a.values, &b.values, weight);
 	snapshot_held = false;
 	return true;
+}
+
+uint64_t MultiplayerSynchronizer::_get_sync_layout() const {
+	return replication_config.is_valid() ? (uint64_t(replication_config->get_layout_version()) << 1) | (get_local_audience() == SceneReplicationConfig::AUDIENCE_OWNER ? 1 : 0) : 0;
+}
+
+void MultiplayerSynchronizer::shift_interpolation(double p_ms) {
+	for (Snapshot &s : snapshots) {
+		s.time_ms += p_ms;
+	}
+	snapshot_held = false;
 }
 
 void MultiplayerSynchronizer::reset_interpolation() {
@@ -509,6 +528,10 @@ void MultiplayerSynchronizer::record_lag_history(uint64_t p_usec, double p_windo
 	if (props.is_empty()) {
 		return;
 	}
+	const uint32_t layout = replication_config->get_layout_version();
+	if (!lag_history.is_empty() && lag_history[0].layout != layout) {
+		lag_history.clear(); // Recorded for other properties.
+	}
 	lag_window_ms = p_window * 1000.0;
 	const double now_ms = double(p_usec / 1000);
 	if (!lag_history.is_empty() && lag_history[lag_history.size() - 1].time_ms >= now_ms) {
@@ -529,6 +552,7 @@ void MultiplayerSynchronizer::record_lag_history(uint64_t p_usec, double p_windo
 	}
 	Snapshot s;
 	s.time_ms = now_ms;
+	s.layout = layout;
 	Vector<const Variant *> ptrs;
 	if (get_state(props, node, s.values, ptrs) == OK) {
 		_copy_containers(s.values);
@@ -573,7 +597,7 @@ static void _move_body(T *p_server, RID p_body, const X &p_transform, FlushMode 
 	p_server->body_teleport(p_body, p_transform);
 }
 
-static void _flush_transforms(Node *p_node, FlushMode p_mode = FlushMode::SYNC, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic = nullptr, int p_depth = 0) {
+static void _flush_transforms(Node *p_node, FlushMode p_mode = FlushMode::SYNC, LocalVector<MultiplayerSynchronizer::RewoundKinematic> *r_kinematic = nullptr) {
 	if (CanvasItem *ci = Object::cast_to<CanvasItem>(p_node)) {
 		ci->force_update_transform();
 #ifndef PHYSICS_2D_DISABLED
@@ -600,10 +624,8 @@ static void _flush_transforms(Node *p_node, FlushMode p_mode = FlushMode::SYNC, 
 #endif
 	}
 #endif
-	if (p_depth < 8) {
-		for (int i = 0; i < p_node->get_child_count(); i++) {
-			_flush_transforms(p_node->get_child(i), p_mode, r_kinematic, p_depth + 1);
-		}
+	for (int i = 0; i < p_node->get_child_count(); i++) {
+		_flush_transforms(p_node->get_child(i), p_mode, r_kinematic);
 	}
 }
 
@@ -639,7 +661,7 @@ bool MultiplayerSynchronizer::rewind(double p_time) {
 	}
 	const List<NodePath> &props = replication_config->get_sync_properties();
 	const Vector<int> &modes = replication_config->get_sync_interpolations();
-	if (lag_history[0].values.size() != props.size() || modes.size() != props.size()) {
+	if (lag_history[0].layout != replication_config->get_layout_version() || lag_history[0].values.size() != props.size() || modes.size() != props.size()) {
 		return false;
 	}
 	const uint64_t now_ms = OS::get_singleton()->get_ticks_usec() / 1000;
@@ -654,10 +676,6 @@ bool MultiplayerSynchronizer::rewind(double p_time) {
 	}
 	const Snapshot &a = lag_history[i];
 	const Snapshot *b = i + 1 < lag_history.size() ? &lag_history[i + 1] : nullptr;
-	// Snapshots taken before a property change have a different size.
-	if (a.values.size() != props.size() || (b && b->values.size() != props.size())) {
-		return false;
-	}
 	const real_t weight = b && target > a.time_ms ? CLAMP((target - a.time_ms) / (b->time_ms - a.time_ms), 0.0, 1.0) : 0;
 
 	if (!rewound) {
@@ -665,6 +683,7 @@ bool MultiplayerSynchronizer::rewind(double p_time) {
 		if (get_state(props, node, rewind_saved, ptrs) != OK) {
 			return false;
 		}
+		rewind_saved_props = props;
 		rewound = true;
 	}
 	int k = 0;
@@ -686,8 +705,9 @@ void MultiplayerSynchronizer::restore() {
 	}
 	rewound = false;
 	Node *node = get_root_node();
-	if (node && replication_config.is_valid() && rewind_saved.size() == replication_config->get_sync_properties().size()) {
-		set_state(replication_config->get_sync_properties(), node, rewind_saved);
+	if (node) {
+		// The configuration may have changed since rewind().
+		set_state(rewind_saved_props, node, rewind_saved);
 		_restore_kinematic_bodies();
 		if (node->is_inside_tree()) {
 			_flush_transforms(node, FlushMode::RESTORE);
@@ -695,6 +715,7 @@ void MultiplayerSynchronizer::restore() {
 	}
 	_restore_kinematic_bodies();
 	rewind_saved.clear();
+	rewind_saved_props.clear();
 }
 
 void MultiplayerSynchronizer::set_input_authority(int p_peer) {
@@ -730,12 +751,10 @@ int MultiplayerSynchronizer::submit_input(const Variant &p_input) {
 	}
 	const uint32_t seq = next_input_seq++;
 	pending_inputs.push_back({ seq, _copy_container(p_input) });
-	if (!inputs_dirty) {
-		inputs_dirty = true;
-		SceneMultiplayer *mp = Object::cast_to<SceneMultiplayer>(get_multiplayer().ptr());
-		if (mp) {
-			mp->notify_input_submitted(this);
-		}
+	inputs_dirty = true;
+	SceneMultiplayer *mp = Object::cast_to<SceneMultiplayer>(get_multiplayer().ptr());
+	if (mp) {
+		mp->notify_input_submitted(this);
 	}
 	return seq;
 }
@@ -826,10 +845,23 @@ void MultiplayerSynchronizer::set_adaptive_input_buffer(bool p_enabled) {
 	input_window_starved = false;
 }
 
-bool MultiplayerSynchronizer::take_inputs_dirty() {
-	const bool dirty = inputs_dirty;
-	inputs_dirty = false;
-	return dirty;
+bool MultiplayerSynchronizer::has_inputs_to_send() const {
+	return !pending_inputs.is_empty() && (inputs_dirty || input_retries < MAX_INPUT_RETRIES);
+}
+
+bool MultiplayerSynchronizer::take_inputs_due(uint64_t p_usec) {
+	if (inputs_dirty) {
+		inputs_dirty = false;
+		input_retries = 0;
+	} else {
+		// The last packet may have been lost, repeat it for a while if nothing newer replaces it.
+		if (p_usec - last_input_send_usec < INPUT_RETRY_USEC) {
+			return false;
+		}
+		input_retries++;
+	}
+	last_input_send_usec = p_usec;
+	return true;
 }
 
 void MultiplayerSynchronizer::queue_input(uint32_t p_seq, const Variant &p_input) {

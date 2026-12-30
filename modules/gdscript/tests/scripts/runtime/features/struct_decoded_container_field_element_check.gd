@@ -20,4 +20,4 @@ func first_type(s: S) -> int:
 func test():
 	var raw: Variant = spoofed()
 	print(typeof(raw.xs[0]) == TYPE_BOOL)
-	print(first_type(raw) != TYPE_BOOL)
+	print(first_type(raw) == TYPE_INT)

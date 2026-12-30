@@ -84,6 +84,7 @@ private:
 	};
 	HashMap<uint32_t, PredictedSpawn> predicted_spawns;
 	uint32_t last_prediction_key = 0;
+	uint32_t creating_predictions = 0;
 	double prediction_timeout = 2.0;
 	void _expire_predictions(uint64_t p_usec);
 

@@ -173,6 +173,11 @@ void EditorNetworkProfiler::_refresh() {
 	_update_graph();
 }
 
+void EditorNetworkProfiler::_restart_sync_window() {
+	sync_window.clear();
+	last_sync_history_msec = 0;
+}
+
 void EditorNetworkProfiler::_record_sync_history() {
 	const uint64_t now = OS::get_singleton()->get_ticks_msec();
 	const float seconds = last_sync_history_msec ? (now - last_sync_history_msec) / 1000.0f : 0.5f;
@@ -408,6 +413,7 @@ void EditorNetworkProfiler::_activate_pressed() {
 	_update_button_text();
 
 	if (activate->is_pressed()) {
+		_restart_sync_window();
 		refresh_timer->start();
 	} else {
 		refresh_timer->stop();
@@ -445,6 +451,7 @@ void EditorNetworkProfiler::stopped() {
 void EditorNetworkProfiler::set_profiling(bool p_pressed) {
 	activate->set_pressed(p_pressed);
 	_update_button_text();
+	_restart_sync_window();
 	emit_signal(SNAME("enable_profiling"), activate->is_pressed());
 }
 
@@ -456,8 +463,7 @@ void EditorNetworkProfiler::_clear_pressed() {
 	peer_stats.clear();
 	peer_history.clear();
 	sync_history.clear();
-	sync_window.clear();
-	last_sync_history_msec = 0;
+	_restart_sync_window();
 	set_bandwidth(0, 0);
 	refresh_rpc_data();
 	refresh_replication_data();

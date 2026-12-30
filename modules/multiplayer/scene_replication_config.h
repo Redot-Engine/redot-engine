@@ -129,6 +129,7 @@ private:
 	uint64_t watch_masks[AUDIENCE_MAX] = {};
 	bool conditional = false;
 	bool dirty = false;
+	uint32_t layout_version = 0; ///< Changes when the property lists are rebuilt.
 	bool sync_interpolated = false;
 	bool reduced_precision = false;
 	bool spawn_reduced_precision = false;
@@ -136,6 +137,9 @@ private:
 	bool watch_reduced_precision = false;
 
 	void _update();
+
+public:
+	uint32_t get_layout_version();
 
 protected:
 	static void _bind_methods();

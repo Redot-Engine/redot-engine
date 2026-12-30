@@ -99,6 +99,12 @@ TEST_CASE("[Network][ENet][SceneTree] A CONNECT that ENet rejects does not drop 
 	test_a_connect_that_enet_rejects_does_not_drop_the_live_peer_at_its_address();
 }
 
+void test_an_unverified_connect_does_not_drop_the_live_peer_at_its_address();
+
+TEST_CASE("[Network][ENet][SceneTree] An unverified CONNECT does not drop the live peer at its address") {
+	test_an_unverified_connect_does_not_drop_the_live_peer_at_its_address();
+}
+
 void test_packets_sent_right_before_a_disconnect_are_transmitted();
 
 TEST_CASE("[Network][ENet][SceneTree] Packets sent right before a disconnect are transmitted") {

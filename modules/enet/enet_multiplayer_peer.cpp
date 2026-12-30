@@ -218,6 +218,11 @@ void ENetMultiplayerPeer::poll() {
 				ENetConnection::EventType ret = hosts[0]->service(0, event);
 				do {
 					if (ret == ENetConnection::EVENT_CONNECT) {
+						// The new connection may have replaced a stale one from the same address.
+						_disconnect_inactive_peers();
+						if (!hosts.has(0)) {
+							break; // Closed by a signal handler.
+						}
 						if (is_refusing_new_connections()) {
 							event.peer->reset();
 							continue;
@@ -227,7 +232,7 @@ void ENetMultiplayerPeer::poll() {
 							event.peer->reset();
 							continue;
 						}
-						if (event.peer->get_channels() < SYSCH_MAX || (hosts[0]->get_max_channels() < ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT && event.peer->get_channels() < hosts[0]->get_max_channels())) {
+						if (event.peer->get_channels() < SYSCH_MAX) {
 							event.peer->reset();
 							continue;
 						}
@@ -254,8 +259,6 @@ void ENetMultiplayerPeer::poll() {
 					break; // Socket drained.
 				}
 			}
-			// Peers replaced by a new connection from the same address are reset while servicing.
-			_disconnect_inactive_peers();
 		} break;
 		case MODE_MESH: {
 			HashSet<int> to_drop;

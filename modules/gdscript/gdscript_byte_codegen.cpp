@@ -926,21 +926,29 @@ void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const S
 				Address is_container(Address::TEMPORARY, add_temporary(bool_type));
 				write_type_test(is_container, raw, any_container);
 				write_if(is_container);
-				Vector<Address> args;
-				args.push_back(raw);
-				auto add_element_type = [&](const GDScriptDataType &p_type) {
-					args.push_back(Address(Address::CONSTANT, get_constant_pos(int(p_type.builtin_type))));
-					args.push_back(Address(Address::CONSTANT, get_constant_pos(p_type.native_type)));
-					args.push_back(Address(Address::CONSTANT, get_constant_pos(Variant(p_type.script_type))));
-				};
+				Variant empty;
 				if (typed_array) {
-					add_element_type(p_target.type.get_container_element_type(0));
+					const GDScriptDataType &element = p_target.type.get_container_element_type(0);
+					Array array;
+					array.set_typed(element.builtin_type, element.native_type, element.script_type);
+					empty = array;
 				} else {
-					add_element_type(p_target.type.get_container_element_type_or_variant(0));
-					add_element_type(p_target.type.get_container_element_type_or_variant(1));
+					const GDScriptDataType &key = p_target.type.get_container_element_type_or_variant(0);
+					const GDScriptDataType &value = p_target.type.get_container_element_type_or_variant(1);
+					Dictionary dictionary;
+					dictionary.set_typed(key.builtin_type, key.native_type, key.script_type, value.builtin_type, value.native_type, value.script_type);
+					empty = dictionary;
 				}
-				Address converted(Address::TEMPORARY, add_temporary(GDScriptDataType()));
-				write_construct(converted, p_target.type.builtin_type, args);
+				GDScriptDataType container_type = any_container;
+				Address converted(Address::TEMPORARY, add_temporary(container_type));
+				append_opcode(GDScriptFunction::OPCODE_CONVERT_CONTAINER);
+				append(raw);
+				append(converted);
+				append(Address(Address::CONSTANT, get_constant_pos(empty)));
+				if (p_source.mode != Address::CONSTANT) {
+					// Store it, so changes made through this read are not lost.
+					write_set_named(p_source, p_name, converted);
+				}
 				write_assign_with_conversion(p_target, converted);
 				pop_temporary();
 				write_else();

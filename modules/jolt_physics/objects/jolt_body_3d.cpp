@@ -50,6 +50,8 @@
 #include "jolt_physics_direct_body_state_3d.h"
 #include "jolt_soft_body_3d.h"
 
+#include "Jolt/Physics/StateRecorder.h"
+
 namespace {
 
 template <typename TValue, typename TGetter>
@@ -403,6 +405,46 @@ void JoltBody3D::_update_damp() {
 	_motion_changed();
 }
 
+namespace {
+
+// Records a body's motion state into a fixed buffer.
+class MotionStateRecorder final : public JPH::StateRecorder {
+	uint8_t *buffer = nullptr;
+	const uint8_t *source = nullptr;
+	size_t capacity = 0;
+	size_t offset = 0;
+	bool failed = false;
+
+public:
+	MotionStateRecorder(uint8_t *p_buffer, size_t p_capacity) :
+			buffer(p_buffer), source(p_buffer), capacity(p_capacity) {}
+	MotionStateRecorder(const uint8_t *p_source, size_t p_size) :
+			source(p_source), capacity(p_size) {}
+
+	virtual void WriteBytes(const void *p_data, size_t p_size) override {
+		if (failed || !buffer || p_size > capacity - offset) {
+			failed = true;
+			return;
+		}
+		memcpy(buffer + offset, p_data, p_size);
+		offset += p_size;
+	}
+	virtual void ReadBytes(void *r_data, size_t p_size) override {
+		if (failed || p_size > capacity - offset) {
+			failed = true;
+			memset(r_data, 0, p_size);
+			return;
+		}
+		memcpy(r_data, source + offset, p_size);
+		offset += p_size;
+	}
+	virtual bool IsEOF() const override { return offset >= capacity; }
+	virtual bool IsFailed() const override { return failed; }
+	size_t get_size() const { return offset; }
+};
+
+} // namespace
+
 void JoltBody3D::save_step_snapshot(StepSnapshot &r_snapshot) const {
 	r_snapshot.position = jolt_body->GetPosition();
 	r_snapshot.rotation = jolt_body->GetRotation();
@@ -412,6 +454,9 @@ void JoltBody3D::save_step_snapshot(StepSnapshot &r_snapshot) const {
 	r_snapshot.force = jolt_body->IsDynamic() ? jolt_body->GetAccumulatedForce() : JPH::Vec3::sZero();
 	r_snapshot.torque = jolt_body->IsDynamic() ? jolt_body->GetAccumulatedTorque() : JPH::Vec3::sZero();
 	r_snapshot.sleeping = !jolt_body->IsActive();
+	MotionStateRecorder recorder(r_snapshot.motion_state, sizeof(r_snapshot.motion_state));
+	jolt_body->GetMotionProperties()->SaveState(recorder);
+	r_snapshot.motion_state_size = recorder.IsFailed() ? 0 : recorder.get_size();
 	r_snapshot.query_pending = call_queries_element.in_list();
 }
 
@@ -426,12 +471,15 @@ void JoltBody3D::restore_step_snapshot(const StepSnapshot &p_snapshot) {
 		jolt_body->AddForce(p_snapshot.force);
 		jolt_body->AddTorque(p_snapshot.torque);
 	}
-	// A pending force wakes the body in the next step, so such bodies stay awake.
-	const bool pending = p_snapshot.force != JPH::Vec3::sZero() || p_snapshot.torque != JPH::Vec3::sZero();
-	if (p_snapshot.sleeping && !pending) {
+	if (p_snapshot.sleeping) {
 		body_iface.DeactivateBody(jolt_body->GetID());
 	} else {
 		body_iface.ActivateBody(jolt_body->GetID());
+	}
+	// Moving and activating the body restarted its sleep timer.
+	if (p_snapshot.motion_state_size > 0) {
+		MotionStateRecorder recorder(p_snapshot.motion_state, p_snapshot.motion_state_size);
+		jolt_body->GetMotionProperties()->RestoreState(recorder);
 	}
 	if (!p_snapshot.query_pending) {
 		_dequeue_call_queries();

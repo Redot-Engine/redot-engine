@@ -175,6 +175,8 @@ public:
 		JPH::Vec3 angular_velocity;
 		JPH::Vec3 force;
 		JPH::Vec3 torque;
+		uint8_t motion_state[256]; ///< Jolt's own state, including its progress towards sleeping.
+		uint32_t motion_state_size = 0;
 		bool sleeping = false;
 		bool query_pending = false;
 	};

@@ -354,6 +354,12 @@ public:
 	EXBIND1(body_reset_mass_properties, RID)
 
 	EXBIND3(body_set_state, RID, BodyState, const Variant &)
+	GDVIRTUAL2(_body_teleport, RID, const Transform3D &)
+	virtual void body_teleport(RID p_body, const Transform3D &p_transform) override {
+		if (!GDVIRTUAL_CALL(_body_teleport, p_body, p_transform)) {
+			PhysicsServer3D::body_teleport(p_body, p_transform);
+		}
+	}
 	EXBIND2RC(Variant, body_get_state, RID, BodyState)
 
 	EXBIND2(body_apply_central_impulse, RID, const Vector3 &)

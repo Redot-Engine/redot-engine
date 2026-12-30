@@ -2716,6 +2716,12 @@ protected:
 			}
 			kicks++;
 		}
+		if (hide_sync) {
+			MultiplayerSynchronizer *sync = hide_sync;
+			hide_sync = nullptr;
+			sync->set_visibility_for(hide_peer, false);
+			kicks++;
+		}
 		if (mp && toggle_delta) {
 			toggle_delta = false;
 			mp->set_sync_delta_compression(!mp->is_sync_delta_compression_enabled());
@@ -2749,6 +2755,8 @@ public:
 	mutable Node *free_node = nullptr;
 	mutable bool kick_all = false;
 	mutable bool toggle_delta = false;
+	mutable MultiplayerSynchronizer *hide_sync = nullptr;
+	int hide_peer = 0;
 	mutable Node *restart_parent = nullptr;
 	LocalVector<Node *> restart_nodes;
 	Ref<SceneReplicationConfig> restart_config;
@@ -3454,7 +3462,7 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Predicted spawns honor the limit, n
 	CHECK(outer != harness.nested);
 	Node *outer_node = spawner->get_predicted_node(outer);
 	REQUIRE(outer_node);
-	CHECK(outer_node->get_name() == StringName(String("@Predicted@" + itos(outer)).validate_node_name()));
+	CHECK(outer_node->get_name() == StringName("_Predicted_" + itos(outer)));
 }
 
 static int secret_spawn_owner = 0;
@@ -3793,6 +3801,530 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] A property getter that disconnects 
 		CHECK(world.endpoints[0].mp->get_peer_ids().is_empty());
 	}
 }
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] A lost last input is sent again") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const int client_id = world.endpoints[1].peer->id;
+	MultiplayerSynchronizer *server_sync = _sync_of(world.add_synced(0, "Player", cfg));
+	MultiplayerSynchronizer *client_sync = _sync_of(world.add_synced(1, "Player", cfg));
+	server_sync->set_input_authority(client_id);
+	client_sync->set_input_authority(client_id);
+	world.poll();
+	world.endpoints[1].peer->drop_unreliable = true;
+	client_sync->submit_input(42);
+	world.poll();
+	world.endpoints[1].peer->drop_unreliable = false;
+	CHECK(server_sync->pop_input().get_type() == Variant::NIL);
+	OS::get_singleton()->delay_usec(MultiplayerSynchronizer::INPUT_RETRY_USEC + 5000);
+	world.poll();
+	CHECK(server_sync->pop_input() == Variant(42));
+	world.poll();
+	CHECK(client_sync->get_unacknowledged_input_count() == 0);
+	CHECK_FALSE(client_sync->has_inputs_to_send());
+
+	// Inputs that are never acknowledged are not repeated forever.
+	client_sync->submit_input(43);
+	uint64_t now = OS::get_singleton()->get_ticks_usec();
+	int sends = 0;
+	while (client_sync->has_inputs_to_send() && sends < 1000) {
+		now += MultiplayerSynchronizer::INPUT_RETRY_USEC;
+		sends += client_sync->take_inputs_due(now);
+	}
+	CHECK(sends == MultiplayerSynchronizer::MAX_INPUT_RETRIES + 1);
+}
+
+static void _make_spawners(LoopbackWorld &p_world, const Callable &p_function, LocalVector<MultiplayerSpawner *> &r_spawners) {
+	for (uint32_t i = 0; i < p_world.endpoints.size(); i++) {
+		Node *container = memnew(Node);
+		container->set_name("Spawned");
+		p_world.endpoints[i].root->add_child(container);
+		MultiplayerSpawner *spawner = memnew(MultiplayerSpawner);
+		spawner->set_name("Spawner");
+		spawner->set_spawn_function(p_function);
+		container->add_child(spawner);
+		spawner->set_spawn_path(NodePath(".."));
+		r_spawners.push_back(spawner);
+	}
+	p_world.poll();
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy retries spawns that failed to send") {
+	LoopbackWorld world(1);
+	world.poll();
+	LocalVector<MultiplayerSpawner *> spawners;
+	_make_spawners(world, callable_mp_static(&_test_spawn_relevant), spawners);
+	Node *remote = spawners[1]->get_parent();
+	Node3D *viewer = memnew(Node3D);
+	world.endpoints[0].root->add_child(viewer);
+	world.endpoints[0].mp->set_peer_view_node(world.endpoints[1].peer->id, viewer);
+	world.poll();
+	Node *spawned = spawners[0]->spawn(0);
+	REQUIRE(spawned);
+	MultiplayerSynchronizer *sync = _sync_of(spawned);
+	auto update = [&]() {
+		sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+		world.poll();
+	};
+	update();
+	REQUIRE(remote->get_child_count() == 2);
+	viewer->set_position(Vector3(100, 0, 0));
+	update();
+	REQUIRE(remote->get_child_count() == 1);
+
+	viewer->set_position(Vector3(5, 0, 0));
+	world.endpoints[0].peer->refuse_send = true;
+	ERR_PRINT_OFF;
+	update();
+	ERR_PRINT_ON;
+	world.endpoints[0].peer->refuse_send = false;
+	CHECK(remote->get_child_count() == 1);
+	update();
+	CHECK_MESSAGE(remote->get_child_count() == 2, "The spawn must be sent once the transport recovers, although nothing moved.");
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] The bandwidth limit includes packet headers") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	cfg->add_property(NodePath(".:visible"));
+	cfg->property_set_replication_mode(NodePath(".:visible"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	world.endpoints[0].mp->set_sync_delta_compression(true);
+	world.add_synced(0, "Thing", cfg);
+	world.add_synced(1, "Thing", cfg);
+	world.poll();
+	const int limit = 2000;
+	world.endpoints[0].mp->set_sync_bandwidth_limit(limit);
+	const uint64_t before = world.endpoints[0].peer->bytes_sent;
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	while (OS::get_singleton()->get_ticks_usec() - start < 400000) {
+		world.poll(1);
+		OS::get_singleton()->delay_usec(500);
+	}
+	const double elapsed = (OS::get_singleton()->get_ticks_usec() - start) / 1000000.0;
+	const int64_t sent = world.endpoints[0].peer->bytes_sent - before;
+	CHECK_MESSAGE(sent < limit * elapsed + 300, vformat("Sent %d bytes in %.3f s over a %d B/s budget.", sent, elapsed, limit));
+	CHECK(sent > 0);
+}
+
+static Node *_test_spawn_with_syncs(const Variant &p_data) {
+	Node3D *node = memnew(Node3D);
+	for (int i = 0; i < int(p_data); i++) {
+		MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+		sync->set_name(i ? "Sync" + itos(i) : String("Sync"));
+		sync->set_replication_config(_make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS));
+		node->add_child(sync);
+	}
+	return node;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Predictions with other synchronizers than the authority's are replaced") {
+	for (int predicted_syncs : { 1, 3 }) {
+		LoopbackWorld world(1);
+		world.poll();
+		LocalVector<MultiplayerSpawner *> spawners;
+		_make_spawners(world, callable_mp_static(&_test_spawn_with_syncs), spawners);
+		PredictionSignals signals;
+		spawners[1]->connect("predicted_spawn_confirmed", callable_mp(&signals, &PredictionSignals::on_confirmed));
+		const int key = spawners[1]->spawn_predicted(predicted_syncs);
+		Node *predicted = spawners[1]->get_predicted_node(key);
+		REQUIRE(predicted);
+		Node3D *authority = Object::cast_to<Node3D>(spawners[0]->spawn_predicted_for(world.endpoints[1].peer->id, key, 2));
+		REQUIRE(authority);
+		ERR_PRINT_OFF;
+		world.poll();
+		ERR_PRINT_ON;
+		CHECK(signals.confirmed == 0);
+		CHECK(predicted->is_queued_for_deletion());
+		Node3D *replaced = Object::cast_to<Node3D>(spawners[1]->get_parent()->get_node_or_null(NodePath(authority->get_name())));
+		REQUIRE(replaced);
+		CHECK(replaced != predicted);
+		authority->set_position(Vector3(4, 0, 0));
+		world.poll();
+		CHECK(replaced->get_position() == Vector3(4, 0, 0));
+		if (!predicted->is_inside_tree()) {
+			memdelete(predicted);
+		}
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] State hidden by a property getter is not sent in the same pass") {
+	if (!ClassDB::class_exists("KickingNode3D")) {
+		GDREGISTER_CLASS(KickingNode3D);
+	}
+	for (int mode : { SceneReplicationConfig::REPLICATION_MODE_ALWAYS, SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE }) {
+		for (int hidden : { 1, 2 }) {
+			for (bool victim_first : { false, true }) {
+				LoopbackWorld world(2);
+				Ref<SceneReplicationConfig> cfg = _make_kick_config();
+				cfg->property_set_replication_mode(NodePath(".:position"), SceneReplicationConfig::ReplicationMode(mode));
+				cfg->property_set_replication_mode(NodePath(".:kick"), SceneReplicationConfig::ReplicationMode(mode));
+				KickingNode3D *kickers[3];
+				KickingNode3D *victims[3];
+				for (int i = 0; i < 3; i++) {
+					if (victim_first) {
+						victims[i] = _add_kicking(world.endpoints[i].root, "Victim", cfg);
+					}
+					kickers[i] = _add_kicking(world.endpoints[i].root, "Kicker", cfg);
+					if (!victim_first) {
+						victims[i] = _add_kicking(world.endpoints[i].root, "Victim", cfg);
+					}
+				}
+				MultiplayerSynchronizer *sync = _sync_of(victims[0]);
+				sync->set_visibility_public(false);
+				sync->set_visibility_for(world.endpoints[1].peer->id, true);
+				sync->set_visibility_for(world.endpoints[2].peer->id, true);
+				victims[0]->set_position(Vector3(1, 0, 0));
+				world.poll();
+				REQUIRE(victims[1]->get_position() == Vector3(1, 0, 0));
+				REQUIRE(victims[2]->get_position() == Vector3(1, 0, 0));
+
+				victims[0]->set_position(Vector3(2, 0, 0));
+				kickers[0]->hide_peer = world.endpoints[hidden].peer->id;
+				kickers[0]->hide_sync = sync;
+				world.poll();
+				CHECK(kickers[0]->kicks == 1);
+				CHECK_MESSAGE(victims[hidden]->get_position() == Vector3(1, 0, 0), "The hidden state must not arrive.");
+				CHECK(victims[3 - hidden]->get_position() == Vector3(2, 0, 0));
+			}
+		}
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Owner states survive synchronizers moving to new slots during sync") {
+	if (!ClassDB::class_exists("KickingNode3D")) {
+		GDREGISTER_CLASS(KickingNode3D);
+	}
+	LoopbackWorld world(2);
+	Ref<SceneReplicationConfig> cfg = _make_kick_config();
+	cfg->add_property(NodePath(".:scale"));
+	cfg->property_set_replication_mode(NodePath(".:scale"), SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	cfg->property_set_condition(NodePath(".:scale"), SceneReplicationConfig::CONDITION_OWNER_ONLY);
+	const int owner = world.endpoints[1].peer->id;
+	KickingNode3D *first[3];
+	KickingNode3D *trigger = nullptr;
+	LocalVector<Node *> others;
+	for (int i = 0; i < 3; i++) {
+		first[i] = _add_kicking(world.endpoints[i].root, "First", cfg);
+		_sync_of(first[i])->set_input_authority(owner);
+		KickingNode3D *second = _add_kicking(world.endpoints[i].root, "Second", cfg);
+		trigger = i == 0 ? second : trigger;
+		for (int k = 0; k < 9; k++) {
+			Node *other = _add_kicking(world.endpoints[i].root, vformat("Other%d", k), cfg);
+			_sync_of(other)->set_input_authority(owner);
+			if (i == 0) {
+				others.push_back(other);
+			}
+		}
+	}
+	ERR_PRINT_OFF;
+	world.poll();
+	first[0]->set_position(Vector3(3, 0, 0));
+	first[0]->set_scale(Vector3(2, 2, 2));
+	trigger->restart_config = cfg;
+	trigger->restart_nodes = others;
+	trigger->restart_parent = world.endpoints[0].root;
+	world.poll(1);
+	ERR_PRINT_ON;
+	CHECK(trigger->kicks == 1);
+	CHECK(first[1]->get_position() == Vector3(3, 0, 0));
+	CHECK(first[1]->get_scale().is_equal_approx(Vector3(2, 2, 2)));
+	CHECK(first[2]->get_position() == Vector3(3, 0, 0));
+	CHECK(first[2]->get_scale().is_equal_approx(Vector3(1, 1, 1)));
+}
+
+TEST_CASE("[Multiplayer][Netcode] Replays with overflowing timestamps are rejected") {
+	PackedByteArray data = _one_packet_replay();
+	Ref<MultiplayerReplayPeer> replay;
+	replay.instantiate();
+	REQUIRE(replay->load(data) == OK);
+	// UINT64_MAX after the first packet.
+	const uint8_t entry[] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 1, 0, 0, 0, 0, 2, 2, SceneMultiplayer::NETWORK_COMMAND_RAW, 7 };
+	for (uint8_t b : entry) {
+		data.push_back(b);
+	}
+	ERR_PRINT_OFF;
+	CHECK(replay->load(data) == ERR_FILE_CORRUPT);
+	ERR_PRINT_ON;
+}
+
+struct ReplayHandler : public Object {
+	MultiplayerReplayPeer *replay = nullptr;
+	bool close = false;
+	void on_connected(int p_id) {
+		if (close) {
+			replay->close();
+			return;
+		}
+		OS::get_singleton()->delay_usec(2000);
+		replay->set_speed(2.0);
+	}
+};
+
+TEST_CASE("[Multiplayer][Netcode] Changing the speed or closing while a replay connects is safe") {
+	for (bool close : { false, true }) {
+		Ref<MultiplayerReplayPeer> replay;
+		replay.instantiate();
+		REQUIRE(replay->load(_one_packet_replay()) == OK);
+		ReplayHandler handler;
+		handler.replay = replay.ptr();
+		handler.close = close;
+		replay->connect("peer_connected", callable_mp(&handler, &ReplayHandler::on_connected));
+		replay->poll();
+		CHECK(replay->get_position() < 10.0);
+		CHECK_FALSE((close && replay->is_finished()));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Seeking a paused replay forward updates interpolated properties") {
+	LoopbackWorld world(0);
+	LoopbackWorld::Endpoint client;
+	client.root = memnew(Node);
+	client.root->set_name("Net1");
+	SceneTree::get_singleton()->get_root()->add_child(client.root);
+	client.mp.instantiate();
+	client.peer.instantiate();
+	client.peer->id = 1001;
+	client.mp->set_multiplayer_peer(client.peer);
+	SceneTree::get_singleton()->set_multiplayer(client.mp, client.root->get_path());
+	world.endpoints.push_back(client);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	cfg->property_set_interpolation(NodePath(".:position"), SceneReplicationConfig::INTERPOLATION_LINEAR);
+
+	REQUIRE(client.mp->start_recording() == OK);
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	LoopbackMultiplayerPeer::link(world.endpoints[0].peer.ptr(), client.peer.ptr());
+	Node3D *server = world.add_synced(0, "Thing", cfg);
+	world.add_synced(1, "Thing", cfg);
+	// The position is the recorded time in milliseconds.
+	while (OS::get_singleton()->get_ticks_usec() - start < 500000) {
+		server->set_position(Vector3((OS::get_singleton()->get_ticks_usec() - start) / 1000.0, 0, 0));
+		world.poll(1);
+		OS::get_singleton()->delay_usec(5000);
+	}
+	const PackedByteArray data = client.mp->stop_recording();
+
+	Node *replay_root = memnew(Node);
+	replay_root->set_name("Replay");
+	SceneTree::get_singleton()->get_root()->add_child(replay_root);
+	Ref<SceneMultiplayer> mp;
+	mp.instantiate();
+	Ref<MultiplayerReplayPeer> replay;
+	replay.instantiate();
+	REQUIRE(replay->load(data) == OK);
+	mp->set_multiplayer_peer(replay);
+	SceneTree::get_singleton()->set_multiplayer(mp, replay_root->get_path());
+	Node3D *thing = memnew(Node3D);
+	thing->set_name("Thing");
+	replay_root->add_child(thing);
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(cfg);
+	sync->set_interpolation_delay(0.05);
+	thing->add_child(sync);
+
+	while (replay->get_position() < 0.2) {
+		mp->poll();
+		OS::get_singleton()->delay_usec(2000);
+	}
+	CHECK(Math::abs(thing->get_position().x - 150) < 40);
+	replay->set_paused(true);
+	for (double target : { 0.3, 0.4 }) {
+		replay->seek(target);
+		mp->poll();
+		mp->poll();
+		CHECK_MESSAGE(Math::abs(thing->get_position().x - (target * 1000 - 50)) < 40, vformat("At %f s the replay shows %s.", target, thing->get_position()));
+	}
+
+	const NodePath path = replay_root->get_path();
+	memdelete(replay_root);
+	SceneTree::get_singleton()->set_multiplayer(Ref<MultiplayerAPI>(), path);
+	mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Mesh sessions can't be recorded") {
+	LoopbackWorld world(0);
+	for (int id : { 1001, 1002 }) {
+		LoopbackWorld::Endpoint e;
+		e.root = memnew(Node);
+		e.root->set_name(vformat("Mesh%d", id));
+		SceneTree::get_singleton()->get_root()->add_child(e.root);
+		e.mp.instantiate();
+		e.peer.instantiate();
+		e.peer->id = id;
+		e.mp->set_multiplayer_peer(e.peer);
+		SceneTree::get_singleton()->set_multiplayer(e.mp, e.root->get_path());
+		world.endpoints.push_back(e);
+	}
+	REQUIRE(world.endpoints[1].mp->start_recording() == OK);
+	LoopbackMultiplayerPeer::link(world.endpoints[1].peer.ptr(), world.endpoints[2].peer.ptr());
+	ERR_PRINT_OFF;
+	world.poll();
+	CHECK_FALSE(world.endpoints[1].mp->is_recording());
+	CHECK(world.endpoints[1].mp->stop_recording().is_empty());
+	ERR_PRINT_ON;
+}
+
+static MultiplayerSpawner *nested_spawner = nullptr;
+static int nested_key = 0;
+static Node *_test_spawn_nested(const Variant &p_data) {
+	if (int(p_data) == 1) {
+		nested_key = nested_spawner->spawn_predicted(0);
+	}
+	return memnew(Node);
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Predictions made by the spawn function count towards the limit") {
+	LoopbackWorld world(1);
+	world.poll();
+	LocalVector<MultiplayerSpawner *> spawners;
+	_make_spawners(world, callable_mp_static(&_test_spawn_nested), spawners);
+	nested_spawner = spawners[1];
+	spawners[1]->set_spawn_limit(1);
+	ERR_PRINT_OFF;
+	CHECK(spawners[1]->spawn_predicted(1) > 0);
+	ERR_PRINT_ON;
+	CHECK(nested_key == 0);
+	CHECK(spawners[1]->get_parent()->get_child_count() == 2);
+	nested_spawner = nullptr;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Removing a spawner frees its pending predictions") {
+	LoopbackWorld world(1);
+	world.poll();
+	LocalVector<MultiplayerSpawner *> spawners;
+	_make_spawners(world, callable_mp_static(&_test_spawn_at), spawners);
+	const int key = spawners[1]->spawn_predicted(Vector3());
+	Node *predicted = spawners[1]->get_predicted_node(key);
+	REQUIRE(predicted);
+	spawners[1]->get_parent()->remove_child(spawners[1]);
+	CHECK(predicted->is_queued_for_deletion());
+	CHECK(spawners[1]->get_predicted_node(key) == nullptr);
+	memdelete(spawners[1]);
+}
+
+static Node *_test_spawn_named(const Variant &p_data) {
+	Node *node = memnew(Node);
+	node->set_name(p_data);
+	return node;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Pending predictions give up their name to authority spawns") {
+	LoopbackWorld world(1);
+	world.poll();
+	LocalVector<MultiplayerSpawner *> spawners;
+	_make_spawners(world, callable_mp_static(&_test_spawn_named), spawners);
+	const int key = spawners[1]->spawn_predicted("Mine");
+	Node *predicted = spawners[1]->get_predicted_node(key);
+	REQUIRE(predicted);
+	const String name = predicted->get_name();
+	REQUIRE(spawners[0]->spawn(name));
+	ErrorDetector ed;
+	world.poll();
+	CHECK_FALSE(ed.has_error);
+	Node *spawned = spawners[1]->get_parent()->get_node_or_null(NodePath(name));
+	REQUIRE(spawned);
+	CHECK(spawned != predicted);
+	CHECK(spawners[1]->is_predicted(predicted));
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Editing the replication config in place drops recorded state") {
+	LoopbackWorld world(1);
+	SceneMultiplayer *server_mp = world.endpoints[0].mp.ptr();
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	cfg->add_property(NodePath(".:position"));
+	cfg->property_set_interpolation(NodePath(".:position"), SceneReplicationConfig::INTERPOLATION_LINEAR);
+	auto swap_property = [&]() {
+		cfg->remove_property(NodePath(".:position"));
+		cfg->add_property(NodePath(".:scale"));
+		cfg->property_set_interpolation(NodePath(".:scale"), SceneReplicationConfig::INTERPOLATION_LINEAR);
+	};
+
+	SUBCASE("Interpolation") {
+		Node3D *node = world.add_synced(1, "Thing", cfg);
+		MultiplayerSynchronizer *sync = _sync_of(node);
+		const uint64_t now = OS::get_singleton()->get_ticks_usec();
+		Vector<Variant> state;
+		state.push_back(Vector3(5, 0, 0));
+		REQUIRE(sync->apply_sync_state(cfg->get_sync_properties(), node, state, true, 1000, now) == OK);
+		state.write[0] = Vector3(7, 0, 0);
+		REQUIRE(sync->apply_sync_state(cfg->get_sync_properties(), node, state, true, 1100, now) == OK);
+		swap_property();
+		CHECK_FALSE(sync->process_interpolation(now + 200000));
+		CHECK(node->get_scale() == Vector3(1, 1, 1));
+	}
+
+	SUBCASE("Lag history") {
+		Node3D *node = world.add_synced(0, "Thing", cfg);
+		world.add_synced(1, "Thing", cfg);
+		server_mp->set_lag_compensation_window(1.0);
+		node->set_position(Vector3(5, 0, 0));
+		for (int i = 0; i < 3; i++) {
+			world.poll(1);
+			OS::get_singleton()->delay_usec(3000);
+		}
+		const double now = OS::get_singleton()->get_ticks_usec() / 1000000.0;
+		CHECK(server_mp->rewind(now) == 1);
+		node->set_position(Vector3(9, 0, 0));
+		swap_property();
+		server_mp->restore();
+		CHECK_MESSAGE(node->get_position() == Vector3(5, 0, 0), "A property removed while rewound must still be restored.");
+		CHECK(server_mp->rewind(now) == 0);
+		CHECK(node->get_scale() == Vector3(1, 1, 1));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode] Quantization ranges must fit single precision") {
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS);
+	const NodePath pos(".:position");
+	cfg->property_set_quantization_range(pos, Vector2(-4, 4));
+	ERR_PRINT_OFF;
+	cfg->property_set_quantization_range(pos, Vector2(-3e38, 3e38));
+	ERR_PRINT_ON;
+	CHECK(cfg->property_get_quantization_range(pos) == Vector2(-4, 4));
+}
+
+#ifndef PHYSICS_2D_DISABLED
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Rewinding moves deeply nested bodies") {
+	LoopbackWorld world(1);
+	SceneMultiplayer *server_mp = world.endpoints[0].mp.ptr();
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	cfg->add_property(NodePath(".:position"));
+	Node2D *root = memnew(Node2D);
+	root->set_name("Deep");
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(cfg);
+	root->add_child(sync);
+	Node *parent = root;
+	for (int i = 0; i < 12; i++) {
+		Node2D *child = memnew(Node2D);
+		parent->add_child(child);
+		parent = child;
+	}
+	StaticBody2D *body = memnew(StaticBody2D);
+	parent->add_child(body);
+	world.endpoints[0].root->add_child(root);
+	server_mp->set_lag_compensation_window(1.0);
+	PhysicsServer2D *ps = PhysicsServer2D::get_singleton();
+	auto physics_x = [&]() {
+		return Transform2D(ps->body_get_state(body->get_rid(), PhysicsServer2D::BODY_STATE_TRANSFORM)).get_origin().x;
+	};
+	root->set_position(Vector2(100, 0));
+	world.poll(1);
+	OS::get_singleton()->delay_usec(20000);
+	const double past = OS::get_singleton()->get_ticks_usec() / 1000000.0;
+	OS::get_singleton()->delay_usec(20000);
+	root->set_position(Vector2(300, 0));
+	world.poll(1);
+	REQUIRE(server_mp->rewind(past) == 1);
+	CHECK(physics_x() == doctest::Approx(100));
+	server_mp->restore();
+	CHECK(physics_x() == doctest::Approx(300));
+}
+#endif // PHYSICS_2D_DISABLED
 
 } // namespace TestNetcodeLoopback
 

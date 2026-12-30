@@ -268,7 +268,7 @@ void test_server_rejects_invalid_peer_ids_and_too_few_channels() {
 	REQUIRE(port != 0);
 	CHECK(_raw_connect_and_count(server, port, 0, 0x80000005u) == 0);
 	CHECK(_raw_connect_and_count(server, port, 1, 12345) == 0);
-	CHECK(_raw_connect_and_count(server, port, 2, 12346) == 0);
+	CHECK(_raw_connect_and_count(server, port, 2, 12346) == 1);
 	CHECK(_raw_connect_and_count(server, port, 5, 12347) == 1);
 	server->close();
 
@@ -506,6 +506,38 @@ void test_a_connect_that_enet_rejects_does_not_drop_the_live_peer_at_its_address
 	w.stop();
 }
 
+void test_an_unverified_connect_does_not_drop_the_live_peer_at_its_address() {
+	ENetTestWorld w;
+	REQUIRE(w.start(1));
+	ENetProtocolConnect connect = {};
+	connect.header.command = int(ENET_PROTOCOL_COMMAND_CONNECT) | int(ENET_PROTOCOL_COMMAND_FLAG_ACKNOWLEDGE);
+	connect.header.channelID = 0xFF;
+	connect.header.reliableSequenceNumber = ENET_HOST_TO_NET_16(1);
+	connect.outgoingPeerID = ENET_HOST_TO_NET_16(7); // Nobody answers the server's reply.
+	connect.incomingSessionID = connect.outgoingSessionID = 0xFF;
+	connect.mtu = ENET_HOST_TO_NET_32(1400);
+	connect.windowSize = ENET_HOST_TO_NET_32(65536);
+	connect.channelCount = ENET_HOST_TO_NET_32(3);
+	connect.data = ENET_HOST_TO_NET_32(4242);
+	for (int n = 0; n < 5; n++) {
+		connect.connectID = 0x5A5A5A5A + n;
+		PackedByteArray datagram;
+		datagram.resize(sizeof(ENetProtocolHeader) + sizeof(connect));
+		datagram.fill(0);
+		datagram.write[0] = 0x8F; // Peer ID 0xFFF with a sent time.
+		datagram.write[1] = 0xFF;
+		memcpy(datagram.ptrw() + sizeof(ENetProtocolHeader), &connect, sizeof(connect));
+		w.clients[0]->get_host()->socket_send("127.0.0.1", w.server->get_host()->get_local_port(), datagram);
+		for (int i = 0; i < 20; i++) {
+			w.poll_all();
+			OS::get_singleton()->delay_usec(1000);
+		}
+	}
+	CHECK(_has_peer(w.server, w.client_ids[0]));
+	CHECK(w.clients[0]->get_connection_status() == MultiplayerPeer::CONNECTION_CONNECTED);
+	w.stop();
+}
+
 void test_packets_sent_right_before_a_disconnect_are_transmitted() {
 	ENetTestWorld w;
 	REQUIRE(w.start(1));
@@ -573,8 +605,9 @@ static void _fuzz_enet_server(int p_datagrams, uint32_t p_seed) {
 				while (w.server->get_available_packet_count() > 0) {
 					const uint8_t *pkt = nullptr;
 					int pkt_len = 0;
+					const int from = w.server->get_packet_peer();
 					w.server->get_packet(&pkt, pkt_len);
-					got = true;
+					got = got || (from == w.client_ids[0] && pkt_len == msg.size() && memcmp(pkt, msg.ptr(), pkt_len) == 0);
 				}
 				if (got) {
 					received++;

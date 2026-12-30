@@ -113,6 +113,7 @@ private:
 	void _update_graph();
 	static String _connection_key(const Dictionary &p_snapshot, int p_peer);
 	void _record_sync_history();
+	void _restart_sync_window();
 	void refresh_prediction_data();
 
 	HashMap<ObjectID, RPCNodeInfo> rpc_data;

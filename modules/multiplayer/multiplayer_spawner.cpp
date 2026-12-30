@@ -240,6 +240,20 @@ void MultiplayerSpawner::_notification(int p_what) {
 				}
 			}
 			tracked_nodes.clear();
+
+			// Predictions no longer expire outside the tree, and can't be confirmed either.
+			LocalVector<ObjectID> predictions;
+			for (const KeyValue<uint32_t, PredictedSpawn> &E : predicted_spawns) {
+				predictions.push_back(E.value.node);
+			}
+			predicted_spawns.clear();
+			set_process_internal(false);
+			for (const ObjectID &id : predictions) {
+				Node *node = ObjectDB::get_instance<Node>(id);
+				if (node) {
+					node->queue_free();
+				}
+			}
 		} break;
 
 		case NOTIFICATION_INTERNAL_PROCESS: {
@@ -382,17 +396,19 @@ int MultiplayerSpawner::spawn_predicted(const Variant &p_data) {
 	ERR_FAIL_COND_V(!is_inside_tree() || !get_multiplayer()->has_multiplayer_peer(), 0);
 	ERR_FAIL_COND_V_MSG(is_multiplayer_authority(), 0, "The authority spawns directly, use 'spawn' instead.");
 	ERR_FAIL_COND_V_MSG(!spawn_function.is_valid(), 0, "Predicted spawns require a valid 'spawn_function'.");
-	ERR_FAIL_COND_V_MSG(spawn_limit && spawn_limit <= predicted_spawns.size(), 0, "Spawn limit reached!");
+	ERR_FAIL_COND_V_MSG(spawn_limit && spawn_limit <= predicted_spawns.size() + creating_predictions, 0, "Spawn limit reached!");
 	Node *parent = get_spawn_node();
 	ERR_FAIL_NULL_V_MSG(parent, 0, "Cannot find spawn node.");
+	creating_predictions++; // The spawn function may predict more spawns.
 	Node *node = instantiate_custom(p_data);
+	creating_predictions--;
 	ERR_FAIL_NULL_V_MSG(node, 0, "The 'spawn_function' callable must return a valid node.");
 	last_prediction_key = last_prediction_key >= 0x7FFFFFFF ? 1 : last_prediction_key + 1;
 	const uint32_t key = last_prediction_key;
 	predicted_spawns[key] = { node->get_instance_id(), OS::get_singleton()->get_ticks_usec() };
 	set_process_internal(true);
-	// Authority spawns use readable names, so this cannot collide with them.
-	node->set_name("@Predicted@" + itos(key));
+	// Renamed if an authority spawn needs this name before the prediction is confirmed.
+	node->set_name("_Predicted_" + itos(key));
 	parent->add_child(node);
 	return int(key);
 }

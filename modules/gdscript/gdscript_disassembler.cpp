@@ -296,6 +296,16 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 
 				incr += 4;
 			} break;
+			case OPCODE_CONVERT_CONTAINER: {
+				text += "convert container ";
+				text += DADDR(2);
+				text += " = ";
+				text += DADDR(1);
+				text += " as type of ";
+				text += DADDR(3);
+
+				incr += 4;
+			} break;
 			case OPCODE_GET_STRUCT_FIELD: {
 				text += "get struct field ";
 				text += DADDR(2);

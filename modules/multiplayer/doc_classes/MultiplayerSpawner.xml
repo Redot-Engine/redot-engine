@@ -76,7 +76,7 @@
 					if can_fire(multiplayer.get_remote_sender_id()):
 						$Spawner.spawn_predicted_for(multiplayer.get_remote_sender_id(), key, [position, aim])
 				[/codeblock]
-				The predicted node is named [code]@Predicted@[/code] followed by the key until it is confirmed, then renamed to match the authority's node.
+				The predicted node has a temporary name until it is confirmed, then it is renamed to match the authority's node.
 			</description>
 		</method>
 		<method name="spawn_predicted_for">

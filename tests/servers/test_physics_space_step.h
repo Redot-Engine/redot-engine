@@ -349,6 +349,34 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		ps->free(b);
 	}
 
+	SUBCASE("Other sleeping bodies with a pending force stay asleep") {
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(10, 0, 0));
+		const RID b = make_body(Vector3(0, 100, 0), Vector3());
+		ps->body_apply_central_force(b, Vector3(1, 0, 0));
+		ps->body_set_state(b, PhysicsServer3D::BODY_STATE_SLEEPING, true);
+		REQUIRE(bool(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_SLEEPING)));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+		ps->space_step(space, 1.0 / 60.0, only_a);
+		CHECK(bool(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_SLEEPING)));
+		ps->free(a);
+		ps->free(b);
+	}
+
+	SUBCASE("Other resting bodies still fall asleep") {
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(1, 0, 0));
+		const RID b = make_body(Vector3(0, 100, 0), Vector3());
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+		for (int i = 0; i < 100 && !bool(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_SLEEPING)); i++) {
+			ps->space_step(space, 0.05, TypedArray<RID>());
+			ps->space_step(space, 0.05, only_a);
+		}
+		CHECK(bool(ps->body_get_state(b, PhysicsServer3D::BODY_STATE_SLEEPING)));
+		ps->free(a);
+		ps->free(b);
+	}
+
 	SUBCASE("Other kinematic bodies put to sleep with a pending move stay asleep") {
 		const RID a = make_body(Vector3(0, 0, 0), Vector3(10, 0, 0));
 		const RID kinematic = ps->body_create();

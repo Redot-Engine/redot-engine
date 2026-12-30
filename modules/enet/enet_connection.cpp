@@ -138,6 +138,9 @@ ENetConnection::EventType ENetConnection::_parse_event(const ENetEvent &p_event,
 				Ref<ENetPacketPeer> pp = memnew(ENetPacketPeer(p_event.peer));
 				peers.push_back(pp);
 			}
+			if (replace_stale_peers) {
+				_drop_stale_peers(p_event.peer);
+			}
 			r_event.peer = Ref<ENetPacketPeer>((ENetPacketPeer *)p_event.peer->data);
 			r_event.data = p_event.data;
 			return EVENT_CONNECT;
@@ -317,11 +320,13 @@ Error ENetConnection::dtls_client_setup(const String &p_hostname, const Ref<TLSO
 #endif
 }
 
-// A connection request from the address of a live peer means that peer's socket is gone and the
-// address was reused. Its traffic would otherwise reach the new connection, since data packets only
-// carry a 2-bit session ID, so drop it before the new connection is set up.
+// A new connection from the address of a live peer means that peer's socket is gone and the address
+// was reused. The request alone proves nothing, since its source can be spoofed, so the old peer is
+// only dropped once the new connection completes the handshake. Until then the new connection gets a
+// different session ID, so the old peer's traffic is not mistaken for its own.
 void ENetConnection::set_replace_stale_peers(bool p_enabled) {
 	ERR_FAIL_NULL_MSG(host, "The ENetConnection instance isn't currently active.");
+	replace_stale_peers = p_enabled;
 	host->intercept = p_enabled ? &ENetConnection::_intercept : nullptr;
 }
 
@@ -368,28 +373,50 @@ int ENetConnection::_intercept(ENetHost *p_host, ENetEvent *p_event) {
 	if (channel_count < ENET_PROTOCOL_MINIMUM_CHANNEL_COUNT || channel_count > ENET_PROTOCOL_MAXIMUM_CHANNEL_COUNT) {
 		return 0; // ENet rejects it.
 	}
+	const ENetPeer *stale = nullptr;
+	ENetPeer *slot = nullptr;
 	for (ENetPeer *peer = p_host->peers; peer < &p_host->peers[p_host->peerCount]; ++peer) {
-		if (peer->state == ENET_PEER_STATE_DISCONNECTED || peer->state == ENET_PEER_STATE_CONNECTING) {
+		if (peer->state == ENET_PEER_STATE_DISCONNECTED) {
+			slot = slot ? slot : peer; // ENet uses the first free one.
 			continue;
 		}
-#ifdef GODOT_ENET
-		const bool same_host = enet_host_equal(peer->address.host, p_host->receivedAddress.host);
-#else
-		const bool same_host = peer->address.host == p_host->receivedAddress.host;
-#endif
-		if (!same_host || peer->address.port != p_host->receivedAddress.port) {
+		if (!_is_same_address(peer->address, p_host->receivedAddress)) {
 			continue;
 		}
 		if (peer->connectID == connect.connectID) {
-			continue; // Retransmitted request of the same connection.
+			return 0; // Retransmitted request of the same connection.
 		}
-		ENetPacketPeer *pp = (ENetPacketPeer *)peer->data;
-		enet_peer_reset(peer);
-		if (pp) {
-			pp->_on_disconnect();
+		if (peer->state == ENET_PEER_STATE_CONNECTED || peer->state == ENET_PEER_STATE_DISCONNECT_LATER) {
+			stale = peer;
 		}
 	}
+	if (stale && slot) {
+		// ENet never picks the slot's previous session ID for the new connection.
+		slot->outgoingSessionID = stale->outgoingSessionID;
+	}
 	return 0;
+}
+
+bool ENetConnection::_is_same_address(const ENetAddress &p_a, const ENetAddress &p_b) {
+#ifdef GODOT_ENET
+	return p_a.port == p_b.port && enet_host_equal(p_a.host, p_b.host);
+#else
+	return p_a.port == p_b.port && p_a.host == p_b.host;
+#endif
+}
+
+void ENetConnection::_drop_stale_peers(const ENetPeer *p_new_peer) {
+	for (ENetPeer *peer = host->peers; peer < &host->peers[host->peerCount]; ++peer) {
+		if (peer == p_new_peer || peer->state == ENET_PEER_STATE_DISCONNECTED || !_is_same_address(peer->address, p_new_peer->address)) {
+			continue;
+		}
+		Ref<ENetPacketPeer> pp = Ref<ENetPacketPeer>((ENetPacketPeer *)peer->data);
+		enet_peer_reset(peer);
+		if (pp.is_valid()) {
+			pp->_on_disconnect();
+			peers.erase(pp);
+		}
+	}
 }
 
 Error ENetConnection::_create(ENetAddress *p_address, int p_max_peers, int p_max_channels, int p_in_bandwidth, int p_out_bandwidth) {

@@ -206,7 +206,7 @@ private:
 		float priority = 0;
 		real_t falloff = 0;
 		Vector3 position;
-		const EncodedState *states[2] = {}; ///< Others, owner.
+		bool has_state[2] = {}; ///< Others, owner. The caches can move while preparing, so no pointers.
 	};
 	struct SyncSendJob {
 		int peer = 0;
@@ -255,6 +255,8 @@ private:
 	bool sync_delta_compression = true;
 	uint32_t sync_slot_count = 0;
 	uint64_t topology_version = 0;
+	uint64_t hidden_version = 0; ///< Incremented when a synchronizer is hidden from a peer.
+	LocalVector<Pair<ObjectID, uint64_t>> delta_indexes;
 	bool sending_syncs = false;
 	int8_t pending_delta_compression = -1;
 	LocalVector<uint32_t> free_sync_slots;
@@ -302,10 +304,11 @@ private:
 	Error _make_spawn_packet(Node *p_node, MultiplayerSpawner *p_spawner, int &r_len, int p_peer);
 	bool _has_conditional_spawn_state(const ObjectID &p_oid);
 	bool _is_spawn_owner(const ObjectID &p_oid, int p_peer);
+	int _count_synchronizers(const Node *p_node, int p_authority) const;
 	Error _adopt_predicted(int p_from, MultiplayerSpawner *p_spawner, Node *p_node, const String &p_name, uint32_t p_net_id, List<uint32_t> &p_sync_ids);
 	Error _make_despawn_packet(Node *p_node, int &r_len);
 	Error _send_raw(const uint8_t *p_buffer, int p_size, int p_peer, bool p_reliable);
-	void _send_inputs();
+	void _send_inputs(uint64_t p_usec);
 	Error _on_sync_input(int p_from, const uint8_t *p_buffer, int p_buffer_len);
 
 	void _visibility_changed(int p_peer, ObjectID p_oid);
@@ -356,6 +359,7 @@ public:
 	int rewind(double p_time, const HashSet<ObjectID> &p_exclude);
 	bool has_rewound() const;
 	void restore();
+	void shift_interpolation(double p_ms);
 	void notify_input_submitted(MultiplayerSynchronizer *p_sync);
 
 	void set_max_delta_packet_size(int p_size);

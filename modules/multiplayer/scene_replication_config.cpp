@@ -322,11 +322,13 @@ Vector2 SceneReplicationConfig::property_get_quantization_range(const NodePath &
 }
 
 void SceneReplicationConfig::property_set_quantization_range(const NodePath &p_path, const Vector2 &p_range) {
-	ERR_FAIL_COND_MSG(!(p_range.x < p_range.y) || !Math::is_finite(p_range.x) || !Math::is_finite(p_range.y), "Quantization range must be finite with min < max.");
+	const float range_min = p_range.x;
+	const float range_max = p_range.y;
+	ERR_FAIL_COND_MSG(!(range_min < range_max) || !Math::is_finite(range_max - range_min), "Quantization range must be finite with min < max in single precision.");
 	List<ReplicationProperty>::Element *E = properties.find(p_path);
 	ERR_FAIL_COND(!E);
-	E->get().range.min = p_range.x;
-	E->get().range.max = p_range.y;
+	E->get().range.min = range_min;
+	E->get().range.max = range_max;
 	dirty = true;
 }
 
@@ -408,6 +410,7 @@ void SceneReplicationConfig::_update() {
 		return;
 	}
 	dirty = false;
+	layout_version++;
 	reduced_precision = false;
 	spawn_reduced_precision = false;
 	sync_reduced_precision = false;
@@ -539,6 +542,13 @@ const List<NodePath> &SceneReplicationConfig::get_spawn_properties() {
 		_update();
 	}
 	return spawn_props;
+}
+
+uint32_t SceneReplicationConfig::get_layout_version() {
+	if (dirty) {
+		_update();
+	}
+	return layout_version;
 }
 
 const List<NodePath> &SceneReplicationConfig::get_sync_properties() {

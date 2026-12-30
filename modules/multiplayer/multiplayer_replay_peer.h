@@ -68,6 +68,7 @@ private:
 	bool paused = false;
 	double speed = 1.0;
 	double position_usec = 0;
+	double seek_shift_ms = 0;
 	uint64_t last_poll_usec = 0;
 	uint64_t paused_since_usec = 0;
 	uint64_t paused_total_usec = 0;
@@ -94,6 +95,7 @@ public:
 	bool is_seeking() const { return seeking; }
 	void end_delivery() { seeking = false; }
 	bool consume_restart();
+	double consume_seek_shift();
 	uint64_t get_clock_usec(uint64_t p_now) const { return p_now - paused_total_usec - (paused ? p_now - paused_since_usec : 0); }
 
 	virtual int get_available_packet_count() const override;

@@ -65,6 +65,7 @@ public:
 private:
 	struct Snapshot {
 		double time_ms = 0;
+		uint64_t layout = 0; ///< Identifies the properties the values belong to.
 		Vector<Variant> values;
 	};
 
@@ -103,6 +104,7 @@ private:
 	LocalVector<Snapshot> lag_history;
 	double lag_window_ms = 0;
 	Vector<Variant> rewind_saved;
+	List<NodePath> rewind_saved_props;
 	LocalVector<RewoundKinematic> rewound_kinematic; ///< Physics transforms of kinematic bodies moved by rewind().
 	bool rewound = false;
 
@@ -111,6 +113,8 @@ private:
 	uint32_t next_input_seq = 1;
 	uint32_t input_net_id = 0;
 	bool inputs_dirty = false;
+	int input_retries = 0;
+	uint64_t last_input_send_usec = 0;
 	LocalVector<InputEntry> input_queue;
 	uint32_t last_received_input = 0;
 	uint32_t last_processed_input = 0;
@@ -157,6 +161,7 @@ private:
 	Node *_get_correction_node() const;
 	void _restore_correction_rest(Node *p_visual);
 	void _end_correction();
+	uint64_t _get_sync_layout() const;
 	void _apply_interpolated(const Vector<Variant> &p_from, const Vector<Variant> *p_to, real_t p_weight);
 
 	static Object *_get_prop_target(Object *p_obj, const NodePath &p_prop);
@@ -180,6 +185,7 @@ public:
 	Error apply_sync_state(const List<NodePath> &p_properties, Object *p_obj, const Vector<Variant> &p_state, bool p_has_time, uint32_t p_sender_ms, uint64_t p_local_usec);
 	bool process_interpolation(uint64_t p_local_usec);
 	void reset_interpolation();
+	void shift_interpolation(double p_ms);
 	double get_view_time() const;
 
 	void record_lag_history(uint64_t p_usec, double p_window);
@@ -189,6 +195,8 @@ public:
 	bool is_rewound() const { return rewound; }
 
 	static constexpr int MAX_PENDING_INPUTS = 256;
+	static constexpr int MAX_INPUT_RETRIES = 20;
+	static constexpr uint64_t INPUT_RETRY_USEC = 50000;
 	static constexpr int MAX_QUEUED_INPUTS = 64;
 	static constexpr int MAX_INPUT_BUFFER_TARGET = 16;
 	static constexpr int INPUT_BUFFER_WINDOW = 64;
@@ -221,7 +229,8 @@ public:
 	void clear_inputs();
 
 	const LocalVector<InputEntry> &get_pending_inputs() const { return pending_inputs; }
-	bool take_inputs_dirty();
+	bool has_inputs_to_send() const;
+	bool take_inputs_due(uint64_t p_usec);
 	uint32_t get_input_net_id() const { return input_net_id; }
 	void set_input_net_id(uint32_t p_id) { input_net_id = p_id; }
 	void queue_input(uint32_t p_seq, const Variant &p_input);

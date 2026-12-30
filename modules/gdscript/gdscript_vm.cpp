@@ -282,6 +282,7 @@ void (*type_init_function_table[])(Variant *) = {
 		&&OPCODE_GET_KEYED,                              \
 		&&OPCODE_GET_KEYED_VALIDATED,                    \
 		&&OPCODE_GET_STRUCT_FIELD,                       \
+		&&OPCODE_CONVERT_CONTAINER,                      \
 		&&OPCODE_GET_INDEXED_VALIDATED,                  \
 		&&OPCODE_SET_NAMED,                              \
 		&&OPCODE_SET_NAMED_VALIDATED,                    \
@@ -1202,6 +1203,38 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					}
 				}
 				ip += 6;
+			}
+			DISPATCH_OPCODE;
+
+			OPCODE(OPCODE_CONVERT_CONTAINER) {
+				CHECK_SPACE(4);
+
+				GET_VARIANT_PTR(src, 0);
+				GET_VARIANT_PTR(dst, 1);
+				GET_VARIANT_PTR(type, 2);
+
+				// Failed conversions leave the new container empty.
+				bool valid = false;
+				if (src->get_type() == Variant::ARRAY && type->get_type() == Variant::ARRAY) {
+					const Array &from = *VariantInternal::get_array(src);
+					Array to = VariantInternal::get_array(type)->duplicate();
+					to.assign(from);
+					valid = to.size() == from.size();
+					*dst = to;
+				} else if (src->get_type() == Variant::DICTIONARY && type->get_type() == Variant::DICTIONARY) {
+					const Dictionary &from = *VariantInternal::get_dictionary(src);
+					Dictionary to = VariantInternal::get_dictionary(type)->duplicate();
+					to.assign(from);
+					valid = to.size() == from.size();
+					*dst = to;
+				}
+				if (unlikely(!valid)) {
+#ifdef DEBUG_ENABLED
+					err_text = vformat(R"(Unable to convert the elements of a struct field from "%s" to "%s".)", _get_var_type(src), _get_var_type(type));
+#endif // DEBUG_ENABLED
+					OPCODE_BREAK;
+				}
+				ip += 4;
 			}
 			DISPATCH_OPCODE;
 

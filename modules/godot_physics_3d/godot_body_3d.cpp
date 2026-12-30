@@ -799,6 +799,8 @@ void GodotBody3D::save_step_snapshot(StepSnapshot &r_snapshot) const {
 	r_snapshot.new_transform = new_transform;
 	r_snapshot.linear_velocity = linear_velocity;
 	r_snapshot.angular_velocity = angular_velocity;
+	r_snapshot.biased_linear_velocity = biased_linear_velocity;
+	r_snapshot.biased_angular_velocity = biased_angular_velocity;
 	r_snapshot.applied_force = applied_force;
 	r_snapshot.applied_torque = applied_torque;
 	r_snapshot.still_time = still_time;
@@ -815,6 +817,8 @@ void GodotBody3D::restore_step_snapshot(const StepSnapshot &p_snapshot) {
 	new_transform = p_snapshot.new_transform;
 	linear_velocity = p_snapshot.linear_velocity;
 	angular_velocity = p_snapshot.angular_velocity;
+	biased_linear_velocity = p_snapshot.biased_linear_velocity;
+	biased_angular_velocity = p_snapshot.biased_angular_velocity;
 	applied_force = p_snapshot.applied_force;
 	applied_torque = p_snapshot.applied_torque;
 	still_time = p_snapshot.still_time;

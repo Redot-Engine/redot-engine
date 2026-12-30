@@ -70,6 +70,7 @@ Error MultiplayerReplayPeer::load(const PackedByteArray &p_data) {
 		uint64_t delta = 0;
 		uint64_t len = 0;
 		ERR_FAIL_COND_V(!_read_varint(ptr, size, ofs, delta) || ofs + 6 > size, ERR_FILE_CORRUPT);
+		ERR_FAIL_COND_V(delta > UINT64_MAX - usec, ERR_FILE_CORRUPT);
 		Entry e;
 		usec += delta;
 		e.usec = usec;
@@ -127,9 +128,19 @@ void MultiplayerReplayPeer::seek(double p_time) {
 		next_entry = 0;
 		ready.clear();
 		ready_head = 0;
+		seek_shift_ms = 0;
+	} else {
+		// The skipped time makes everything received so far that much older on the playback clock.
+		seek_shift_ms += (position_usec - target) / 1000.0 / speed;
 	}
 	position_usec = target;
 	_anchor(now);
+}
+
+double MultiplayerReplayPeer::consume_seek_shift() {
+	const double shift = seek_shift_ms;
+	seek_shift_ms = 0;
+	return shift;
 }
 
 bool MultiplayerReplayPeer::consume_restart() {
@@ -172,8 +183,12 @@ void MultiplayerReplayPeer::poll() {
 		_anchor(now);
 		status = CONNECTION_CONNECTED;
 		emit_signal(SNAME("peer_connected"), TARGET_PEER_SERVER);
+		if (!started) {
+			return; // Closed or restarted by a signal handler.
+		}
 	}
-	_advance(now);
+	// Read again, signal handlers may have changed the speed or position.
+	_advance(OS::get_singleton()->get_ticks_usec());
 	if (ready_head == ready.size()) {
 		ready.clear();
 		ready_head = 0;
@@ -252,6 +267,7 @@ void MultiplayerReplayPeer::close() {
 	restart_requested = false;
 	seek_pending = false;
 	seeking = false;
+	seek_shift_ms = 0;
 	position_usec = 0;
 }
 

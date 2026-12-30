@@ -138,6 +138,13 @@ Error SceneMultiplayer::poll() {
 	}
 
 	multiplayer_peer->poll();
+	auto apply_replay_seek = [&]() {
+		const double shift = replay ? replay->consume_seek_shift() : 0;
+		if (shift != 0) {
+			replicator->shift_interpolation(shift);
+		}
+	};
+	apply_replay_seek();
 
 	_update_status();
 	if (last_connection_status != MultiplayerPeer::CONNECTION_CONNECTED) {
@@ -168,6 +175,8 @@ Error SceneMultiplayer::poll() {
 		if (!_handle_packet(sender, packet, len, channel, mode)) {
 			return OK;
 		}
+		replay = Object::cast_to<MultiplayerReplayPeer>(multiplayer_peer.ptr());
+		apply_replay_seek(); // A signal handler may have moved the position.
 	}
 	replay = Object::cast_to<MultiplayerReplayPeer>(multiplayer_peer.ptr());
 	if (replay) {
@@ -899,6 +908,13 @@ void SceneMultiplayer::_record_packet(int p_sender, const uint8_t *p_packet, int
 			ERR_FAIL_MSG("Only clients can record replays. Record on a client, for example a headless spectator.");
 		}
 		recording_id = multiplayer_peer->get_unique_id();
+	}
+	if (p_sender != MultiplayerPeer::TARGET_PEER_SERVER) {
+		// Replays only have the server as a peer, so packets of other peers would be lost.
+		recording = false;
+		recording_id = 0;
+		recording_data.clear();
+		ERR_FAIL_MSG("Replays can't be recorded in a mesh, packets must come from the server.");
 	}
 	const uint64_t now = OS::get_singleton()->get_ticks_usec() - recording_start_usec;
 	_append_varint(recording_data, now - recording_last_usec);
