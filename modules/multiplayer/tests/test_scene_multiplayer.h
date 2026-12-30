@@ -41,9 +41,108 @@
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
+#include "core/io/marshalls.h"
+
+#include "../multiplayer_spawner.h"
 #include "../scene_multiplayer.h"
 
 namespace TestSceneMultiplayer {
+
+class FakeServerPeer : public MultiplayerPeer {
+	GDSOFTCLASS(FakeServerPeer, MultiplayerPeer);
+
+	List<Vector<uint8_t>> queue;
+	Vector<uint8_t> current;
+
+public:
+	void deliver(const Vector<uint8_t> &p_packet) { queue.push_back(p_packet); }
+
+	int get_available_packet_count() const override { return queue.size(); }
+	Error get_packet(const uint8_t **r_buffer, int &r_buffer_size) override {
+		current = queue.front()->get();
+		queue.pop_front();
+		*r_buffer = current.ptr();
+		r_buffer_size = current.size();
+		return OK;
+	}
+	Error put_packet(const uint8_t *p_buffer, int p_buffer_size) override { return OK; }
+	int get_max_packet_size() const override { return 1 << 24; }
+	void set_target_peer(int p_peer_id) override {}
+	int get_packet_peer() const override { return 1; }
+	TransferMode get_packet_mode() const override { return TRANSFER_MODE_RELIABLE; }
+	int get_packet_channel() const override { return 0; }
+	void disconnect_peer(int p_peer, bool p_force = false) override {}
+	bool is_server() const override { return false; }
+	void poll() override {}
+	void close() override {}
+	int get_unique_id() const override { return 2; }
+	ConnectionStatus get_connection_status() const override { return CONNECTION_CONNECTED; }
+};
+
+static Node *_spawn_test_node(const Variant &p_data) {
+	return memnew(Node);
+}
+
+static Vector<uint8_t> _make_spawn_packet(uint32_t p_net_id, uint32_t p_sync_len) {
+	Vector<uint8_t> packet;
+	packet.resize_initialized(27);
+	uint8_t *w = packet.ptrw();
+	w[0] = SceneMultiplayer::NETWORK_COMMAND_SPAWN;
+	w[1] = MultiplayerSpawner::INVALID_ID;
+	encode_uint32(1, &w[2]); // Spawner cache ID.
+	encode_uint32(p_net_id, &w[6]);
+	encode_uint32(p_sync_len, &w[10]);
+	encode_uint32(1, &w[14]); // Name length.
+	w[18] = 'a';
+	encode_uint32(4, &w[19]); // Custom data size, followed by a nil Variant.
+	return packet;
+}
+
+TEST_CASE("[Multiplayer][SceneMultiplayer][SceneTree] Spawn packets with an overflowing synchronizer count are rejected") {
+	Node *root = memnew(Node);
+	root->set_name("Client");
+	SceneTree::get_singleton()->get_root()->add_child(root);
+	const NodePath root_path = root->get_path();
+	Ref<SceneMultiplayer> multiplayer;
+	multiplayer.instantiate();
+	Ref<FakeServerPeer> peer;
+	peer.instantiate();
+	multiplayer->set_multiplayer_peer(peer);
+	SceneTree::get_singleton()->set_multiplayer(multiplayer, root_path);
+
+	MultiplayerSpawner *spawner = memnew(MultiplayerSpawner);
+	spawner->set_name("Spawner");
+	spawner->set_spawn_function(callable_mp_static(&_spawn_test_node));
+	root->add_child(spawner);
+	spawner->set_spawn_path(NodePath(".."));
+	peer->emit_signal(SNAME("peer_connected"), 1);
+
+	const CharString path = String("Spawner").utf8();
+	Vector<uint8_t> simplify;
+	simplify.resize_initialized(38 + path.length() + 1);
+	simplify.write[0] = SceneMultiplayer::NETWORK_COMMAND_SIMPLIFY_PATH;
+	const CharString md5 = multiplayer->get_rpc_md5(spawner).utf8();
+	memcpy(simplify.ptrw() + 1, md5.get_data(), md5.length());
+	encode_uint32(1, simplify.ptrw() + 34);
+	memcpy(simplify.ptrw() + 38, path.get_data(), path.length());
+	peer->deliver(simplify);
+	multiplayer->poll();
+
+	ERR_PRINT_OFF;
+	peer->deliver(_make_spawn_packet(1, 0x40000000));
+	multiplayer->poll();
+	ERR_PRINT_ON;
+	CHECK(root->get_child_count() == 1);
+
+	peer->deliver(_make_spawn_packet(1, 0));
+	multiplayer->poll();
+	CHECK(root->get_child_count() == 2);
+
+	memdelete(root);
+	SceneTree::get_singleton()->set_multiplayer(Ref<MultiplayerAPI>(), root_path);
+	multiplayer->set_multiplayer_peer(Ref<MultiplayerPeer>());
+}
+
 TEST_CASE("[Multiplayer][SceneMultiplayer] Defaults") {
 	Ref<SceneMultiplayer> scene_multiplayer;
 	scene_multiplayer.instantiate();

@@ -40,8 +40,8 @@
 
 //#define DEBUG_TRANSLATION_PO
 
-#include "core/math/expression.h"
 #include "core/string/translation.h"
+#include "core/templates/local_vector.h"
 
 class TranslationPO : public Translation {
 	GDCLASS(TranslationPO, Translation);
@@ -56,21 +56,37 @@ class TranslationPO : public Translation {
 	int plural_forms = 0; ///< 0 means no "Plural-Forms" is given in the PO header file. The min for all languages is 1.
 	String plural_rule;
 
-	/// Cache temporary variables related to _get_plural_index() to make it faster
-	class EQNode : public RefCounted {
-	public:
-		String regex;
-		Ref<EQNode> left;
-		Ref<EQNode> right;
+	/// The plural rule comes from the translation file, so it is only ever parsed as a gettext plural expression.
+	struct PluralNode {
+		enum Op {
+			OP_NUMBER,
+			OP_N,
+			OP_NOT,
+			OP_MULTIPLY,
+			OP_DIVIDE,
+			OP_MODULO,
+			OP_ADD,
+			OP_SUBTRACT,
+			OP_LESS,
+			OP_LESS_EQUAL,
+			OP_GREATER,
+			OP_GREATER_EQUAL,
+			OP_EQUAL,
+			OP_NOT_EQUAL,
+			OP_AND,
+			OP_OR,
+			OP_CONDITIONAL,
+		};
+		Op op = OP_NUMBER;
+		uint32_t number = 0;
+		int args[3] = { -1, -1, -1 };
 	};
-	Ref<EQNode> equi_tests;
+	static constexpr int MAX_PLURAL_DEPTH = 64;
+	static constexpr uint32_t MAX_PLURAL_NODES = 1024;
 
-	int _find_unquoted(const String &p_src, char32_t p_chr) const;
-	int _eq_test(const Ref<EQNode> &p_node, const Variant &p_result) const;
+	LocalVector<PluralNode> plural_nodes;
+	int plural_root = -1; ///< -1 means there is no valid plural rule.
 
-	Vector<String> input_name;
-	mutable Ref<Expression> expr;
-	mutable Array input_val;
 	mutable StringName last_plural_key;
 	mutable StringName last_plural_context;
 	mutable int last_plural_n = -1; ///< Set it to an impossible value at the beginning.
@@ -80,7 +96,11 @@ class TranslationPO : public Translation {
 	/// "n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5" (Arabic)
 	/// "n >= 2" (French) // When evaluating the last, especially careful with this one.
 	/// "n != 1" (English)
-	void _cache_plural_tests(const String &p_plural_rule, Ref<EQNode> &p_node);
+	int _add_plural_node(PluralNode::Op p_op, int p_a = -1, int p_b = -1, int p_c = -1);
+	int _parse_plural_conditional(const char32_t *&r_src, int p_depth);
+	int _parse_plural_binary(const char32_t *&r_src, int p_min_precedence, int p_depth);
+	int _parse_plural_unary(const char32_t *&r_src, int p_depth);
+	bool _eval_plural(int p_node, uint64_t p_n, uint64_t &r_result) const;
 	int _get_plural_index(int p_n) const; ///< Get a number between [0;number of plural forms).
 
 	Vector<String> _get_message_list() const override; ///< @return All keys in translation_map.

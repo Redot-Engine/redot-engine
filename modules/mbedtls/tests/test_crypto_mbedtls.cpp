@@ -40,6 +40,10 @@
 
 #include "../crypto_mbedtls.h"
 
+#include "core/io/dtls_server.h"
+#include "core/io/udp_server.h"
+#include "core/os/os.h"
+
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
@@ -106,5 +110,39 @@ void crypto_key_save_public_only_test(const String &p_in_priv_path, const String
 	crypto_key->save(p_out_path, true);
 	bool is_equal = files_equal(p_in_pub_path, p_out_path);
 	CHECK(is_equal);
+}
+
+void dtls_oversized_datagram_test() {
+	Ref<Crypto> crypto = Ref<Crypto>(Crypto::create());
+	Ref<CryptoKey> key = crypto->generate_rsa(2048);
+	Ref<X509Certificate> cert = crypto->generate_self_signed_certificate(key, "CN=localhost", "20140101000000", "20340101000000");
+	Ref<DTLSServer> dtls_server = Ref<DTLSServer>(DTLSServer::create());
+	REQUIRE(dtls_server->setup(TLSOptions::server(key, cert)) == OK);
+
+	const IPAddress localhost("127.0.0.1");
+	Ref<UDPServer> udp_server;
+	udp_server.instantiate();
+	REQUIRE(udp_server->listen(0, localhost) == OK);
+	Ref<PacketPeerUDP> client;
+	client.instantiate();
+	REQUIRE(client->connect_to_host(localhost, udp_server->get_local_port()) == OK);
+
+	Vector<uint8_t> datagram;
+	datagram.resize_initialized(60000);
+	datagram.fill(0x41);
+	if (client->put_packet(datagram.ptr(), datagram.size()) != OK) {
+		MESSAGE("Skipped, the system can't send datagrams this big.");
+		return;
+	}
+	for (int i = 0; i < 100 && !udp_server->is_connection_available(); i++) {
+		udp_server->poll();
+		OS::get_singleton()->delay_usec(1000);
+	}
+	REQUIRE(udp_server->is_connection_available());
+
+	Ref<PacketPeerDTLS> peer = dtls_server->take_connection(udp_server->take_connection());
+	CHECK(peer->get_status() == PacketPeerDTLS::STATUS_HANDSHAKING);
+	peer->poll();
+	CHECK(peer->get_status() == PacketPeerDTLS::STATUS_HANDSHAKING);
 }
 } // namespace TestCryptoMbedTLS

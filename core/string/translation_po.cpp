@@ -132,85 +132,236 @@ Vector<String> TranslationPO::_get_message_list() const {
 }
 
 int TranslationPO::_get_plural_index(int p_n) const {
-	input_val.clear();
-	input_val.push_back(p_n);
-
-	return _eq_test(equi_tests, 0);
-}
-
-int TranslationPO::_eq_test(const Ref<EQNode> &p_node, const Variant &p_result) const {
-	if (p_node.is_valid()) {
-		Error err = expr->parse(p_node->regex, input_name);
-		ERR_FAIL_COND_V_MSG(err != OK, 0, vformat("Cannot parse expression \"%s\". Error: %s", p_node->regex, expr->get_error_text()));
-
-		Variant result = expr->execute(input_val);
-		ERR_FAIL_COND_V_MSG(expr->has_execute_failed(), 0, vformat("Cannot evaluate expression \"%s\".", p_node->regex));
-
-		if (bool(result)) {
-			return _eq_test(p_node->left, result);
-		} else {
-			return _eq_test(p_node->right, result);
-		}
-	} else {
-		return p_result;
+	if (plural_root < 0) {
+		return 0;
 	}
-}
-
-int TranslationPO::_find_unquoted(const String &p_src, char32_t p_chr) const {
-	const int len = p_src.length();
-	if (len == 0) {
+	uint64_t result = 0;
+	if (!_eval_plural(plural_root, p_n, result) || result >= INT32_MAX) {
 		return -1;
 	}
-
-	const char32_t *src = p_src.get_data();
-	bool in_quote = false;
-	for (int i = 0; i < len; i++) {
-		if (in_quote) {
-			if (src[i] == ')') {
-				in_quote = false;
-			}
-		} else {
-			if (src[i] == '(') {
-				in_quote = true;
-			} else if (src[i] == p_chr) {
-				return i;
-			}
-		}
-	}
-
-	return -1;
+	return int(result);
 }
 
-void TranslationPO::_cache_plural_tests(const String &p_plural_rule, Ref<EQNode> &p_node) {
-	String rule = p_plural_rule;
-	if (rule.begins_with("(") && rule.ends_with(")")) {
-		int bcount = 0;
-		for (int i = 1; i < rule.length() - 1 && bcount >= 0; i++) {
-			if (rule[i] == '(') {
-				bcount++;
-			} else if (rule[i] == ')') {
-				bcount--;
+static void _skip_plural_spaces(const char32_t *&r_src) {
+	while (is_whitespace(*r_src)) {
+		r_src++;
+	}
+}
+
+int TranslationPO::_add_plural_node(PluralNode::Op p_op, int p_a, int p_b, int p_c) {
+	if (plural_nodes.size() >= MAX_PLURAL_NODES) {
+		return -1;
+	}
+	PluralNode node;
+	node.op = p_op;
+	node.args[0] = p_a;
+	node.args[1] = p_b;
+	node.args[2] = p_c;
+	plural_nodes.push_back(node);
+	return plural_nodes.size() - 1;
+}
+
+int TranslationPO::_parse_plural_conditional(const char32_t *&r_src, int p_depth) {
+	if (p_depth > MAX_PLURAL_DEPTH) {
+		return -1;
+	}
+	const int condition = _parse_plural_binary(r_src, 1, p_depth);
+	if (condition < 0) {
+		return -1;
+	}
+	_skip_plural_spaces(r_src);
+	if (*r_src != '?') {
+		return condition;
+	}
+	r_src++;
+	const int if_true = _parse_plural_conditional(r_src, p_depth + 1);
+	if (if_true < 0) {
+		return -1;
+	}
+	_skip_plural_spaces(r_src);
+	if (*r_src != ':') {
+		return -1;
+	}
+	r_src++;
+	const int if_false = _parse_plural_conditional(r_src, p_depth + 1);
+	if (if_false < 0) {
+		return -1;
+	}
+	return _add_plural_node(PluralNode::OP_CONDITIONAL, condition, if_true, if_false);
+}
+
+int TranslationPO::_parse_plural_binary(const char32_t *&r_src, int p_min_precedence, int p_depth) {
+	struct BinaryOperator {
+		char32_t token[2];
+		int precedence;
+		PluralNode::Op op;
+	};
+	// Two character tokens come first, so "<=" is not read as "<".
+	static const BinaryOperator operators[] = {
+		{ { '|', '|' }, 1, PluralNode::OP_OR },
+		{ { '&', '&' }, 2, PluralNode::OP_AND },
+		{ { '=', '=' }, 3, PluralNode::OP_EQUAL },
+		{ { '!', '=' }, 3, PluralNode::OP_NOT_EQUAL },
+		{ { '<', '=' }, 4, PluralNode::OP_LESS_EQUAL },
+		{ { '>', '=' }, 4, PluralNode::OP_GREATER_EQUAL },
+		{ { '<', 0 }, 4, PluralNode::OP_LESS },
+		{ { '>', 0 }, 4, PluralNode::OP_GREATER },
+		{ { '+', 0 }, 5, PluralNode::OP_ADD },
+		{ { '-', 0 }, 5, PluralNode::OP_SUBTRACT },
+		{ { '*', 0 }, 6, PluralNode::OP_MULTIPLY },
+		{ { '/', 0 }, 6, PluralNode::OP_DIVIDE },
+		{ { '%', 0 }, 6, PluralNode::OP_MODULO },
+	};
+
+	int left = _parse_plural_unary(r_src, p_depth);
+	while (left >= 0) {
+		_skip_plural_spaces(r_src);
+		const BinaryOperator *found = nullptr;
+		for (const BinaryOperator &E : operators) {
+			if (r_src[0] == E.token[0] && (E.token[1] == 0 || r_src[1] == E.token[1])) {
+				found = &E;
+				break;
 			}
 		}
-		if (bcount == 0) {
-			rule = rule.substr(1, rule.length() - 2);
+		if (!found || found->precedence < p_min_precedence) {
+			break;
 		}
+		r_src += found->token[1] ? 2 : 1;
+		const int right = _parse_plural_binary(r_src, found->precedence + 1, p_depth);
+		if (right < 0) {
+			return -1;
+		}
+		left = _add_plural_node(found->op, left, right);
+	}
+	return left;
+}
+
+int TranslationPO::_parse_plural_unary(const char32_t *&r_src, int p_depth) {
+	if (p_depth > MAX_PLURAL_DEPTH) {
+		return -1;
+	}
+	_skip_plural_spaces(r_src);
+	if (*r_src == '!') {
+		r_src++;
+		const int operand = _parse_plural_unary(r_src, p_depth + 1);
+		return operand < 0 ? -1 : _add_plural_node(PluralNode::OP_NOT, operand);
+	}
+	if (*r_src == '(') {
+		r_src++;
+		const int inner = _parse_plural_conditional(r_src, p_depth + 1);
+		_skip_plural_spaces(r_src);
+		if (inner < 0 || *r_src != ')') {
+			return -1;
+		}
+		r_src++;
+		return inner;
+	}
+	if (*r_src == 'n') {
+		r_src++;
+		return _add_plural_node(PluralNode::OP_N);
+	}
+	if (!is_digit(*r_src)) {
+		return -1;
+	}
+	uint64_t number = 0;
+	while (is_digit(*r_src)) {
+		number = number * 10 + (*r_src - '0');
+		if (number > UINT32_MAX) {
+			return -1;
+		}
+		r_src++;
+	}
+	const int node = _add_plural_node(PluralNode::OP_NUMBER);
+	if (node >= 0) {
+		plural_nodes[node].number = uint32_t(number);
+	}
+	return node;
+}
+
+bool TranslationPO::_eval_plural(int p_node, uint64_t p_n, uint64_t &r_result) const {
+	const PluralNode &node = plural_nodes[p_node];
+	if (node.op == PluralNode::OP_NUMBER) {
+		r_result = node.number;
+		return true;
+	}
+	if (node.op == PluralNode::OP_N) {
+		r_result = p_n;
+		return true;
 	}
 
-	int first_ques_mark = _find_unquoted(rule, '?');
-	int first_colon = _find_unquoted(rule, ':');
-
-	if (first_ques_mark == -1) {
-		p_node->regex = rule.strip_edges();
-		return;
+	uint64_t a = 0;
+	if (!_eval_plural(node.args[0], p_n, a)) {
+		return false;
+	}
+	switch (node.op) {
+		case PluralNode::OP_NOT:
+			r_result = !a;
+			return true;
+		case PluralNode::OP_CONDITIONAL:
+			return _eval_plural(node.args[a ? 1 : 2], p_n, r_result);
+		case PluralNode::OP_AND:
+			if (!a) {
+				r_result = 0;
+				return true;
+			}
+			break;
+		case PluralNode::OP_OR:
+			if (a) {
+				r_result = 1;
+				return true;
+			}
+			break;
+		default:
+			break;
 	}
 
-	p_node->regex = rule.substr(0, first_ques_mark).strip_edges();
-
-	p_node->left.instantiate();
-	_cache_plural_tests(rule.substr(first_ques_mark + 1, first_colon - first_ques_mark - 1).strip_edges(), p_node->left);
-	p_node->right.instantiate();
-	_cache_plural_tests(rule.substr(first_colon + 1).strip_edges(), p_node->right);
+	uint64_t b = 0;
+	if (!_eval_plural(node.args[1], p_n, b)) {
+		return false;
+	}
+	switch (node.op) {
+		case PluralNode::OP_MULTIPLY:
+			r_result = a * b;
+			break;
+		case PluralNode::OP_DIVIDE:
+		case PluralNode::OP_MODULO:
+			if (b == 0) {
+				return false;
+			}
+			r_result = node.op == PluralNode::OP_DIVIDE ? a / b : a % b;
+			break;
+		case PluralNode::OP_ADD:
+			r_result = a + b;
+			break;
+		case PluralNode::OP_SUBTRACT:
+			r_result = a - b;
+			break;
+		case PluralNode::OP_LESS:
+			r_result = a < b;
+			break;
+		case PluralNode::OP_LESS_EQUAL:
+			r_result = a <= b;
+			break;
+		case PluralNode::OP_GREATER:
+			r_result = a > b;
+			break;
+		case PluralNode::OP_GREATER_EQUAL:
+			r_result = a >= b;
+			break;
+		case PluralNode::OP_EQUAL:
+			r_result = a == b;
+			break;
+		case PluralNode::OP_NOT_EQUAL:
+			r_result = a != b;
+			break;
+		case PluralNode::OP_AND:
+		case PluralNode::OP_OR:
+			r_result = b != 0;
+			break;
+		default:
+			return false;
+	}
+	return true;
 }
 
 void TranslationPO::set_plural_rule(const String &p_plural_rule) {
@@ -221,12 +372,15 @@ void TranslationPO::set_plural_rule(const String &p_plural_rule) {
 	int second_semi_col = p_plural_rule.rfind_char(';');
 	plural_rule = p_plural_rule.substr(expression_start, second_semi_col - expression_start).strip_edges();
 
-	// Setup the cache to make evaluating plural rule faster later on.
-	equi_tests.instantiate();
-	_cache_plural_tests(plural_rule, equi_tests);
-
-	expr.instantiate();
-	input_name.push_back("n");
+	plural_nodes.clear();
+	const char32_t *src = plural_rule.get_data();
+	plural_root = _parse_plural_conditional(src, 0);
+	_skip_plural_spaces(src);
+	if (plural_root < 0 || *src != 0) {
+		plural_nodes.clear();
+		plural_root = -1;
+		ERR_FAIL_MSG(vformat("Invalid plural rule \"%s\". The first plural form will always be used.", plural_rule));
+	}
 }
 
 void TranslationPO::add_message(const StringName &p_src_text, const StringName &p_xlated_text, const StringName &p_context) {

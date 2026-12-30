@@ -131,6 +131,54 @@ TEST_CASE("[TranslationPO] Plural messages") {
 	CHECK(vformat(translation->get_plural_message("There are %d apples", "", 2), 2) == "Il y a 2 pommes");
 }
 
+static int _plural_index(const String &p_rule, int p_n) {
+	Ref<TranslationPO> translation = memnew(TranslationPO);
+	translation->set_plural_rule("Plural-Forms: nplurals=6; plural=" + p_rule + ";");
+	translation->add_plural_message("key", { "0", "1", "2", "3", "4", "5" });
+	const String message = translation->get_plural_message("key", "", p_n);
+	return message.is_empty() ? -1 : message.to_int();
+}
+
+TEST_CASE("[TranslationPO] Plural rules") {
+	const String arabic = "n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 && n%100<=99 ? 4 : 5";
+	const String russian = "(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2)";
+	for (int n = 0; n < 250; n++) {
+		const int m = n % 100;
+		CHECK(_plural_index(arabic, n) == (n < 3 ? n : (m >= 3 && m <= 10 ? 3 : (m >= 11 ? 4 : 5))));
+		const bool few = n % 10 >= 2 && n % 10 <= 4 && (m < 10 || m >= 20);
+		CHECK(_plural_index(russian, n) == (n % 10 == 1 && m != 11 ? 0 : (few ? 1 : 2)));
+		CHECK(_plural_index("n != 1", n) == (n != 1 ? 1 : 0));
+	}
+	CHECK(_plural_index("0", 7) == 0);
+	CHECK(_plural_index("1+2*2", 0) == 5);
+	CHECK(_plural_index("9-4-2", 0) == 3);
+	CHECK(_plural_index("!n", 0) == 1);
+	CHECK(_plural_index("n && 6/n", 0) == 0);
+
+	ERR_PRINT_OFF;
+	CHECK(_plural_index("n%0", 1) == -1);
+	CHECK(_plural_index("n+100", 1) == -1);
+	CHECK(_plural_index("2147483647", 1) == -1);
+	ERR_PRINT_ON;
+}
+
+TEST_CASE("[TranslationPO] Plural rules can't run anything but gettext expressions") {
+	ERR_PRINT_OFF;
+	for (const String &rule : { String("absi(1)"), String("max(1, 2)"), String("bytes_to_var_with_objects(PackedByteArray([1]))"), String("[1][0]"), String("\"1\".to_int()"), String("self"), String("n.x"), String("1 1"), String("n ? 1"), String("(1"), String("99999999999"), String("") }) {
+		CHECK_MESSAGE(_plural_index(rule, 1) == 0, rule);
+	}
+	CHECK(_plural_index(String("(").repeat(100000) + "1" + String(")").repeat(100000), 1) == 0);
+	CHECK(_plural_index(String("!").repeat(100000) + "n", 1) == 0);
+	CHECK(_plural_index(String("n+").repeat(100000) + "1", 1) == 0);
+
+	Math::seed(1234);
+	const uint32_t expected = Math::rand();
+	Math::seed(1234);
+	CHECK(_plural_index("seed(99)", 1) == 0);
+	CHECK(Math::rand() == expected);
+	ERR_PRINT_ON;
+}
+
 #ifdef TOOLS_ENABLED
 TEST_CASE("[OptimizedTranslation] Generate from Translation and read messages") {
 	Ref<Translation> translation = memnew(Translation);
