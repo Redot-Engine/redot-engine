@@ -78,6 +78,10 @@ int PacketPeerMbedDTLS::bio_recv(void *ctx, unsigned char *buf, size_t len) {
 	if (err != OK) {
 		return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 	}
+	if (buffer_size == 0) {
+		// Returning 0 would mean end of connection, but anyone can send an empty datagram.
+		return MBEDTLS_ERR_SSL_WANT_READ;
+	}
 	memcpy(buf, buffer, buffer_size);
 	return buffer_size;
 }

@@ -94,4 +94,16 @@ TEST_CASE("[Crypto] CryptoKey save public_only") {
 	crypto_key_save_public_only_test(in_priv_path, in_pub_path, out_path);
 }
 
+void dtls_empty_datagram_test();
+
+TEST_CASE("[DTLSServer] Empty datagrams don't end the handshake or the connection") {
+	dtls_empty_datagram_test();
+}
+
+void dtls_server_restart_test();
+
+TEST_CASE("[DTLSServer] Can be set up again after being stopped") {
+	dtls_server_restart_test();
+}
+
 } // namespace TestCryptoMbedTLS
