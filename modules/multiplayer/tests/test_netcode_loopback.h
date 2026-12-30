@@ -61,6 +61,7 @@
 #include "scene/2d/physics/character_body_2d.h"
 #include "scene/2d/physics/collision_shape_2d.h"
 #include "scene/2d/physics/rigid_body_2d.h"
+#include "scene/2d/physics/static_body_2d.h"
 #include "scene/resources/2d/circle_shape_2d.h"
 #include "servers/physics_2d/physics_server_2d.h"
 #endif
