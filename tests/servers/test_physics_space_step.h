@@ -224,6 +224,17 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 		ps->free(c);
 	}
 
+	SUBCASE("Spaces stepped only with space_step report its delta") {
+		const RID a = make_body(Vector2(0, 0), Vector2(10, 0));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+		ps->space_step(space, 0.05, only_a);
+		CHECK(ps->body_get_direct_state(a)->get_step() == doctest::Approx(0.05));
+		ps->space_step(space, 0.02, only_a);
+		CHECK(ps->body_get_direct_state(a)->get_step() == doctest::Approx(0.02));
+		ps->free(a);
+	}
+
 	ps->free(shape);
 	ps->free(space);
 }
@@ -383,6 +394,17 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		ps->free(a);
 		ps->free(b);
 		ps->free(c);
+	}
+
+	SUBCASE("Spaces stepped only with space_step report its delta") {
+		const RID a = make_body(Vector3(0, 0, 0), Vector3(10, 0, 0));
+		TypedArray<RID> only_a;
+		only_a.push_back(a);
+		ps->space_step(space, 0.05, only_a);
+		CHECK(ps->body_get_direct_state(a)->get_step() == doctest::Approx(0.05));
+		ps->space_step(space, 0.02, only_a);
+		CHECK(ps->body_get_direct_state(a)->get_step() == doctest::Approx(0.02));
+		ps->free(a);
 	}
 
 	ps->free(shape);

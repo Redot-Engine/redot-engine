@@ -1397,7 +1397,9 @@ void GodotPhysicsServer2D::space_step(RID p_space, real_t p_delta, const TypedAr
 	flushing_queries = true;
 	space->call_queries();
 	flushing_queries = false;
-	space->set_last_step(regular_step);
+	if (!pending_queries.is_empty()) {
+		space->set_last_step(regular_step);
+	}
 
 	for (const RID &rid : pending_queries) {
 		GodotBody2D *body = body_owner.get_or_null(rid);
