@@ -3,7 +3,7 @@ using UnityEngine.Events;
 
 namespace UnityEngine.UI
 {
-	public partial class Graphic : Component
+	public partial class Graphic : ComponentBase
 	{
 		private Color _color = Color.white;
 		private bool _raycastTarget = true;
@@ -276,7 +276,7 @@ namespace UnityEngine.UI
 		public int layoutPriority => 0;
 	}
 
-	public partial class Selectable : Component
+	public partial class Selectable : ComponentBase
 	{
 		private bool _interactable = true;
 

@@ -77,10 +77,13 @@ def main():
         "static const SourceFile kFiles[] = {",
     ]
     for relative, contents in entries:
-        lines.append("\t{ %s, %s }," % (
-            _raw_string("UNITYPATH", relative),
-            _raw_string_chunks("UNITYSRC", contents),
-        ))
+        lines.append(
+            "\t{ %s, %s },"
+            % (
+                _raw_string("UNITYPATH", relative),
+                _raw_string_chunks("UNITYSRC", contents),
+            )
+        )
     lines.append("};")
     lines.append("static const int kFileCount = %d;" % len(entries))
     lines.append("")

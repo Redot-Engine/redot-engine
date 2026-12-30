@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using Unity.Collections;
 
 namespace UnityEngine
 {
@@ -144,6 +145,140 @@ namespace UnityEngine
 				}
 		}
 
+		public void SetPixels32(Color32[] colors, int miplevel = 0)
+		{
+			if (colors == null)
+			{
+				return;
+			}
+			EnsurePixelData();
+			int count = Math.Min(colors.Length, _pixelData!.Length);
+			for (int i = 0; i < count; i++)
+			{
+				_pixelData[i] = colors[i];
+			}
+		}
+
+		public void SetPixels32(int x, int y, int blockWidth, int blockHeight, Color32[] colors, int miplevel = 0)
+		{
+			if (colors == null)
+			{
+				return;
+			}
+			EnsurePixelData();
+			for (int j = 0; j < blockHeight; j++)
+			{
+				for (int i = 0; i < blockWidth; i++)
+				{
+					int idx = j * blockWidth + i;
+					if (idx >= colors.Length)
+					{
+						continue;
+					}
+					int px = x + i;
+					int py = y + j;
+					if (px >= 0 && px < _width && py >= 0 && py < _height)
+					{
+						_pixelData![py * _width + px] = colors[idx];
+					}
+				}
+			}
+		}
+
+		public Color32[] GetPixels32(int miplevel = 0)
+		{
+			Color[] pixels = GetPixels(miplevel);
+			Color32[] result = new Color32[pixels.Length];
+			for (int i = 0; i < pixels.Length; i++)
+			{
+				result[i] = pixels[i];
+			}
+			return result;
+		}
+
+		public void GetPixels32(Color32[] colors)
+		{
+			if (colors == null)
+			{
+				return;
+			}
+			Color32[] all = GetPixels32();
+			Array.Copy(all, colors, Math.Min(all.Length, colors.Length));
+		}
+
+		public void ReadPixels(Rect source, int destX, int destY)
+		{
+			ReadPixels(source, destX, destY, true);
+		}
+
+		public void ReadPixels(Rect source, int destX, int destY, bool recalculateMipMaps)
+		{
+			EnsurePixelData();
+			int sx = Mathf.RoundToInt(source.x);
+			int sy = Mathf.RoundToInt(source.y);
+			int sw = Mathf.Max(0, Mathf.RoundToInt(source.width));
+			int sh = Mathf.Max(0, Mathf.RoundToInt(source.height));
+
+			int sourceW = _width;
+			int sourceH = _height;
+			Color[]? sourcePixels = null;
+			RenderTexture? active = RenderTexture.active;
+			if (active?.godotTex != null)
+			{
+				try
+				{
+					Godot.Image? image = active.godotTex.GetImage();
+					if (image != null)
+					{
+						int iw = image.GetWidth();
+						int ih = image.GetHeight();
+						sourcePixels = new Color[iw * ih];
+						for (int y = 0; y < ih; y++)
+						{
+							for (int x = 0; x < iw; x++)
+							{
+								Godot.Color c = image.GetPixel(x, y);
+								sourcePixels[y * iw + x] = new Color(c.R, c.G, c.B, c.A);
+							}
+						}
+						sourceW = iw;
+						sourceH = ih;
+					}
+				}
+				catch
+				{
+					sourcePixels = null;
+				}
+			}
+			if (sourcePixels == null)
+			{
+				sourcePixels = _pixelData;
+			}
+			if (sourcePixels == null)
+			{
+				return;
+			}
+			for (int j = 0; j < sh; j++)
+			{
+				for (int i = 0; i < sw; i++)
+				{
+					int srcX = sx + i;
+					int srcY = sourceH - 1 - (sy + j);
+					int dstX = destX + i;
+					int dstY = destY + j;
+					if (srcX < 0 || srcX >= sourceW || srcY < 0 || srcY >= sourceH)
+					{
+						continue;
+					}
+					if (dstX < 0 || dstX >= _width || dstY < 0 || dstY >= _height)
+					{
+						continue;
+					}
+					_pixelData![dstY * _width + dstX] = sourcePixels[srcY * sourceW + srcX];
+				}
+			}
+		}
+
 		public void Apply(bool updateMipmaps = true, bool makeNoLongerReadable = false)
 		{
 			if (_pixelData == null) return;
@@ -195,6 +330,13 @@ namespace UnityEngine
 					return img.GetData();
 			}
 			return Array.Empty<byte>();
+		}
+
+		public NativeArray<T> GetRawTextureData<T>() where T : struct
+		{
+			int bytesPerElement = Math.Max(1, System.Runtime.InteropServices.Marshal.SizeOf<T>());
+			int elementCount = Math.Max(1, (_width * _height * 4) / bytesPerElement);
+			return new NativeArray<T>(elementCount, Allocator.Persistent);
 		}
 
 		public bool Resize(int width, int height, TextureFormat format = TextureFormat.RGBA32, bool hasMipMap = false)

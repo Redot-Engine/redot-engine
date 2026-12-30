@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine.InputSystem.Utilities;
 
 namespace UnityEngine.InputSystem
 {
@@ -80,7 +81,18 @@ namespace UnityEngine.InputSystem
 		F9 = 72,
 		F10 = 73,
 		F11 = 74,
-		F12 = 75
+		F12 = 75,
+		PageUp = 76,
+		PageDown = 77,
+		Home = 78,
+		End = 79,
+		Insert = 80,
+		CapsLock = 81,
+		NumLock = 82,
+		PrintScreen = 83,
+		ScrollLock = 84,
+		Pause = 85,
+		ContextMenu = 86
 	}
 
 	public enum InputActionType
@@ -253,6 +265,10 @@ namespace UnityEngine.InputSystem
 			this.name = name;
 		}
 
+		public IEnumerator<InputAction> GetEnumerator() => _actions.GetEnumerator();
+
+		public bool Contains(InputAction action) => _actions.Contains(action);
+
 		public InputAction AddAction(string name, InputActionType type = InputActionType.Button, string? binding = null)
 		{
 			InputAction action = new InputAction(name) { type = type };
@@ -298,9 +314,22 @@ namespace UnityEngine.InputSystem
 	public partial class InputActionAsset : ScriptableObject
 	{
 		private readonly List<InputActionMap> _actionMaps = new();
+		private readonly List<InputControlScheme> _controlSchemes = new();
+		private readonly List<InputBinding> _bindings = new();
 
 		public IReadOnlyList<InputActionMap> actionMaps => _actionMaps;
 		public bool enabled { get; private set; }
+		public InputBinding? bindingMask { get; set; }
+		public ReadOnlyArray<InputDevice>? devices { get; set; }
+		public ReadOnlyArray<InputControlScheme> controlSchemes => new ReadOnlyArray<InputControlScheme>(_controlSchemes.ToArray());
+		public IEnumerable<InputBinding> bindings => _bindings;
+
+		public static InputActionAsset FromJson(string json)
+		{
+			return new InputActionAsset();
+		}
+
+		public string ToJson() => "{}";
 
 		public InputActionMap AddActionMap(string name)
 		{
@@ -319,10 +348,29 @@ namespace UnityEngine.InputSystem
 					return action;
 				}
 			}
+			if (throwIfNotFound)
+			{
+				throw new ArgumentException("Action not found: " + name);
+			}
 			return null;
 		}
 
-		public InputActionMap? FindActionMap(string name)
+		public InputAction? FindAction(Guid id)
+		{
+			foreach (InputActionMap map in _actionMaps)
+			{
+				foreach (InputAction action in map.actions)
+				{
+					if (action.id == id)
+					{
+						return action;
+					}
+				}
+			}
+			return null;
+		}
+
+		public InputActionMap? FindActionMap(string name, bool throwIfNotFound = false)
 		{
 			foreach (InputActionMap map in _actionMaps)
 			{
@@ -331,7 +379,63 @@ namespace UnityEngine.InputSystem
 					return map;
 				}
 			}
+			if (throwIfNotFound)
+			{
+				throw new ArgumentException("Action map not found: " + name);
+			}
 			return null;
+		}
+
+		public InputActionMap? FindActionMap(Guid id)
+		{
+			foreach (InputActionMap map in _actionMaps)
+			{
+				if (map.name.GetHashCode() == id.GetHashCode())
+				{
+					return map;
+				}
+			}
+			return null;
+		}
+
+		public int FindControlSchemeIndex(string name)
+		{
+			for (int i = 0; i < _controlSchemes.Count; i++)
+			{
+				if (_controlSchemes[i].name == name)
+				{
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		public bool Contains(InputAction action)
+		{
+			foreach (InputActionMap map in _actionMaps)
+			{
+				if (map.Contains(action))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public int FindBinding(InputBinding bindingMask, out InputAction? action)
+		{
+			action = null;
+			return -1;
+		}
+
+		public IEnumerator<InputAction> GetEnumerator()
+		{
+			List<InputAction> result = new List<InputAction>();
+			foreach (InputActionMap map in _actionMaps)
+			{
+				result.AddRange(map.actions);
+			}
+			return result.GetEnumerator();
 		}
 
 		public void Enable()
@@ -373,14 +477,32 @@ namespace UnityEngine.InputSystem
 		public InputAction ToInputAction() => action ?? new InputAction();
 	}
 
-	public partial class PlayerInput : Component
+	public partial class PlayerInput : ComponentBase
 	{
 		public InputActionAsset? actions { get; set; }
 		public string defaultControlMapName { get; set; } = "";
+		public string defaultActionMap { get; set; } = "";
 		public bool inputEnabled { get; set; } = true;
+		public int playerIndex { get; set; } = 0;
+		public string currentControlScheme { get; set; } = "";
+		public ReadOnlyArray<InputDevice> devices => default;
+		public InputUser? user { get; set; }
+		public Camera? camera { get; set; }
+		public bool neverAutoSwitchControlSchemes { get; set; }
 		public void ActivateInput() { inputEnabled = true; }
 		public void DeactivateInput() { inputEnabled = false; }
-		public void SwitchCurrentControlScheme(params string[] controlSchemes) { }
+		public void SwitchCurrentControlScheme(params string[] controlSchemes)
+		{
+			if (controlSchemes != null && controlSchemes.Length > 0)
+			{
+				currentControlScheme = controlSchemes[0];
+			}
+		}
+		public void SwitchCurrentControlScheme(string controlScheme, InputDevice device)
+		{
+			currentControlScheme = controlScheme ?? "";
+		}
+		public T? GetDevice<T>() where T : InputControl => null;
 		public static event Action<PlayerInput>? onPlayerJoined;
 		public static event Action<PlayerInput>? onPlayerLeft;
 	}

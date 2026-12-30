@@ -100,6 +100,15 @@ namespace UnityEngine
 			_meshArrays[(int)Godot.Mesh.ArrayType.TexUV] = result;
 		}
 
+		public void SetUVs(int channel, global::TMPro.TMPUV0Array uvs)
+		{
+			if (uvs == null)
+			{
+				return;
+			}
+			SetUVs(channel, (Vector4[])uvs);
+		}
+
 		public Color[] colors
 		{
 			set
@@ -147,6 +156,72 @@ namespace UnityEngine
 			}
 			return _godotMesh!;
 		}
+
+		public void CopyFrom(Mesh other)
+		{
+			if (other == null)
+			{
+				return;
+			}
+			vertices = other.vertices;
+			normals = other.normals;
+			uv = other.uv;
+			triangles = other.triangles;
+			bounds = other.bounds;
+			_valid = false;
+		}
+
+		public void SetVertices(Vector3[] inVertices)
+		{
+			vertices = inVertices;
+			_valid = false;
+		}
+
+		public void SetVertices(System.Collections.Generic.List<Vector3> inVertices)
+		{
+			vertices = inVertices != null ? inVertices.ToArray() : System.Array.Empty<Vector3>();
+			_valid = false;
+		}
+
+		public void SetNormals(Vector3[] inNormals)
+		{
+			normals = inNormals;
+			_valid = false;
+		}
+
+		public void SetNormals(System.Collections.Generic.List<Vector3> inNormals)
+		{
+			normals = inNormals != null ? inNormals.ToArray() : System.Array.Empty<Vector3>();
+			_valid = false;
+		}
+
+		public void SetTriangles(int[] triangles, int submesh)
+		{
+			this.triangles = triangles;
+			_valid = false;
+		}
+
+		public void SetTriangles(System.Collections.Generic.List<int> triangles, int submesh)
+		{
+			this.triangles = triangles != null ? triangles.ToArray() : System.Array.Empty<int>();
+			_valid = false;
+		}
+
+		public void SetUVs(int channel, System.Collections.Generic.List<Vector2> uvs)
+		{
+			SetUVs(channel, uvs != null ? uvs.ToArray() : System.Array.Empty<Vector2>());
+			_valid = false;
+		}
+
+		public void SetUVs(int channel, System.Collections.Generic.List<Vector4> uvs)
+		{
+			SetUVs(channel, uvs != null ? uvs.ToArray() : System.Array.Empty<Vector4>());
+			_valid = false;
+		}
+
+		public void MarkDynamic() { }
+		public void UploadMeshData(bool markNoLongerReadable) { }
+		public void Optimize() { }
 
 		public void RecalculateNormals()
 		{

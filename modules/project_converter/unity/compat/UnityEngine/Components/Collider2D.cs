@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace UnityEngine
@@ -7,7 +8,7 @@ namespace UnityEngine
 	/// colliders with Godot collision shapes; scripts can inspect and tweak the
 	/// common Unity fields through this component.
 	/// </summary>
-	public class Collider2D : Component
+	public class Collider2D : ComponentBase
 	{
 		public bool isTrigger { get; set; } = false;
 		public bool usedByEffector { get; set; } = false;
@@ -94,6 +95,52 @@ namespace UnityEngine
 	{
 		public CompositeCollider2D.GeometryType geometryType { get; set; } = CompositeCollider2D.GeometryType.Outlines;
 		public CompositeCollider2D.GenerationType generationType { get; set; } = CompositeCollider2D.GenerationType.Synchronous;
+		private readonly List<Vector2[]> _paths = new List<Vector2[]>();
+
+		public int pathCount => _paths.Count;
+
+		public int pointCount
+		{
+			get
+			{
+				int total = 0;
+				foreach (Vector2[] path in _paths)
+				{
+					total += path?.Length ?? 0;
+				}
+				return total;
+			}
+		}
+
+		public int GetPath(int index, Vector2[] points)
+		{
+			if (index < 0 || index >= _paths.Count || points == null)
+			{
+				return 0;
+			}
+			Vector2[] path = _paths[index];
+			int count = Math.Min(points.Length, path.Length);
+			Array.Copy(path, points, count);
+			return path.Length;
+		}
+
+		public Vector2[] GetPath(int index)
+		{
+			return index >= 0 && index < _paths.Count ? _paths[index] : new Vector2[0];
+		}
+
+		public void SetPath(int index, Vector2[] points)
+		{
+			if (index < 0)
+			{
+				return;
+			}
+			while (_paths.Count <= index)
+			{
+				_paths.Add(new Vector2[0]);
+			}
+			_paths[index] = points ?? new Vector2[0];
+		}
 
 		public enum GeometryType
 		{

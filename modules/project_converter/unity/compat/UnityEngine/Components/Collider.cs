@@ -5,7 +5,7 @@
 	/// represents Unity colliders as Godot CollisionShape3D children; scripts can
 	/// still query and toggle the wrapper through GetComponent&lt;Collider&gt;().
 	/// </summary>
-	public class Collider : Component
+	public class Collider : ComponentBase
 	{
 		public bool isTrigger { get; set; } = false;
 

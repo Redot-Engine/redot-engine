@@ -5,7 +5,7 @@ namespace UnityEngine
 	/// <summary>
 	/// Renders a mesh using a material. Works in conjunction with MeshFilter.
 	/// </summary>
-	public class MeshRenderer : Component
+	public class MeshRenderer : ComponentBase
 	{
 		private Material? _sharedMaterial;
 		public MeshInstance3D godotMeshInstance3D = new();

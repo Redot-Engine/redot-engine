@@ -19,11 +19,10 @@ static const SourceFile kFiles[] = {
 {
 	/// <summary>
 	/// Behaviours are Components that can be enabled or disabled.
-	/// Base class for MonoBehaviour in Unity's hierarchy.
-	/// In this compatibility layer, Component already has enabled,
-	/// so Behaviour simply extends Component for API compatibility.
+	/// This is an interface so converted MonoBehaviours can derive from
+	/// Godot.Node while still being usable as Unity Behaviours.
 	/// </summary>
-	public class Behaviour : Component
+	public interface Behaviour : Component
 	{
 	}
 }
@@ -75,7 +74,7 @@ namespace UnityEngine
 })UNITYSRC" },
 	{ R"UNITYPATH(Canvas.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
 {
-	public partial class Canvas : Component
+	public partial class Canvas : ComponentBase
 	{
 		public RenderMode renderMode { get; set; } = RenderMode.ScreenSpaceOverlay;
 		public Camera? worldCamera { get; set; }
@@ -112,7 +111,7 @@ namespace UnityEngine
 		Tangent = 16
 	}
 
-	public partial class CanvasGroup : Component
+	public partial class CanvasGroup : ComponentBase
 	{
 		public float alpha { get; set; } = 1f;
 		public bool interactable { get; set; } = true;
@@ -120,7 +119,7 @@ namespace UnityEngine
 		public bool ignoreParentGroups { get; set; } = false;
 	}
 
-	public partial class CanvasRenderer : Component
+	public partial class CanvasRenderer : ComponentBase
 	{
 		public Color color { get; set; } = Color.white;
 		public int absoluteDepth { get; set; } = 0;
@@ -147,9 +146,38 @@ namespace UnityEngine
 	{ R"UNITYPATH(Component.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
 {
 	/// <summary>
+	/// Interface implemented by all Unity components. Converted MonoBehaviours
+	/// derive from Godot.Node and therefore cannot inherit the Component class
+	/// directly, so shared Unity APIs are exposed through this interface.
+	/// </summary>
+	public interface Component : IComponent
+	{
+		bool enabled { get; set; }
+		GameObject gameObject { get; }
+		Transform transform { get; }
+		Renderer? renderer { get; }
+		bool enabledInHierarchy { get; }
+		bool isActiveAndEnabled { get; }
+		string tag { get; set; }
+		string name { get; set; }
+		bool CompareTag(string tag);
+
+		T? GetComponent<T>() where T : class;
+		Component? GetComponent(System.Type type);
+		bool TryGetComponent<T>(out T component) where T : class;
+		T[] GetComponents<T>() where T : class;
+		T? GetComponentInChildren<T>() where T : class;
+		T? GetComponentInChildren<T>(bool includeInactive) where T : class;
+		T[] GetComponentsInChildren<T>() where T : class;
+		T[] GetComponentsInChildren<T>(bool includeInactive) where T : class;
+		T? GetComponentInParent<T>() where T : class;
+		T[] GetComponentsInParent<T>() where T : class;
+	}
+
+	/// <summary>
 	/// Base class for everything attached to a GameObject.
 	/// </summary>
-	public class Component : Object, IComponent
+	public class ComponentBase : Object, Behaviour
 	{
 		private bool _enabled = true;
 		private GameObject? _gameObject;
@@ -176,6 +204,8 @@ namespace UnityEngine
 
 		public bool enabledInHierarchy => _enabled && (_gameObject?.activeInHierarchy ?? false);
 
+		public bool isActiveAndEnabled => _enabled && (_gameObject?.activeInHierarchy ?? false);
+
 		public string tag
 		{
 			get => _gameObject?.tag ?? "Untagged";
@@ -198,28 +228,34 @@ namespace UnityEngine
 
 		public virtual void OnComponentDisable() {}
 
-		public T? GetComponent<T>() where T : class, IComponent, new()
+		public T? GetComponent<T>() where T : class
 			=> gameObject.GetComponent<T>();
 
-		public T[] GetComponents<T>() where T : class, IComponent, new()
+		public Component? GetComponent(System.Type type)
+			=> gameObject.GetComponent(type);
+
+		public bool TryGetComponent<T>(out T component) where T : class
+			=> gameObject.TryGetComponent(out component);
+
+		public T[] GetComponents<T>() where T : class
 			=> gameObject.GetComponents<T>();
 
-		public T? GetComponentInChildren<T>() where T : class, IComponent, new()
+		public T? GetComponentInChildren<T>() where T : class
 			=> gameObject.GetComponentInChildren<T>();
 
-		public T? GetComponentInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public T? GetComponentInChildren<T>(bool includeInactive) where T : class
 			=> gameObject.GetComponentInChildren<T>(includeInactive);
 
-		public T[] GetComponentsInChildren<T>() where T : class, IComponent, new()
+		public T[] GetComponentsInChildren<T>() where T : class
 			=> gameObject.GetComponentsInChildren<T>();
 
-		public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
 			=> gameObject.GetComponentsInChildren<T>(includeInactive);
 
-		public T? GetComponentInParent<T>() where T : class, IComponent, new()
+		public T? GetComponentInParent<T>() where T : class
 			=> gameObject.GetComponentInParent<T>();
 
-		public T[] GetComponentsInParent<T>() where T : class, IComponent, new()
+		public T[] GetComponentsInParent<T>() where T : class
 			=> gameObject.GetComponentsInParent<T>();
 	}
 }
@@ -393,6 +429,10 @@ namespace UnityEngine
 			set => godot.Name = value;
 		}
 
+		public override int GetInstanceID() => (int)godot.GetInstanceId();
+
+		public GameObject gameObject => this;
+
 		public Transform transform
 		{
 			get
@@ -446,6 +486,18 @@ namespace UnityEngine
 		public string tag { get; set; } = "Untagged";
 
 		public string scenePath => godot.GetPath().ToString();
+
+		public SceneManagement.Scene scene
+		{
+			get
+			{
+				if (godot.IsInsideTree())
+				{
+					return SceneManagement.SceneManager.GetActiveScene();
+				}
+				return new SceneManagement.Scene { isLoaded = false };
+			}
+		}
 
 		// ---- Constructors ----
 		public GameObject(string? name = null, Node? existingNode = null)
@@ -537,7 +589,8 @@ namespace UnityEngine
 
 		public Component? AddComponent(Type componentType)
 		{
-			if (componentType == null || !typeof(IComponent).IsAssignableFrom(componentType))
+			if (componentType == null || componentType.IsAbstract || componentType.IsInterface
+				|| !typeof(IComponent).IsAssignableFrom(componentType))
 			{
 				Debug.LogWarning($"GameObject.AddComponent: type '{componentType?.Name}' is not a component.");
 				return null;
@@ -566,7 +619,7 @@ namespace UnityEngine
 		}
 
 		// ---- Component API ----
-		public T AddComponent<T>() where T : class, IComponent, new()
+		public T AddComponent<T>() where T : class, IComponent
 		{
 			if (typeof(T) == typeof(MeshRenderer))
 			{
@@ -582,7 +635,12 @@ namespace UnityEngine
 				return (T)(IComponent)transform;
 			}
 
-			var c = new T();
+			if (typeof(T).IsAbstract || typeof(T).IsInterface)
+			{
+				Debug.LogWarning($"GameObject.AddComponent: cannot instantiate abstract type '{typeof(T).Name}'.");
+				return null!;
+			}
+			var c = (T)Activator.CreateInstance(typeof(T), true)!;
 			c.InternalSetGameObject(this);
 			if (c is Node componentNode && componentNode != godot)
 			{
@@ -605,20 +663,20 @@ namespace UnityEngine
 			return c;
 		}
 
-		private T CreateSpecial<T>(ref T? field) where T : class, IComponent, new()
+		private T CreateSpecial<T>(ref T? field) where T : class, IComponent
 		{
 			if (field != null)
 			{
 				Debug.LogWarning($"Component {typeof(T).Name} already added to {name}.");
 				return field;
 			}
-			field = new T();
+			field = (T)Activator.CreateInstance(typeof(T), true)!;
 			field.InternalSetGameObject(this);
 			field.Init();
 			return field;
 		}
 
-		public T? GetComponent<T>() where T : class, IComponent, new()
+		public T? GetComponent<T>() where T : class
 		{
 			if (typeof(T) == typeof(MeshRenderer))
 			{
@@ -643,13 +701,37 @@ namespace UnityEngine
 				return list[0] as T;
 			}
 
-			bool isWrapper = CompatTypes.IsCompatWrapper(typeof(T));
+			bool isInterface = typeof(T).IsInterface;
+			if (isInterface || !typeof(IComponent).IsAssignableFrom(typeof(T)))
+			{
+				// Interfaces (for example user-defined IDamageable) are matched
+				// against wrappers and attached script nodes rather than being
+				// created as components themselves.
+				foreach (KeyValuePair<Type, List<IComponent>> pair in _components)
+				{
+					foreach (IComponent component in pair.Value)
+					{
+						if (component is T interfaceMatch)
+						{
+							return interfaceMatch;
+						}
+					}
+				}
+			}
+
+			bool isWrapper = CompatTypes.IsCo)UNITYSRC"
+R"UNITYSRC(mpatWrapper(typeof(T));
 			foreach (Node child in godot.GetChildren())
 			{
 				if (child is T childComponent)
 				{
 					return childComponent;
 				}
+			}
+
+			if (isInterface || !typeof(IComponent).IsAssignableFrom(typeof(T)))
+			{
+				return null;
 			}
 
 			if (!CompatTypes.NodeSupportsWrapper(typeof(T), godot) && CompatTypes.IsCompatWrapper(typeof(T)))
@@ -662,18 +744,36 @@ namespace UnityEngine
 				// Built-in Unity component wrappers (Rigidbody, Camera,
 				// Collider, AudioSource, UI widgets, ...) are created lazily
 				// around this GameObject's node.
-				T? wrapper = new T();
-				wrapper.InternalSetGameObject(this);
-				wrapper.Init();
-				_components[typeof(T)] = new List<IComponent> { wrapper };
-				return wrapper;
+				object? created = Activator.CreateInstance(typeof(T));
+				if (created is T wrapper && wrapper is IComponent wrapperComponent)
+				{
+					wrapperComponent.InternalSetGameObject(this);
+					wrapperComponent.Init();
+					_components[typeof(T)] = new List<IComponent> { wrapperComponent };
+					return wrapper;
+				}
 			}
 
 			return null;
 		}
 
+		public Component? GetComponent(Type componentType)
+		{
+			return GetComponentByType(componentType) as Component;
+		}
+
+		public bool TryGetComponent<T>(out T component) where T : class
+		{
+			component = GetComponent<T>()!;
+			return component != null;
+		}
+
 		internal object? GetComponentByType(Type type)
 		{
+			if (type == null)
+			{
+				return null;
+			}
 			System.Reflection.MethodInfo? method = typeof(GameObject).GetMethod(nameof(GetComponent), Type.EmptyTypes);
 			if (method == null)
 			{
@@ -684,10 +784,9 @@ namespace UnityEngine
 
 		public bool CompareTag(string tag) => tag == this.tag || godot.IsInGroup(tag);
 
-		public T[] GetComponents<T>() where T : class, IComponent, new()
+		public T[] GetComponents<T>() where T : class
 		{
-			if (typeof()UNITYSRC"
-R"UNITYSRC(T) == typeof(MeshRenderer))
+			if (typeof(T) == typeof(MeshRenderer))
 			{
 				return _meshRenderer != null ? new T[] { (T)(IComponent)_meshRenderer } : Array.Empty<T>();
 			}
@@ -705,24 +804,45 @@ R"UNITYSRC(T) == typeof(MeshRenderer))
 			{
 				results.Add(direct);
 			}
-			if (_components.TryGetValue(typeof(T), out var list))
+			foreach (KeyValuePair<Type, List<IComponent>> pair in _components)
 			{
-				results.AddRange(list.Select(x => (T)x));
+				foreach (IComponent component in pair.Value)
+				{
+					if (component is T match)
+					{
+						results.Add(match);
+					}
+				}
+			}
+			foreach (Node child in godot.GetChildren())
+			{
+				if (child is T childComponent)
+				{
+					results.Add(childComponent);
+				}
+			}
+			if (results.Count == 0)
+			{
+				T? single = GetComponent<T>();
+				if (single != null)
+				{
+					results.Add(single);
+				}
 			}
 			return results.ToArray();
 		}
 
-		public T? GetComponentInChildren<T>() where T : class, IComponent, new()
+		public T? GetComponentInChildren<T>() where T : class
 		{
 			return GetComponentInChildrenInternal<T>(false, true);
 		}
 
-		public T? GetComponentInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public T? GetComponentInChildren<T>(bool includeInactive) where T : class
 		{
 			return GetComponentInChildrenInternal<T>(includeInactive, true);
 		}
 
-		private T? GetComponentInChildrenInternal<T>(bool includeInactive, bool includeSelf) where T : class, IComponent, new()
+		private T? GetComponentInChildrenInternal<T>(bool includeInactive, bool includeSelf) where T : class
 		{
 			if (includeSelf)
 			{
@@ -756,19 +876,19 @@ R"UNITYSRC(T) == typeof(MeshRenderer))
 			return null;
 		}
 
-		public T[] GetComponentsInChildren<T>() where T : class, IComponent, new()
+		public T[] GetComponentsInChildren<T>() where T : class
 		{
 			return GetComponentsInChildren<T>(true);
 		}
 
-		public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
 		{
 			var results = new List<T>();
 			CollectComponentsInChildren(includeInactive, results);
 			return results.ToArray();
 		}
 
-		private void CollectComponentsInChildren<T>(bool includeInactive, List<T> results) where T : class, IComponent, new()
+		private void CollectComponentsInChildren<T>(bool includeInactive, List<T> results) where T : class
 		{
 			var selfComponents = GetComponents<T>();
 			results.AddRange(selfComponents);
@@ -786,7 +906,7 @@ R"UNITYSRC(T) == typeof(MeshRenderer))
 			}
 		}
 
-		public T? GetComponentInParent<T>() where T : class, IComponent, new()
+		public T? GetComponentInParent<T>() where T : class
 		{
 			var result = GetComponent<T>();
 			if (result != null)
@@ -806,7 +926,7 @@ R"UNITYSRC(T) == typeof(MeshRenderer))
 			return null;
 		}
 
-		public T[] GetComponentsInParent<T>() where T : class, IComponent, new()
+		public T[] GetComponentsInParent<T>() where T : class
 		{
 			var results = new List<T>();
 			results.AddRange(GetComponents<T>());
@@ -1182,6 +1302,15 @@ namespace UnityEngine
 			_meshArrays[(int)Godot.Mesh.ArrayType.TexUV] = result;
 		}
 
+		public void SetUVs(int channel, global::TMPro.TMPUV0Array uvs)
+		{
+			if (uvs == null)
+			{
+				return;
+			}
+			SetUVs(channel, (Vector4[])uvs);
+		}
+
 		public Color[] colors
 		{
 			set
@@ -1229,6 +1358,72 @@ namespace UnityEngine
 			}
 			return _godotMesh!;
 		}
+
+		public void CopyFrom(Mesh other)
+		{
+			if (other == null)
+			{
+				return;
+			}
+			vertices = other.vertices;
+			normals = other.normals;
+			uv = other.uv;
+			triangles = other.triangles;
+			bounds = other.bounds;
+			_valid = false;
+		}
+
+		public void SetVertices(Vector3[] inVertices)
+		{
+			vertices = inVertices;
+			_valid = false;
+		}
+
+		public void SetVertices(System.Collections.Generic.List<Vector3> inVertices)
+		{
+			vertices = inVertices != null ? inVertices.ToArray() : System.Array.Empty<Vector3>();
+			_valid = false;
+		}
+
+		public void SetNormals(Vector3[] inNormals)
+		{
+			normals = inNormals;
+			_valid = false;
+		}
+
+		public void SetNormals(System.Collections.Generic.List<Vector3> inNormals)
+		{
+			normals = inNormals != null ? inNormals.ToArray() : System.Array.Empty<Vector3>();
+			_valid = false;
+		}
+
+		public void SetTriangles(int[] triangles, int submesh)
+		{
+			this.triangles = triangles;
+			_valid = false;
+		}
+
+		public void SetTriangles(System.Collections.Generic.List<int> triangles, int submesh)
+		{
+			this.triangles = triangles != null ? triangles.ToArray() : System.Array.Empty<int>();
+			_valid = false;
+		}
+
+		public void SetUVs(int channel, System.Collections.Generic.List<Vector2> uvs)
+		{
+			SetUVs(channel, uvs != null ? uvs.ToArray() : System.Array.Empty<Vector2>());
+			_valid = false;
+		}
+
+		public void SetUVs(int channel, System.Collections.Generic.List<Vector4> uvs)
+		{
+			SetUVs(channel, uvs != null ? uvs.ToArray() : System.Array.Empty<Vector4>());
+			_valid = false;
+		}
+
+		public void MarkDynamic() { }
+		public void UploadMeshData(bool markNoLongerReadable) { }
+		public void Optimize() { }
 
 		public void RecalculateNormals()
 		{
@@ -1296,7 +1491,7 @@ namespace UnityEngine
 	/// Converted scripts attach this component directly to the Godot node that
 	/// represents their GameObject, so the node itself is the transform owner.
 	/// </summary>
-	public partial class MonoBehaviour : Node, IComponent
+	public partial class MonoBehaviour : Node, Behaviour
 	{
 		// ---- IComponent ----
 		private bool _enabled = true;
@@ -1320,6 +1515,8 @@ namespace UnityEngine
 		public GameObject gameObject => _gameObject ??= GameObject.ForNode(this)!;
 
 		public Transform transform => gameObject.transform;
+
+		public Renderer? renderer => _gameObject?.GetComponent<Renderer>();
 
 		public string name
 		{
@@ -1520,6 +1717,10 @@ namespace UnityEngine
 
 		public bool enabledInHierarchy => enabled && (gameObject?.activeInHierarchy ?? false);
 
+		public bool isActiveAndEnabled => enabled && (gameObject?.activeInHierarchy ?? false);
+
+		public int GetInstanceID() => (int)GetInstanceId();
+
 		public string tag
 		{
 			get => gameObject.tag;
@@ -1564,12 +1765,12 @@ namespace UnityEngine
 		public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation) where T : class
 			=> UnityObjectOps.Instantiate(original, position, rotation);
 
-		public static T Instantiate<T>(T original, Vector3 position, Quaternion rotation, Transform? parent) where T : class
+		public static T Instantiate<T>(T original, Vector3 position, Quaterni)UNITYSRC"
+R"UNITYSRC(on rotation, Transform? parent) where T : class
 			=> UnityObjectOps.Instantiate(original, position, rotation, parent);
 
 		public static Object? Instantiate(Object original)
-			=> UnityObjectOps.Instantiate(original)UNITYSRC"
-R"UNITYSRC();
+			=> UnityObjectOps.Instantiate(original);
 
 		public static Object? Instantiate(Object original, Transform? parent)
 			=> UnityObjectOps.Instantiate(original, parent);
@@ -1588,36 +1789,58 @@ R"UNITYSRC();
 		public static Object? FindObjectOfType(Type type) => UnityObjectOps.FindObjectOfType(type, false);
 		public static Object? FindObjectOfType(Type type, bool includeInactive) => UnityObjectOps.FindObjectOfType(type, includeInactive);
 		public static T FindAnyObjectByType<T>() => UnityObjectOps.FindAnyObjectByType<T>();
+		public static T FindAnyObjectByType<T>(FindObjectsInactive inactive) => UnityObjectOps.FindAnyObjectByType<T>(inactive);
+		public static Object? FindAnyObjectByType(Type type) => UnityObjectOps.FindAnyObjectByType(type, FindObjectsInactive.Exclude);
+		public static Object? FindAnyObjectByType(Type type, FindObjectsInactive inactive) => UnityObjectOps.FindAnyObjectByType(type, inactive);
 		public static T FindFirstObjectByType<T>() => UnityObjectOps.FindFirstObjectByType<T>();
+		public static T FindFirstObjectByType<T>(FindObjectsInactive inactive) => UnityObjectOps.FindFirstObjectByType<T>(inactive);
+		public static Object? FindFirstObjectByType(Type type) => UnityObjectOps.FindFirstObjectByType(type, FindObjectsInactive.Exclude);
+		public static Object? FindFirstObjectByType(Type type, FindObjectsInactive inactive) => UnityObjectOps.FindFirstObjectByType(type, inactive);
 		public static T[] FindObjectsOfType<T>() => UnityObjectOps.FindObjectsOfType<T>(false);
 		public static T[] FindObjectsOfType<T>(bool includeInactive) => UnityObjectOps.FindObjectsOfType<T>(includeInactive);
 		public static Object[] FindObjectsOfType(Type type) => UnityObjectOps.FindObjectsOfType(type, false);
 		public static Object[] FindObjectsOfType(Type type, bool includeInactive) => UnityObjectOps.FindObjectsOfType(type, includeInactive);
+		public static T[] FindObjectsByType<T>() => UnityObjectOps.FindObjectsByType<T>();
 		public static T[] FindObjectsByType<T>(FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType<T>(sortMode);
 		public static T[] FindObjectsByType<T>(FindObjectsInactive inactive, FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType<T>(inactive, sortMode);
+		public static Object[] FindObjectsByType(Type type, FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType(type, sortMode);
+		public static Object[] FindObjectsByType(Type type, FindObjectsInactive inactive, FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType(type, inactive, sortMode);
 
-		public new T? GetComponent<T>() where T : class, IComponent, new()
+		public new T? GetComponent<T>() where T : class
 			=> gameObject?.GetComponent<T>();
 
-		public new T[] GetComponents<T>() where T : class, IComponent, new()
+		public Component? GetComponent(Type type)
+			=> gameObject?.GetComponent(type);
+
+		public new bool TryGetComponent<T>(out T component) where T : class
+		{
+			if (gameObject != null)
+			{
+				return gameObject.TryGetComponent(out component);
+			}
+			component = null!;
+			return false;
+		}
+
+		public new T[] GetComponents<T>() where T : class
 			=> gameObject?.GetComponents<T>() ?? Array.Empty<T>();
 
-		public new T? GetComponentInChildren<T>() where T : class, IComponent, new()
+		public new T? GetComponentInChildren<T>() where T : class
 			=> gameObject?.GetComponentInChildren<T>();
 
-		public new T? GetComponentInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public new T? GetComponentInChildren<T>(bool includeInactive) where T : class
 			=> gameObject?.GetComponentInChildren<T>(includeInactive);
 
-		public new T[] GetComponentsInChildren<T>() where T : class, IComponent, new()
+		public new T[] GetComponentsInChildren<T>() where T : class
 			=> gameObject?.GetComponentsInChildren<T>() ?? Array.Empty<T>();
 
-		public new T[] GetComponentsInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public new T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
 			=> gameObject?.GetComponentsInChildren<T>(includeInactive) ?? Array.Empty<T>();
 
-		public new T? GetComponentInParent<T>() where T : class, IComponent, new()
+		public new T? GetComponentInParent<T>() where T : class
 			=> gameObject?.GetComponentInParent<T>();
 
-		public new T[] GetComponentsInParent<T>() where T : class, IComponent, new()
+		public new T[] GetComponentsInParent<T>() where T : class
 			=> gameObject?.GetComponentsInParent<T>() ?? Array.Empty<T>();
 
 		public bool CompareTag(string tag) => tag == this.tag || IsInGroup(tag);
@@ -1875,24 +2098,35 @@ namespace UnityEngine
 	public class Object
 	{
 		public virtual string name { get; set; } = "";
+		public HideFlags hideFlags { get; set; } = HideFlags.None;
 
-		public static void Destroy(Object obj, float t = 0f)
+		public virtual int GetInstanceID() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+
+		public static void Destroy(object? obj, float t = 0f)
 		{
 			if (obj is GameObject go)
 				go.godot.QueueFree();
 			else if (obj is Component c)
 				c.gameObject?.godot?.QueueFree();
+			else if (obj is Node node)
+				node.QueueFree();
+			else if (obj is Godot.Resource resource)
+				resource.Dispose();
 		}
 
-		public static void DestroyImmediate(Object obj)
+		public static void DestroyImmediate(object? obj)
 		{
 			if (obj is GameObject go)
 				go.godot.Free();
 			else if (obj is Component c)
 				c.gameObject?.godot?.Free();
+			else if (obj is Node node)
+				node.Free();
+			else if (obj is Godot.Resource resource)
+				resource.Dispose();
 		}
 
-		public static void DontDestroyOnLoad(Object obj)
+		public static void DontDestroyOnLoad(object? obj)
 		{
 			// Not fully supported in Godot; no-op as closest equivalent
 		}
@@ -1941,9 +2175,21 @@ namespace UnityEngine
 
 		public static T FindAnyObjectByType<T>()
 			=> UnityObjectOps.FindAnyObjectByType<T>();
+		public static T FindAnyObjectByType<T>(FindObjectsInactive inactive)
+			=> UnityObjectOps.FindAnyObjectByType<T>(inactive);
+		public static Object? FindAnyObjectByType(Type type)
+			=> UnityObjectOps.FindAnyObjectByType(type, FindObjectsInactive.Exclude);
+		public static Object? FindAnyObjectByType(Type type, FindObjectsInactive inactive)
+			=> UnityObjectOps.FindAnyObjectByType(type, inactive);
 
 		public static T FindFirstObjectByType<T>()
 			=> UnityObjectOps.FindFirstObjectByType<T>();
+		public static T FindFirstObjectByType<T>(FindObjectsInactive inactive)
+			=> UnityObjectOps.FindFirstObjectByType<T>(inactive);
+		public static Object? FindFirstObjectByType(Type type)
+			=> UnityObjectOps.FindFirstObjectByType(type, FindObjectsInactive.Exclude);
+		public static Object? FindFirstObjectByType(Type type, FindObjectsInactive inactive)
+			=> UnityObjectOps.FindFirstObjectByType(type, inactive);
 
 		public static T[] FindObjectsOfType<T>()
 			=> UnityObjectOps.FindObjectsOfType<T>(false);
@@ -1957,11 +2203,16 @@ namespace UnityEngine
 		public static Object[] FindObjectsOfType(Type type, bool includeInactive)
 			=> UnityObjectOps.FindObjectsOfType(type, includeInactive);
 
+		public static T[] FindObjectsByType<T>()
+			=> UnityObjectOps.FindObjectsByType<T>();
 		public static T[] FindObjectsByType<T>(FindObjectsSortMode sortMode)
 			=> UnityObjectOps.FindObjectsByType<T>(sortMode);
-
 		public static T[] FindObjectsByType<T>(FindObjectsInactive inactive, FindObjectsSortMode sortMode)
 			=> UnityObjectOps.FindObjectsByType<T>(inactive, sortMode);
+		public static Object[] FindObjectsByType(Type type, FindObjectsSortMode sortMode)
+			=> UnityObjectOps.FindObjectsByType(type, sortMode);
+		public static Object[] FindObjectsByType(Type type, FindObjectsInactive inactive, FindObjectsSortMode sortMode)
+			=> UnityObjectOps.FindObjectsByType(type, inactive, sortMode);
 
 		public static bool operator ==(Object? a, Object? b)
 		{
@@ -2041,6 +2292,7 @@ namespace UnityEngine
 	public partial class ScriptableObject : Resource
 	{
 		public string name { get; set; } = "";
+		public HideFlags hideFlags { get; set; } = HideFlags.None;
 
 		public static T CreateInstance<T>() where T : ScriptableObject, new()
 		{
@@ -2072,7 +2324,7 @@ using Godot;
 
 namespace UnityEngine
 {
-	public class Transform : Component, IEnumerable<Transform>
+	public class Transform : ComponentBase, IEnumerable<Transform>
 	{
 		private Transform? _parent;
 
@@ -2251,7 +2503,45 @@ namespace UnityEngine
 			set => rotation = Quaternion.Euler(value);
 		}
 
+		public void SetPositionAndRotation(Vector3 position, Quaternion rotation)
+		{
+			this.position = position;
+			this.rotation = rotation;
+		}
+
+		public void SetLocalPositionAndRotation(Vector3 localPosition, Quaternion localRotation)
+		{
+			this.localPosition = localPosition;
+			this.localRotation = localRotation;
+		}
+
 		public Vector3 lossyScale => Node is Node3D n3d ? (Vector3)n3d.GlobalTransform.Basis.Scale : localScale;
+
+		public Matrix4x4 localToWorldMatrix => Matrix4x4.TRS(position, rotation, lossyScale);
+		public Matrix4x4 worldToLocalMatrix => localToWorldMatrix.inverse;
+
+		public int GetSiblingIndex() => Node.GetIndex();
+		public void SetSiblingIndex(int index)
+		{
+			Node? parent = Node.GetParent();
+			if (parent != null)
+			{
+				int clamped = Math.Clamp(index, 0, Math.Max(0, parent.GetChildCount() - 1));
+				parent.MoveChild(Node, clamped);
+			}
+		}
+		public void SetAsFirstSibling()
+		{
+			Node.GetParent()?.MoveChild(Node, 0);
+		}
+		public void SetAsLastSibling()
+		{
+			Node? parent = Node.GetParent();
+			if (parent != null)
+			{
+				parent.MoveChild(Node, Math.Max(0, parent.GetChildCount() - 1));
+			}
+		}
 
 		// ---- Direction Vectors ----
 		public Vector3 forward
@@ -2370,7 +2660,8 @@ namespace UnityEngine
 		}
 
 		// ---- Rotation helpers ----
-		public void Rotate(Vector3 eulerDegrees, Space relativeTo = Space.Self)
+		public void Rotate(Vector3 eulerDegr)UNITYSRC"
+R"UNITYSRC(ees, Space relativeTo = Space.Self)
 		{
 			if (relativeTo == Space.Self)
 			{
@@ -2413,8 +2704,7 @@ namespace UnityEngine
 			{
 				worldUp = Vector3.up;
 			}
-	)UNITYSRC"
-R"UNITYSRC(		if (Node is Node3D n3d)
+			if (Node is Node3D n3d)
 			{
 				n3d.LookAt(ToGodotPosition(worldPosition), ToGodotDirection(worldUp), true);
 			}
@@ -2467,6 +2757,10 @@ R"UNITYSRC(		if (Node is Node3D n3d)
 
 		public Vector3 InverseTransformDirection(Vector3 direction) => Quaternion.Inverse(rotation) * direction;
 		public Vector3 InverseTransformDirection(float x, float y, float z) => InverseTransformDirection(new Vector3(x, y, z));
+
+		public Vector3 InverseTransformVector(Vector3 vector) => Quaternion.Inverse(rotation) * vector;
+		public Vector3 InverseTransformVector(float x, float y, float z) => InverseTransformVector(new Vector3(x, y, z));
+		public Vector3 TransformVector(Vector3 vector) => rotation * vector;
 
 		// ---- IEnumerable ----
 		public IEnumerator<Transform> GetEnumerator()
@@ -2763,6 +3057,60 @@ namespace UnityEngine.Internal
 	{
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Attributes/ExtraAttributes.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	/// <summary>Prevents the inspector from reordering elements in a list or array.</summary>
+	[AttributeUsage(AttributeTargets.Field)]
+	public sealed class NonReorderableAttribute : Attribute
+	{
+	}
+
+	/// <summary>Overrides the display name of an enum value in the inspector.</summary>
+	[AttributeUsage(AttributeTargets.Field)]
+	public sealed class InspectorNameAttribute : Attribute
+	{
+		public string displayName { get; }
+
+		public InspectorNameAttribute(string displayName)
+		{
+			this.displayName = displayName;
+		}
+	}
+
+	/// <summary>Draws a field as a fixed-size array in the inspector.</summary>
+	[AttributeUsage(AttributeTargets.Field)]
+	public sealed class FixedBufferAttribute : Attribute
+	{
+		public Type elementType { get; }
+		public int length { get; }
+
+		public FixedBufferAttribute(Type elementType, int length)
+		{
+			this.elementType = elementType;
+			this.length = length;
+		}
+	}
+}
+
+namespace UnityEngine.Scripting
+{
+	/// <summary>Preserves a type or member from managed code stripping.</summary>
+	[AttributeUsage(AttributeTargets.All, Inherited = false)]
+	public sealed class PreserveAttribute : Attribute
+	{
+		public bool AllMembers { get; set; }
+		public bool Conditional { get; set; }
+	}
+
+	/// <summary>Marks code that is required by native code.</summary>
+	[AttributeUsage(AttributeTargets.All, Inherited = false)]
+	public sealed class AlwaysLinkAssemblyAttribute : Attribute
+	{
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Attributes/FormerlySerializedAsAttribute.cs)UNITYPATH", R"UNITYSRC(using System;
 
 namespace UnityEngine.Serialization
@@ -2835,6 +3183,22 @@ namespace UnityEngine
 	[AttributeUsage (AttributeTargets.Class)]
 	public class UseAsMonoBehaviour : Attribute {}
 })UNITYSRC" },
+	{ R"UNITYPATH(Attributes/PropertyAttribute.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Base class for attributes that customize how a serialized field is
+	/// displayed in the Unity inspector. Converted scripts keep these
+	/// attributes for reference even when Redot renders fields itself.
+	/// </summary>
+	[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, Inherited = true, AllowMultiple = true)]
+	public abstract class PropertyAttribute : Attribute
+	{
+		public int order { get; set; }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Attributes/RangeAttribute.cs)UNITYPATH", R"UNITYSRC(using System;
 
 namespace UnityEngine
@@ -2950,6 +3314,255 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Components/Animation.cs)UNITYPATH", R"UNITYSRC(using System.Collections.Generic;
+using System.Linq;
+using Godot;
+
+namespace UnityEngine
+{
+	public enum PlayMode
+	{
+		StopSameLayer = 0,
+		StopAll = 1,
+		Queue = 2
+	}
+
+	public enum AnimationBlendMode
+	{
+		Blend = 0,
+		Additive = 1
+	}
+
+	public enum AnimationPlayMode
+	{
+		StopSameLayer = 0,
+		StopAll = 1,
+		Queue = 2
+	}
+
+	public enum QueueMode
+	{
+		CompleteOthers = 0,
+		PlayNow = 2
+	}
+
+	public enum AnimationCullingType
+	{
+		AlwaysAnimate = 0,
+		BasedOnRenderers = 1,
+		BasedOnClipBounds = 2,
+		BasedOnUserBounds = 3
+	}
+
+	public class AnimationState
+	{
+		public string name { get; set; } = "";
+		public AnimationClip? clip { get; set; }
+		public float speed { get; set; } = 1f;
+		public float weight { get; set; } = 1f;
+		public float time { get; set; }
+		public float normalizedTime { get; set; }
+		public float length => clip?.length ?? 0f;
+		public bool enabled { get; set; } = true;
+		public WrapMode wrapMode { get; set; } = WrapMode.Loop;
+		public int layer { get; set; }
+		public AnimationBlendMode blendMode { get; set; } = AnimationBlendMode.Blend;
+
+		public void AddMixingTransform(Transform mix, bool recursive = true) { }
+		public void RemoveMixingTransform(Transform mix) { }
+	}
+
+	/// <summary>
+	/// Legacy animation component. Clips registered with AddClip are tracked by
+	/// name and, when a Godot AnimationPlayer exists on the node, playback is
+	/// forwarded to it as well.
+	/// </summary>
+	public class Animation : ComponentBase
+	{
+		private readonly Dictionary<string, AnimationClip> _clips = new Dictionary<string, AnimationClip>();
+		private readonly Dictionary<string, AnimationState> _states = new Dictionary<string, AnimationState>();
+		private string? _currentClip;
+		private bool _playing;
+		private float _speed = 1f;
+
+		public AnimationClip? clip
+		{
+			get => _currentClip != null && _clips.TryGetValue(_currentClip, out AnimationClip clip) ? clip : _clips.Values.FirstOrDefault();
+			set
+			{
+				if (value != null)
+				{
+					string name = string.IsNullOrEmpty(value.name) ? "clip" : value.name;
+					_clips[name] = value;
+					_currentClip = name;
+				}
+			}
+		}
+
+		public WrapMode wrapMode { get; set; } = WrapMode.Loop;
+		public bool playAutomatically { get; set; } = true;
+		public bool animatePhysics { get; set; }
+		public bool animateOnlyIfVisible { get; set; }
+		public AnimationCullingType cullingType { get; set; } = AnimationCullingType.AlwaysAnimate;
+		public Bounds localBounds { get; set; } = new Bounds(Vector3.zero, Vector3.one);
+		public bool isPlaying => _playing;
+
+		public AnimationState this[string name]
+		{
+			get
+			{
+				if (!_states.TryGetValue(name, out AnimationState state))
+				{
+					state = new AnimationState
+					{
+						name = name,
+						clip = _clips.TryGetValue(name, out AnimationClip clip) ? clip : null,
+						wrapMode = wrapMode
+					};
+					_states[name] = state;
+				}
+				return state;
+			}
+		}
+
+		private Godot.AnimationPlayer? GodotPlayer => gameObject?.godot is Node node ? node.GetNodeOrNull<Godot.AnimationPlayer>("AnimationPlayer") ?? (node as Godot.AnimationPlayer) : null;
+
+		public void AddClip(AnimationClip clip, string newName)
+		{
+			if (clip == null)
+			{
+				return;
+			}
+			_clips[newName] = clip;
+			_states.Remove(newName);
+		}
+
+		public void AddClip(AnimationClip clip, string newName, int firstFrame, int lastFrame, bool addLoopFrame)
+		{
+			AddClip(clip, newName);
+		}
+
+		public void RemoveClip(AnimationClip clip)
+		{
+			if (clip == null)
+			{
+				return;
+			}
+			foreach (string key in _clips.Where(pair => pair.Value == clip).Select(pair => pair.Key).ToArray())
+			{
+				_clips.Remove(key);
+				_states.Remove(key);
+			}
+		}
+
+		public void RemoveClip(string clipName)
+		{
+			_clips.Remove(clipName);
+			_states.Remove(clipName);
+		}
+
+		public AnimationClip? GetClip(string name)
+		{
+			return _clips.TryGetValue(name, out AnimationClip clip) ? clip : null;
+		}
+
+		public int GetClipCount() => _clips.Count;
+
+		public bool Play()
+		{
+			if (string.IsNullOrEmpty(_currentClip))
+			{
+				return Play(_clips.Keys.FirstOrDefault() ?? "");
+			}
+			return Play(_currentClip);
+		}
+
+		public bool Play(PlayMode mode) => Play();
+
+		public bool Play(string animation)
+		{
+			if (!_clips.ContainsKey(animation))
+			{
+				_states.TryGetValue(animation, out AnimationState? state);
+				if (state?.clip != null)
+				{
+					_clips[animation] = state.clip;
+				}
+				else
+				{
+					_playing = false;
+					return false;
+				}
+			}
+			_currentClip = animation;
+			_playing = true;
+			GodotPlayer?.Play(animation);
+			return true;
+		}
+
+		public bool Play(string animation, PlayMode mode) => Play(animation);
+
+		public void CrossFade(string animation, float fadeLength = 0.3f, PlayMode mode = PlayMode.StopSameLayer)
+		{
+			Play(animation);
+		}
+
+		public void CrossFadeQueued(string animation, float fadeLength = 0.3f, QueueMode queue = QueueMode.CompleteOthers, PlayMode mode = PlayMode.StopSameLayer)
+		{
+			Play(animation);
+		}
+
+		public void PlayQueued(string animation, QueueMode queue = QueueMode.CompleteOthers, PlayMode mode = PlayMode.StopSameLayer)
+		{
+			Play(animation);
+		}
+
+		public void Stop()
+		{
+			_playing = false;
+			GodotPlayer?.Stop();
+		}
+
+		public void Stop(string animation)
+		{
+			if (_currentClip == animation)
+			{
+				Stop();
+			}
+		}
+
+		public void Rewind()
+		{
+			GodotPlayer?.Seek(0.0, true);
+		}
+
+		public void Rewind(string animation)
+		{
+			if (_currentClip == animation)
+			{
+				Rewind();
+			}
+		}
+
+		public void Sample()
+		{
+		}
+
+		public bool IsPlaying(string animation) => _playing && _currentClip == animation;
+
+		public void Blend(string animation, float targetWeight, float fadeLength = 0.3f)
+		{
+			Play(animation);
+			if (_states.TryGetValue(animation, out AnimationState state))
+			{
+				state.weight = targetWeight;
+			}
+		}
+
+		public void SyncLayer(int layer) { }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Components/Animator.cs)UNITYPATH", R"UNITYSRC(using System.Collections.Generic;
 using Godot;
 
@@ -3052,6 +3665,7 @@ namespace UnityEngine
 	public class Avatar : Object
 	{
 		public bool isValid { get; set; } = true;
+		public bool isHuman { get; set; } = false;
 		public float humanScale { get; set; } = 1f;
 	}
 
@@ -3087,6 +3701,8 @@ namespace UnityEngine
 		public float defaultFloat = 0f;
 		public int defaultInt = 0;
 		public bool defaultBool = false;
+		public int nameHash => Animator.StringToHash(name);
+		public int defaultHash => nameHash;
 	}
 
 	public enum AnimatorControllerParameterType
@@ -3120,6 +3736,10 @@ namespace UnityEngine
 		RightHand = 18,
 		LeftToes = 19,
 		RightToes = 20,
+		LeftEye = 21,
+		RightEye = 22,
+		Jaw = 23,
+		UpperChest = 54,
 		LastBone = 55
 	}
 
@@ -3131,7 +3751,15 @@ namespace UnityEngine
 		RightHand = 3
 	}
 
-	public class Animator : Component
+	public enum AvatarIKHint
+	{
+		LeftKnee = 0,
+		RightKnee = 1,
+		LeftElbow = 2,
+		RightElbow = 3
+	}
+
+	public class Animator : ComponentBase
 	{
 		private readonly Dictionary<int, float> _floats = new Dictionary<int, float>();
 		private readonly Dictionary<int, int> _integers = new Dictionary<int, int>();
@@ -3192,15 +3820,15 @@ namespace UnityEngine
 			Play(stateNameHash.ToString(), layer, normalizedTime);
 		}
 
-		public void PlayInFixedTime(string stateName, int layer = -1, float fixedTime = float.NegativeInfinity)
+		public void PlayInFixedTime(string stateName, int layer)UNITYSRC"
+R"UNITYSRC( = -1, float fixedTime = float.NegativeInfinity)
 		{
 			GodotPlayer?.Play(stateName);
 		}
 
 		public void CrossFade(string stateName, float normalizedTransitionDuration, int layer = -1, float normalizedTimeOffset = float.NegativeInfinity, float normalizedTransitionTime = 0f)
 		{
-			GodotPlayer?.Play(state)UNITYSRC"
-R"UNITYSRC(Name);
+			GodotPlayer?.Play(stateName);
 		}
 
 		public void CrossFadeInFixedTime(string stateName, float fixedTransitionDuration, int layer = -1, float fixedTimeOffset = 0f, float normalizedTransitionTime = 0f)
@@ -3231,6 +3859,54 @@ R"UNITYSRC(Name);
 		public AnimatorClipInfo[] GetNextAnimatorClipInfo(int layerIndex) => new AnimatorClipInfo[0];
 		public void GetCurrentAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => clips.Clear();
 		public void GetNextAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => clips.Clear();
+		public int GetCurrentAnimatorClipInfoCount(int layerIndex) => 0;
+		public int GetNextAnimatorClipInfoCount(int layerIndex) => 0;
+
+		public AnimatorControllerParameter[] parameters
+		{
+			get => runtimeAnimatorController is AnimatorController controller && controller.parameters != null
+				? controller.parameters
+				: System.Array.Empty<AnimatorControllerParameter>();
+		}
+
+		public Transform? GetBoneTransform(HumanBodyBones humanBoneId)
+		{
+			if (humanBoneId == HumanBodyBones.LastBone)
+			{
+				return null;
+			}
+			string boneName = humanBoneId.ToString();
+			Transform? root = transform;
+			return FindBoneRecursive(root, boneName);
+		}
+
+		private static Transform? FindBoneRecursive(Transform? current, string boneName)
+		{
+			if (current == null)
+			{
+				return null;
+			}
+			if (string.Equals(current.name, boneName, System.StringComparison.OrdinalIgnoreCase))
+			{
+				return current;
+			}
+			int childCount = current.childCount;
+			for (int i = 0; i < childCount; i++)
+			{
+				Transform? child = current.GetChild(i);
+				Transform? found = FindBoneRecursive(child, boneName);
+				if (found != null)
+				{
+					return found;
+				}
+			}
+			return null;
+		}
+
+		public void SetIKHintPositionWeight(AvatarIKHint hint, float value) { }
+		public void SetIKHintPosition(AvatarIKHint hint, Vector3 hintPosition) { }
+		public void SetIKHintRotationWeight(AvatarIKHint hint, float value) { }
+		public void SetIKHintRotation(AvatarIKHint hint, Quaternion hintRotation) { }
 
 		public void SetLayerWeight(int layerIndex, float weight) { }
 		public float GetLayerWeight(int layerIndex) => 1f;
@@ -3249,7 +3925,7 @@ R"UNITYSRC(Name);
 
 namespace UnityEngine
 {
-	public class AudioListener : Behaviour
+	public class AudioListener : ComponentBase
 	{
 		public static bool pause { get; set; }
 		public static float volume { get; set; } = 1f;
@@ -3277,7 +3953,7 @@ namespace UnityEngine
 	/// Camera component wrapper. The Unity importer adds a Godot Camera3D child
 	/// to the GameObject node, so the wrapper forwards to that camera.
 	/// </summary>
-	public class Camera : Component
+	public class Camera : ComponentBase
 	{
 		private Camera3D? _camera;
 
@@ -3358,6 +4034,13 @@ namespace UnityEngine
 			return null;
 		}
 
+		public delegate void CameraCallback(Camera cam);
+		public static event CameraCallback? onPreRender;
+		public static event CameraCallback? onPostRender;
+
+		internal static void NotifyPreRender(Camera camera) => onPreRender?.Invoke(camera);
+		internal static void NotifyPostRender(Camera camera) => onPostRender?.Invoke(camera);
+
 		public static int allCamerasCount => 0;
 		public static Camera[] allCameras => System.Array.Empty<Camera>();
 
@@ -3427,6 +4110,7 @@ namespace UnityEngine
 		public int pixelHeight => (int)(GetViewport()?.GetVisibleRect().Size.Y ?? 0);
 		public float aspectRatio => pixelHeight > 0 ? (float)pixelWidth / pixelHeight : 1f;
 		public int targetDisplay { get; set; } = 0;
+		public RenderTexture? targetTexture { get; set; }
 
 		private Viewport? GetViewport()
 		{
@@ -3507,6 +4191,104 @@ namespace UnityEngine
 		{
 			return ScreenPointToRay(new Vector3(pos.x * pixelWidth, pos.y * pixelHeight, pos.z));
 		}
+
+		public void Render()
+		{
+			try
+			{
+				RenderingServer.ForceDraw();
+			}
+			catch
+			{
+				// Headless or no active renderer.
+			}
+		}
+
+		public void RenderWithShader(Shader? shader, string replacementTag) => Render();
+		public void ResetAspect() { }
+		public void ResetProjectionMatrix() { }
+		public void ResetWorldToCameraMatrix() { }
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Components/CharacterController.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// A simple kinematic character controller. Movement is applied directly to
+	/// the wrapped Godot node, with a downward raycast used to approximate the
+	/// grounded state.
+	/// </summary>
+	public class CharacterController : Collider
+	{
+		public float height { get; set; } = 2f;
+		public float radius { get; set; } = 0.5f;
+		public Vector3 center { get; set; }
+		public float slopeLimit { get; set; } = 45f;
+		public float stepOffset { get; set; } = 0.3f;
+		public float skinWidth { get; set; } = 0.08f;
+		public float minMoveDistance { get; set; } = 0.001f;
+		public bool detectCollisions { get; set; } = true;
+		public bool enableOverlapRecovery { get; set; } = true;
+
+		public Vector3 velocity { get; private set; }
+		public bool isGrounded { get; private set; }
+		public bool wasGrounded { get; private set; }
+		public CollisionFlags collisionFlags { get; private set; } = CollisionFlags.None;
+
+		public void Move(Vector3 motion)
+		{
+			float dt = Mathf.Max(Time.deltaTime, 0.00001f);
+			velocity = motion / dt;
+			wasGrounded = isGrounded;
+
+			Vector3 before = transform.position;
+			Vector3 target = before + motion;
+			transform.position = target;
+			UpdateGroundedState();
+		}
+
+		public bool SimpleMove(Vector3 speed)
+		{
+			float dt = Time.deltaTime;
+			Vector3 motion = speed * dt;
+			motion.y = -Time.deltaTime * 9.81f;
+			if (isGrounded && motion.y < 0f)
+			{
+				motion.y = 0f;
+			}
+			Move(motion);
+			return isGrounded;
+		}
+
+		private void UpdateGroundedState()
+		{
+			bool grounded = false;
+			Node? node = gameObject?.godot;
+			if (node is Godot.Node3D node3D && node.IsInsideTree())
+			{
+				Godot.World3D? world = node3D.GetWorld3D();
+				if (world != null)
+				{
+					Godot.Vector3 origin = Transform.ToGodotPosition(transform.position + center + Vector3.up * (height * 0.5f));
+					Godot.Vector3 destination = origin + new Godot.Vector3(0f, -(height * 0.5f + skinWidth + 0.1f), 0f);
+					Godot.PhysicsRayQueryParameters3D query = Godot.PhysicsRayQueryParameters3D.Create(origin, destination);
+					if (node is Godot.CollisionObject3D collisionObject)
+					{
+						query.Exclude = new Godot.Collections.Array<Godot.Rid> { collisionObject.GetRid() };
+					}
+					grounded = world.DirectSpaceState.IntersectRay(query).Count > 0;
+				}
+			}
+			if (!grounded)
+			{
+				// Without physics geometry a controller is considered grounded while
+				// standing still or moving along the ground plane.
+				grounded = velocity.y <= 0.01f;
+			}
+			isGrounded = grounded;
+		}
 	}
 }
 )UNITYSRC" },
@@ -3517,7 +4299,7 @@ namespace UnityEngine
 	/// represents Unity colliders as Godot CollisionShape3D children; scripts can
 	/// still query and toggle the wrapper through GetComponent&lt;Collider&gt;().
 	/// </summary>
-	public class Collider : Component
+	public class Collider : ComponentBase
 	{
 		public bool isTrigger { get; set; } = false;
 
@@ -3561,7 +4343,8 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
-	{ R"UNITYPATH(Components/Collider2D.cs)UNITYPATH", R"UNITYSRC(using System.Collections.Generic;
+	{ R"UNITYPATH(Components/Collider2D.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
 
 namespace UnityEngine
 {
@@ -3570,7 +4353,7 @@ namespace UnityEngine
 	/// colliders with Godot collision shapes; scripts can inspect and tweak the
 	/// common Unity fields through this component.
 	/// </summary>
-	public class Collider2D : Component
+	public class Collider2D : ComponentBase
 	{
 		public bool isTrigger { get; set; } = false;
 		public bool usedByEffector { get; set; } = false;
@@ -3657,6 +4440,52 @@ namespace UnityEngine
 	{
 		public CompositeCollider2D.GeometryType geometryType { get; set; } = CompositeCollider2D.GeometryType.Outlines;
 		public CompositeCollider2D.GenerationType generationType { get; set; } = CompositeCollider2D.GenerationType.Synchronous;
+		private readonly List<Vector2[]> _paths = new List<Vector2[]>();
+
+		public int pathCount => _paths.Count;
+
+		public int pointCount
+		{
+			get
+			{
+				int total = 0;
+				foreach (Vector2[] path in _paths)
+				{
+					total += path?.Length ?? 0;
+				}
+				return total;
+			}
+		}
+
+		public int GetPath(int index, Vector2[] points)
+		{
+			if (index < 0 || index >= _paths.Count || points == null)
+			{
+				return 0;
+			}
+			Vector2[] path = _paths[index];
+			int count = Math.Min(points.Length, path.Length);
+			Array.Copy(path, points, count);
+			return path.Length;
+		}
+
+		public Vector2[] GetPath(int index)
+		{
+			return index >= 0 && index < _paths.Count ? _paths[index] : new Vector2[0];
+		}
+
+		public void SetPath(int index, Vector2[] points)
+		{
+			if (index < 0)
+			{
+				return;
+			}
+			while (_paths.Count <= index)
+			{
+				_paths.Add(new Vector2[0]);
+			}
+			_paths[index] = points ?? new Vector2[0];
+		}
 
 		public enum GeometryType
 		{
@@ -3732,6 +4561,228 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Components/GeometryExtras.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Renders a line strip. Redot has no direct LineRenderer equivalent, so
+	/// this compatibility component keeps the authored points and exposes them
+	/// to scripts through the standard Unity API.
+	/// </summary>
+	public class LineRenderer : Renderer
+	{
+		private readonly List<Vector3> _positions = new List<Vector3>();
+
+		public bool useWorldSpace { get; set; } = true;
+		public bool loop { get; set; }
+		public int positionCount
+		{
+			get => _positions.Count;
+			set
+			{
+				while (_positions.Count < value)
+				{
+					_positions.Add(Vector3.zero);
+				}
+				while (_positions.Count > value && _positions.Count > 0)
+				{
+					_positions.RemoveAt(_positions.Count - 1);
+				}
+			}
+		}
+		public float widthMultiplier { get; set; } = 1f;
+		public float startWidth { get; set; } = 1f;
+		public float endWidth { get; set; } = 1f;
+		public float shadowBias { get; set; } = 0.5f;
+		public Color startColor { get; set; } = Color.white;
+		public Color endColor { get; set; } = Color.white;
+		public int numCornerVertices { get; set; }
+		public int numCapVertices { get; set; }
+		public bool generateLightingData { get; set; }
+		public int alignment { get; set; }
+		public int textureMode { get; set; }
+		public AnimationCurve? widthCurve { get; set; }
+		public Gradient? colorGradient { get; set; }
+
+		public void SetPosition(int index, Vector3 position)
+		{
+			while (_positions.Count <= index)
+			{
+				_positions.Add(Vector3.zero);
+			}
+			if (index >= 0)
+			{
+				_positions[index] = position;
+			}
+		}
+
+		public Vector3 GetPosition(int index)
+		{
+			return index >= 0 && index < _positions.Count ? _positions[index] : Vector3.zero;
+		}
+
+		public void SetPositions(Vector3[] positions)
+		{
+			_positions.Clear();
+			if (positions != null)
+			{
+				_positions.AddRange(positions);
+			}
+		}
+
+		public int GetPositions(Vector3[] positions)
+		{
+			int count = Math.Min(positions.Length, _positions.Count);
+			for (int i = 0; i < count; i++)
+			{
+				positions[i] = _positions[i];
+			}
+			return count;
+		}
+
+		public void Simplify(float tolerance) { }
+		public void BakeMesh(Mesh mesh, bool useTransform = false) { }
+	}
+
+	public class TrailRenderer : LineRenderer
+	{
+		public float time { get; set; } = 5f;
+		public float minVertexDistance { get; set; } = 0.1f;
+		public bool autodestruct { get; set; }
+		public bool emitting { get; set; } = true;
+		public int numCornerVerticesTrail { get; set; }
+		public void Clear() { positionCount = 0; }
+	}
+
+	public class LODGroup : ComponentBase
+	{
+		public struct LOD
+		{
+			public float screenRelativeTransitionHeight;
+			public Renderer[] renderers;
+			public bool fadeTransition;
+			public float fadeTransitionWidth;
+
+			public LOD(float screenRelativeTransitionHeight, Renderer[] renderers)
+			{
+				this.screenRelativeTransitionHeight = screenRelativeTransitionHeight;
+				this.renderers = renderers;
+				fadeTransition = false;
+				fadeTransitionWidth = 0f;
+			}
+		}
+
+		public enum FadeMode
+		{
+			Percentage = 0,
+			Pixel = 1
+		}
+
+		private LOD[] _lods = Array.Empty<LOD>();
+
+		public Vector3 localReferencePoint { get; set; }
+		public float size { get; set; } = 1f;
+		public FadeMode fadeMode { get; set; } = FadeMode.Percentage;
+		public bool animateCrossFading { get; set; }
+		public bool crossFadeAnimationAnimatePhysics { get; set; }
+		public bool enabled
+		{
+			get => _enabled;
+			set => _enabled = value;
+		}
+		private bool _enabled = true;
+
+		public void SetLODs(LOD[] lods)
+		{
+			_lods = lods ?? Array.Empty<LOD>();
+		}
+
+		public LOD[] GetLODs()
+		{
+			return _lods;
+		}
+
+		public void RecalculateBounds() { }
+		public bool ForceLOD(int index) => false;
+		public int GetCurrentLOD() => _lods.Length > 0 ? 0 : -1;
+	}
+
+	public class Joint : ComponentBase
+	{
+		public Rigidbody? connectedBody { get; set; }
+		public Vector3 anchor { get; set; }
+		public Vector3 connectedAnchor { get; set; }
+		public bool autoConfigureConnectedAnchor { get; set; } = true;
+		public bool enableCollision { get; set; }
+		public bool enablePreprocessing { get; set; } = true;
+		public float breakForce { get; set; } = float.PositiveInfinity;
+		public float breakTorque { get; set; } = float.PositiveInfinity;
+		public float massScale { get; set; } = 1f;
+		public float connectedMassScale { get; set; } = 1f;
+		public Vector3 currentForce { get; set; }
+		public Vector3 currentTorque { get; set; }
+	}
+
+	public class SpringJoint : Joint
+	{
+		public float spring { get; set; } = 10f;
+		public float damper { get; set; } = 0.5f;
+		public float minDistance { get; set; } = 0f;
+		public float maxDistance { get; set; } = 1f;
+		public float tolerance { get; set; } = 0.025f;
+	}
+
+	public class HingeJoint : Joint
+	{
+		public Vector3 axis { get; set; } = Vector3.right;
+		public Vector3 secondaryAxis { get; set; } = Vector3.up;
+		public bool useSpring { get; set; }
+		public float spring { get; set; }
+		public float damper { get; set; }
+		public float targetPosition { get; set; }
+		public bool useLimits { get; set; }
+		public float minLimit { get; set; }
+		public float maxLimit { get; set; }
+		public float useMotor { get; set; }
+	}
+
+	public class FixedJoint : Joint
+	{
+	}
+
+	public class CharacterJoint : Joint
+	{
+		public Vector3 axis { get; set; } = Vector3.right;
+		public Vector3 swingAxis { get; set; } = Vector3.up;
+		public float lowTwistLimit { get; set; }
+		public float highTwistLimit { get; set; }
+		public float swing1Limit { get; set; }
+		public float swing2Limit { get; set; }
+		public bool enableProjection { get; set; }
+	}
+
+	public class ConfigurableJoint : Joint
+	{
+		public Vector3 axis { get; set; } = Vector3.right;
+		public Vector3 secondaryAxis { get; set; } = Vector3.up;
+	}
+
+	public class ControllerColliderHit
+	{
+		public CharacterController controller { get; set; } = null!;
+		public Collider collider { get; set; } = null!;
+		public Rigidbody? rigidbody => collider?.attachedRigidbody;
+		public GameObject gameObject => collider?.gameObject!;
+		public Transform transform => collider?.transform!;
+		public Vector3 point { get; set; }
+		public Vector3 normal { get; set; }
+		public Vector3 moveDirection { get; set; }
+		public float moveLength { get; set; }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Components/Light.cs)UNITYPATH", R"UNITYSRC(using Godot;
 
 namespace UnityEngine
@@ -3771,7 +4822,7 @@ namespace UnityEngine
 		ForceVertex = 2
 	}
 
-	public class Light : Behaviour
+	public class Light : ComponentBase
 	{
 		private Color _color = Color.white;
 		private float _intensity = 1f;
@@ -3866,6 +4917,7 @@ namespace UnityEngine
 		public float shadowRadius { get; set; } = 1f;
 		public Vector2 areaSize { get; set; } = new Vector2(1f, 1f);
 		public Texture? cookie { get; set; }
+		public UnityEngine.Rendering.LightUnit lightUnit { get; set; } = UnityEngine.Rendering.LightUnit.Lumen;
 	}
 }
 )UNITYSRC" },
@@ -3874,6 +4926,10 @@ namespace UnityEngine
 {
 	public class MeshCollider : Collider
 	{
+		public bool convex { get; set; } = false;
+		public Mesh? sharedMesh { get; set; }
+		public PhysicMaterial? sharedMaterial { get; set; }
+		public PhysicMaterial? material { get => sharedMaterial; set => sharedMaterial = value; }
 	}
 })UNITYSRC" },
 	{ R"UNITYPATH(Components/MeshFilter.cs)UNITYPATH", R"UNITYSRC(using Godot;
@@ -3883,7 +4939,7 @@ namespace UnityEngine
 	/// <summary>
 	/// Holds a mesh reference for rendering. Attach to a GameObject alongside MeshRenderer.
 	/// </summary>
-	public class MeshFilter : Component
+	public class MeshFilter : ComponentBase
 	{
 		private Mesh? _sharedMesh;
 
@@ -3916,7 +4972,7 @@ namespace UnityEngine
 	/// <summary>
 	/// Renders a mesh using a material. Works in conjunction with MeshFilter.
 	/// </summary>
-	public class MeshRenderer : Component
+	public class MeshRenderer : ComponentBase
 	{
 		private Material? _sharedMaterial;
 		public MeshInstance3D godotMeshInstance3D = new();
@@ -3967,6 +5023,640 @@ namespace UnityEngine
 		public override void OnComponentEnable()  => godotMeshInstance3D.Visible = true;
 
 		public Bounds bounds => new Bounds(gameObject.transform.position, Vector3.one);
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Components/ParticleSystem.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using Godot;
+
+namespace UnityEngine
+{
+	public enum ParticleSystemSimulationSpace
+	{
+		Local = 0,
+		World = 1,
+		Custom = 2
+	}
+
+	public enum ParticleSystemScalingMode
+	{
+		Hierarchy = 0,
+		Local = 1,
+		Shape = 2
+	}
+
+	public enum ParticleSystemStopBehavior
+	{
+		StopEmittingAndClear = 0,
+		StopEmitting = 1
+	}
+
+	public enum ParticleSystemStopAction
+	{
+		None = 0,
+		Disable = 1,
+		Destroy = 2,
+		Callback = 3
+	}
+
+	public enum ParticleSystemCullingMode
+	{
+		Automatic = 0,
+		PauseAndCatchup = 1,
+		Pause = 2,
+		AlwaysSimulate = 3
+	}
+
+	public enum ParticleSystemCurveMode
+	{
+		Constant = 0,
+		Curve = 1,
+		TwoCurves = 2,
+		TwoConstants = 3
+	}
+
+	public enum ParticleSystemGradientMode
+	{
+		Color = 0,
+		Gradient = 1,
+		TwoColors = 2,
+		TwoGradients = 3,
+		RandomColor = 4
+	}
+
+	public enum ParticleSystemShapeType
+	{
+		Sphere = 0,
+		SphereShell = 1,
+		Hemisphere = 2,
+		HemisphereShell = 3,
+		Cone = 4,
+		ConeShell = 5,
+		ConeVolume = 6,
+		ConeVolumeShell = 7,
+		Circle = 8,
+		CircleEdge = 9,
+		SingleSidedEdge = 10,
+		Mesh = 11,
+		MeshRenderer = 12,
+		SkinnedMeshRenderer = 13,
+		Box = 14,
+		MeshEdge = 15,
+		BoxShell = 16,
+		BoxEdge = 17,
+		Donut = 18,
+		Rectangle = 19,
+		Sprite = 20,
+		SpriteRenderer = 21
+	}
+
+	public enum ParticleSystemRenderMode
+	{
+		Billboard = 0,
+		Stretch = 1,
+		HorizontalBillboard = 2,
+		VerticalBillboard = 3,
+		Mesh = 4,
+		None = 5
+	}
+
+	public enum ParticleSystemRenderSpace
+	{
+		View = 0,
+		World = 1,
+		Local = 2,
+		Facing = 3,
+		Velocity = 4
+	}
+
+	public enum ParticleSystemSortMode
+	{
+		None = 0,
+		Distance = 1,
+		OldestInFront = 2,
+		YoungestInFront = 3
+	}
+
+	public enum ParticleSystemCustomData
+	{
+		Custom1 = 0,
+		Custom2 = 1
+	}
+
+	public enum ParticleSystemEmitterVelocityMode
+	{
+		Transform = 0,
+		Rigidbody = 1,
+		Custom = 2
+	}
+
+	public enum ParticleSystemRingBufferMode
+	{
+		Disabled = 0,
+		PauseUntilReplaced = 1,
+		LoopUntilReplaced = 2
+	}
+
+	public class ParticleSystemRenderer : Renderer
+	{
+		public Vector3 pivot { get; set; }
+		public ParticleSystemRenderMode renderMode { get; set; } = ParticleSystemRenderMode.Billboard;
+		public ParticleSystemSortMode sortMode { get; set; } = ParticleSystemSortMode.None;
+		public ParticleSystemRenderSpace alignment { get; set; } = ParticleSystemRenderSpace.View;
+		public float sortingFudge { get; set; }
+		public float minParticleSize { get; set; }
+		public float maxParticleSize { get; set; }
+		public float lengthScale { get; set; } = 2f;
+		public float velocityScale { get; set; } = 0.1f;
+		public float cameraVelocityScale { get; set; } = 0f;
+		public float normalDirection { get; set; } = 1f;
+		public bool enableGPUInstancing { get; set; }
+		public Mesh? mesh { get; set; }
+		public Material? trailMaterial { get; set; }
+		public int sortingOrder { get; set; }
+		public string sortingLayerName { get; set; } = "Default";
+		public int maskInteraction { get; set; }
+		public bool allowOcclusionWhenDynamic { get; set; } = true;
+		public Vector3 localBoundsCenter { get; set; }
+		public Vector3 localBoundsSize { get; set; } = Vector3.one;
+	}
+
+	public class ParticleSystem : ComponentBase
+	{
+		public struct MinMaxCurve
+		{
+			public float constant;
+			public float constantMin;
+			public float constantMax;
+			public AnimationCurve? curve;
+			public AnimationCurve? curveMin;
+			public AnimationCurve? curveMax;
+			public float curveMultiplier;
+			public ParticleSystemCurveMode mode;
+
+			public MinMaxCurve(float constant)
+			{
+				this.constant = constant;
+				constantMin = constant;
+				constantMax = constant;
+				curve = null;
+				curveMin = null;
+				curveMax = null;
+				curveMultiplier = 1f;
+				mode = ParticleSystemCurveMode.Constant;
+			}
+
+			public MinMaxCurve(float min, float max)
+			{
+				constant = min;
+				constantMin = min;
+				constantMax = max;
+				curve = null;
+				curveMin = null;
+				curveMax = null;
+				curveMultiplier = 1f;
+				mode = ParticleSystemCurveMode.TwoConstants;
+			}
+
+			public static implicit operator MinMaxCurve(float value) => new MinMaxCurve(value);
+			public static implicit operator float(MinMaxCurve curve) => curve.mode == ParticleSystemCurveMode.TwoConstants ? curve.constantMax : curve.constant;
+
+			public float Evaluate(float time, float lerpFactor = 0.5f)
+			{
+				if (mode == ParticleSystemCurveMode.TwoConstants)
+				{
+					return constantMin + (constantMax - constantMin) * lerpFactor;
+				}
+				if (mode == ParticleSystemCurveMode.Curve && curve != null)
+				{
+					return curve.Evaluate(time) * curveMultiplier;
+				}
+				return constant;
+			}
+		}
+
+		public struct MinMaxGradient
+		{
+			public Color color;
+			public Color colorMin;
+			public Color colorMax;
+			public Gradient? gradient;
+			public ParticleSystemGradientMode mode;
+
+			public MinMaxGradient(Color color)
+			{
+				this.color = color;
+				colorMin = color;
+				colorMax = color;
+				gradient = null;
+				mode = ParticleSystemGradientMode.Color;
+			}
+
+			public MinMaxGradient(Color min, Color max)
+			{
+				color = min;
+				colorMin = min;
+				colorMax = max;
+				gradient = null;
+				mode = ParticleSystemGradientMode.TwoColors;
+			}
+
+			public MinMaxGradient(Gradient gradient)
+			{
+				color = Color.white;
+				colorMin = Color.white;
+				colorMax = Color.white;
+				this.gradient = gradient;
+				mode = ParticleSystemGradientMode.Gradient;
+			}
+
+			public static implicit operator MinMaxGradient(Color value) => new MinMaxGradient(value);
+			public static implicit operator MinMaxGradient(Gradient gradient) => new MinMaxGradient(gradient);
+			public static implicit operator Color(MinMaxGradient gradient) => gradient.color;
+
+			public Color Evaluate(float time, float lerpFactor = 0.5f)
+			{
+				if (mode == ParticleSystemGradientMode.TwoColors)
+				{
+					return new Color(
+							colorMin.r + (colorMax.r - colorMin.r) * lerpFactor,
+							colorMin.g + (colorMax.g - colorMin.g) * lerpFactor,
+							colorMin.b + (colorMax.b - colorMin.b) * lerpFactor,
+							colorMin.a + (colorMax.a - colorMin.a) * lerpFactor);
+				}
+				if (gradient != null)
+				{
+					return gradient.Evaluate(time);
+				}
+				return color;
+			}
+		}
+
+		public struct EmitParams
+		{
+			public Vector3 position { get; set; }
+			public Vector3 velocity { get; set; }
+			public float startLifetime { get; set; }
+			public float startSize { get; set; }
+			public Color32 startColor { get; set; }
+			public float rotation { get; set; }
+			public float angularVelocity { get; set; }
+			public Vector3 startSize3D { get; set; }
+			public Vector3 rotation3D { get; set; }
+			public Vector3 angularVelocity3D { get; set; }
+			public bool applyShapeToPosition { get; set; }
+			public Vector3 randomSeed { get; set; }
+		}
+
+		public struct Particle
+		{
+			public Vector3 position { get; set; }
+			public Vector3 velocity { get; set; }
+			public Vector3 animatedVelocity { get; set; }
+			public Vector3 totalVelocity { get; set; }
+			public float remainingLifetime { get; set; }
+			public float startLifetime { get; set; }
+			public Color32 startColor { get; set; }
+			public float rotation { get; set; }
+			public float angularVelocity { get; set; }
+			public float startSize { get; set; }
+			public Vector3 startSize3D { get; set; }
+			public uint randomSeed { get; set; }
+			public bool custom1 { get; set; }
+			public bool custom2 { get; set; }
+		}
+
+		public class MainModule
+		{
+			public float duration { get; set; } = 5f;
+			public bool loop { get; set; } = true;
+			public bool prewarm { get; set; }
+			public MinMaxCurve startDelay { get; set; } = new MinMaxCurve(0f);
+			public MinMaxCurve startLifetime { get; set; } = new MinMaxCurve(5f);
+			public MinMaxCurve startSpeed { get; set; } = new MinMaxCurve(5f);
+			public MinMaxCurve startSize { get; set; } = new MinMaxCurve(1f);
+			public bool startSize3D { get; set; }
+			public MinMaxCurve startSizeX { get; set; } = new MinMaxCurve(1f);
+			public MinMaxCurve startSizeY { get; set; } = new MinMaxCurve(1f);
+			public MinMaxCurve startSizeZ { get; set; } = new MinMaxCurve(1f);
+			public float startSizeXMultiplier {)UNITYSRC"
+R"UNITYSRC( get; set; } = 1f;
+			public float startSizeYMultiplier { get; set; } = 1f;
+			public float startSizeZMultiplier { get; set; } = 1f;
+			public MinMaxGradient startColor { get; set; } = new MinMaxGradient(Color.white);
+			public MinMaxCurve gravityModifier { get; set; } = new MinMaxCurve(0f);
+			public ParticleSystemSimulationSpace simulationSpace { get; set; } = ParticleSystemSimulationSpace.Local;
+			public Transform? customSimulationSpace { get; set; }
+			public float simulationSpeed { get; set; } = 1f;
+			public bool useUnscaledTime { get; set; }
+			public bool playOnAwake { get; set; } = true;
+			public int maxParticles { get; set; } = 1000;
+			public MinMaxCurve startRotation { get; set; } = new MinMaxCurve(0f);
+			public bool startRotation3D { get; set; }
+			public ParticleSystemScalingMode scalingMode { get; set; } = ParticleSystemScalingMode.Local;
+			public bool flipRotation { get; set; }
+			public ParticleSystemStopAction stopAction { get; set; } = ParticleSystemStopAction.None;
+			public ParticleSystemCullingMode cullingMode { get; set; } = ParticleSystemCullingMode.Automatic;
+			public ParticleSystemRingBufferMode ringBufferMode { get; set; } = ParticleSystemRingBufferMode.Disabled;
+			public int ringBufferLoopRange { get; set; }
+			public ParticleSystemEmitterVelocityMode emitterVelocityMode { get; set; } = ParticleSystemEmitterVelocityMode.Transform;
+		}
+
+		public class EmissionModule
+		{
+			public bool enabled { get; set; } = true;
+			public MinMaxCurve rateOverTime { get; set; } = new MinMaxCurve(10f);
+			public MinMaxCurve rateOverDistance { get; set; } = new MinMaxCurve(0f);
+			public float rateOverTimeMultiplier
+			{
+				get => (float)rateOverTime;
+				set => rateOverTime = new MinMaxCurve(value);
+			}
+			public float rateOverDistanceMultiplier
+			{
+				get => (float)rateOverDistance;
+				set => rateOverDistance = new MinMaxCurve(value);
+			}
+			public int burstCount { get; set; }
+			public void SetBurst(int index, Burst burst) { }
+			public void SetBursts(Burst[] bursts) { burstCount = bursts?.Length ?? 0; }
+			public int GetBursts(Burst[] bursts) => 0;
+			public void SetBursts(Burst[] bursts, int size) { burstCount = size; }
+			public void GetBursts(Burst[] bursts, int size) { }
+			public void AddBursts(Burst[] bursts) { }
+		}
+
+		public struct Burst
+		{
+			public float time { get; set; }
+			public MinMaxCurve count { get; set; }
+			public int cycleCount { get; set; }
+			public float repeatInterval { get; set; }
+			public float probability { get; set; }
+			public short minCount { get; set; }
+			public short maxCount { get; set; }
+		}
+
+		public class ShapeModule
+		{
+			public bool enabled { get; set; } = true;
+			public ParticleSystemShapeType shapeType { get; set; } = ParticleSystemShapeType.Sphere;
+			public float angle { get; set; } = 25f;
+			public float radius { get; set; } = 1f;
+			public float radiusThickness { get; set; } = 1f;
+			public Vector3 scale { get; set; } = Vector3.one;
+			public Vector3 position { get; set; }
+			public Vector3 rotation { get; set; }
+			public Vector3 box { get; set; } = Vector3.one;
+			public bool alignToDirection { get; set; }
+			public bool randomDirectionAmount { get; set; }
+			public float sphericalDirectionAmount { get; set; }
+			public float arc { get; set; } = 360f;
+			public float length { get; set; } = 5f;
+			public float donutRadius { get; set; } = 0.2f;
+			public Mesh? mesh { get; set; }
+			public MeshRenderer? meshRenderer { get; set; }
+			public SkinnedMeshRenderer? skinnedMeshRenderer { get; set; }
+			public Sprite? sprite { get; set; }
+			public SpriteRenderer? spriteRenderer { get; set; }
+			public bool useMeshColors { get; set; } = true;
+			public bool textureUVChannel { get; set; }
+			public int meshShapeType { get; set; }
+		}
+
+		public class ColorOverLifetimeModule { public bool enabled { get; set; } public MinMaxGradient color { get; set; } = new MinMaxGradient(Color.white); }
+		public class SizeOverLifetimeModule { public bool enabled { get; set; } public MinMaxCurve size { get; set; } = new MinMaxCurve(1f); public MinMaxCurve x { get; set; } = new MinMaxCurve(1f); public MinMaxCurve y { get; set; } = new MinMaxCurve(1f); public MinMaxCurve z { get; set; } = new MinMaxCurve(1f); public bool separateAxes { get; set; } }
+		public class RotationOverLifetimeModule { public bool enabled { get; set; } public MinMaxCurve z { get; set; } = new MinMaxCurve(0f); }
+		public class VelocityOverLifetimeModule { public bool enabled { get; set; } public MinMaxCurve x { get; set; } public MinMaxCurve y { get; set; } public MinMaxCurve z { get; set; } public MinMaxCurve speedModifier { get; set; } = new MinMaxCurve(1f); public ParticleSystemSimulationSpace space { get; set; } = ParticleSystemSimulationSpace.Local; public bool orbitalX { get; set; } public bool orbitalY { get; set; } public bool orbitalZ { get; set; } }
+		public class LimitVelocityOverLifetimeModule { public bool enabled { get; set; } public MinMaxCurve limit { get; set; } = new MinMaxCurve(1f); }
+		public class ForceOverLifetimeModule { public bool enabled { get; set; } public MinMaxCurve x { get; set; } public MinMaxCurve y { get; set; } public MinMaxCurve z { get; set; } public ParticleSystemSimulationSpace space { get; set; } }
+		public class InheritVelocityModule { public bool enabled { get; set; } public MinMaxCurve curve { get; set; } }
+		public class NoiseModule { public bool enabled { get; set; } public MinMaxCurve strength { get; set; } public float frequency { get; set; } = 0.5f; public float scrollSpeed { get; set; } public int octaveCount { get; set; } = 1; public int quality { get; set; } }
+		public class CollisionModule { public bool enabled { get; set; } public int type { get; set; } public int mode { get; set; } public float bounce { get; set; } public float dampen { get; set; } }
+		public class TriggerModule { public bool enabled { get; set; } }
+		public class SubEmittersModule { public int enabled { get; set; } public int subEmittersCount => 0; public void AddSubEmitter(ParticleSystem subEmitter, int type, int properties, bool emitProbability) { } }
+		public class TextureSheetAnimationModule { public bool enabled { get; set; } public int numTilesX { get; set; } = 1; public int numTilesY { get; set; } = 1; public int animation { get; set; } public int frameOverTimeMode { get; set; } public MinMaxCurve frameOverTime { get; set; } public MinMaxCurve startFrame { get; set; } public int cycleCount { get; set; } = 1; public int spriteCount { get; set; } public void SetSprite(int index, Sprite? sprite) { if (sprite != null && index >= spriteCount) { spriteCount = index + 1; } } }
+		public class LightsModule { public bool enabled { get; set; } public float ratio { get; set; } }
+		public class TrailModule { public bool enabled { get; set; } public float time { get; set; } = 0.5f; public float width { get; set; } = 1f; public MinMaxCurve widthCurve { get; set; } = new MinMaxCurve(1f); public float ratio { get; set; } = 1f; }
+		public class CustomDataModule { public bool enabled { get; set; } public void SetColor(ParticleSystemCustomData stream, Color color) { } public void SetVector(ParticleSystemCustomData stream, Vector3 vector) { } }
+		public class RotationBySpeedModule { public bool enabled { get; set; } }
+		public class SizeBySpeedModule { public bool enabled { get; set; } }
+		public class ColorBySpeedModule { public bool enabled { get; set; } }
+		public class ExternalForcesModule { public bool enabled { get; set; } }
+		public class LifetimeByEmitterSpeedModule { public bool enabled { get; set; } }
+
+		private readonly MainModule _main = new MainModule();
+		private readonly EmissionModule _emission = new EmissionModule();
+		private readonly ShapeModule _shape = new ShapeModule();
+		private readonly ColorOverLifetimeModule _colorOverLifetime = new ColorOverLifetimeModule();
+		private readonly SizeOverLifetimeModule _sizeOverLifetime = new SizeOverLifetimeModule();
+		private readonly RotationOverLifetimeModule _rot)UNITYSRC"
+R"UNITYSRC(ationOverLifetime = new RotationOverLifetimeModule();
+		private readonly VelocityOverLifetimeModule _velocityOverLifetime = new VelocityOverLifetimeModule();
+		private readonly LimitVelocityOverLifetimeModule _limitVelocityOverLifetime = new LimitVelocityOverLifetimeModule();
+		private readonly ForceOverLifetimeModule _forceOverLifetime = new ForceOverLifetimeModule();
+		private readonly InheritVelocityModule _inheritVelocity = new InheritVelocityModule();
+		private readonly NoiseModule _noise = new NoiseModule();
+		private readonly CollisionModule _collision = new CollisionModule();
+		private readonly TriggerModule _trigger = new TriggerModule();
+		private readonly SubEmittersModule _subEmitters = new SubEmittersModule();
+		private readonly TextureSheetAnimationModule _textureSheetAnimation = new TextureSheetAnimationModule();
+		private readonly LightsModule _lights = new LightsModule();
+		private readonly TrailModule _trails = new TrailModule();
+		private readonly CustomDataModule _customData = new CustomDataModule();
+		private readonly RotationBySpeedModule _rotationBySpeed = new RotationBySpeedModule();
+		private readonly SizeBySpeedModule _sizeBySpeed = new SizeBySpeedModule();
+		private readonly ColorBySpeedModule _colorBySpeed = new ColorBySpeedModule();
+		private readonly ExternalForcesModule _externalForces = new ExternalForcesModule();
+		private readonly LifetimeByEmitterSpeedModule _lifetimeByEmitterSpeed = new LifetimeByEmitterSpeedModule();
+		private readonly List<Particle> _particles = new List<Particle>();
+
+		private bool _isPlaying = true;
+		private bool _isEmitting = true;
+		private bool _isPaused;
+		private float _time;
+
+		public bool loop { get => _main.loop; set => _main.loop = value; }
+		public bool playOnAwake { get => _main.playOnAwake; set => _main.playOnAwake = value; }
+		public float duration { get => _main.duration; set => _main.duration = value; }
+		public MainModule main => _main;
+		public EmissionModule emission => _emission;
+		public ShapeModule shape => _shape;
+		public ColorOverLifetimeModule colorOverLifetime => _colorOverLifetime;
+		public SizeOverLifetimeModule sizeOverLifetime => _sizeOverLifetime;
+		public RotationOverLifetimeModule rotationOverLifetime => _rotationOverLifetime;
+		public VelocityOverLifetimeModule velocityOverLifetime => _velocityOverLifetime;
+		public LimitVelocityOverLifetimeModule limitVelocityOverLifetime => _limitVelocityOverLifetime;
+		public ForceOverLifetimeModule forceOverLifetime => _forceOverLifetime;
+		public InheritVelocityModule inheritVelocity => _inheritVelocity;
+		public NoiseModule noise => _noise;
+		public CollisionModule collision => _collision;
+		public TriggerModule trigger => _trigger;
+		public SubEmittersModule subEmitters => _subEmitters;
+		public TextureSheetAnimationModule textureSheetAnimation => _textureSheetAnimation;
+		public LightsModule lights => _lights;
+		public TrailModule trails => _trails;
+		public CustomDataModule customData => _customData;
+		public RotationBySpeedModule rotationBySpeed => _rotationBySpeed;
+		public SizeBySpeedModule sizeBySpeed => _sizeBySpeed;
+		public ColorBySpeedModule colorBySpeed => _colorBySpeed;
+		public ExternalForcesModule externalForces => _externalForces;
+		public LifetimeByEmitterSpeedModule lifetimeByEmitterSpeed => _lifetimeByEmitterSpeed;
+
+		private Godot.CpuParticles3D? _godotParticles;
+
+		public bool isPlaying => _isPlaying;
+		public bool isEmitting => _isEmitting;
+		public bool isStopped => !_isPlaying && !_isEmitting;
+		public bool isPaused => _isPaused;
+		public float time { get => _time; set => _time = value; }
+		public int particleCount => _particles.Count;
+		public uint randomSeed { get; set; }
+		public bool useAutoRandomSeed { get; set; } = true;
+		public bool isPlayingOrStopped => !_isPlaying;
+
+		private Godot.CpuParticles3D? EnsureGodotParticles()
+		{
+			if (_godotParticles != null)
+			{
+				return _godotParticles;
+			}
+			Node? host = gameObject?.godot;
+			if (host == null)
+			{
+				return null;
+			}
+			_godotParticles = new Godot.CpuParticles3D
+			{
+				Emitting = _isPlaying && _isEmitting,
+				OneShot = !_main.loop,
+				Lifetime = Math.Max(0.01, (float)_main.startLifetime),
+				Amount = Math.Min(4096, Math.Max(1, _main.maxParticles)),
+				LocalCoords = _main.simulationSpace == ParticleSystemSimulationSpace.Local
+			};
+			host.CallDeferred(Node.MethodName.AddChild, _godotParticles);
+			return _godotParticles;
+		}
+
+		private void SyncGodotParticles()
+		{
+			if (_godotParticles == null)
+			{
+				return;
+			}
+			_godotParticles.Emitting = _isPlaying && _isEmitting && !_isPaused;
+			_godotParticles.OneShot = !_main.loop;
+			_godotParticles.Lifetime = Math.Max(0.01, (float)_main.startLifetime);
+			_godotParticles.Amount = Math.Min(4096, Math.Max(1, _main.maxParticles));
+			_godotParticles.LocalCoords = _main.simulationSpace == ParticleSystemSimulationSpace.Local;
+		}
+
+		public void Play(bool withChildren = true)
+		{
+			_isPlaying = true;
+			_isEmitting = true;
+			_isPaused = false;
+			_time = 0f;
+			EnsureGodotParticles();
+			SyncGodotParticles();
+		}
+
+		public void Stop(bool withChildren = true, ParticleSystemStopBehavior stopBehavior = ParticleSystemStopBehavior.StopEmittingAndClear)
+		{
+			_isPlaying = false;
+			_isEmitting = false;
+			_isPaused = false;
+			if (stopBehavior == ParticleSystemStopBehavior.StopEmittingAndClear)
+			{
+				_particles.Clear();
+				_time = 0f;
+			}
+			SyncGodotParticles();
+		}
+
+		public void Pause(bool withChildren = true)
+		{
+			_isPaused = true;
+			SyncGodotParticles();
+		}
+
+		public void Clear(bool withChildren = true)
+		{
+			_particles.Clear();
+			_time = 0f;
+		}
+
+		public void Simulate(float t, bool withChildren = true, bool restart = true, bool fixedTimeStep = true)
+		{
+			if (restart)
+			{
+				_time = 0f;
+			}
+			_time += t;
+		}
+
+		public void Emit(int count)
+		{
+			for (int i = 0; i < count; i++)
+			{
+				_particles.Add(default);
+			}
+		}
+
+		public void Emit(EmitParams emitParams, int count)
+		{
+			for (int i = 0; i < count; i++)
+			{
+				Particle particle = default;
+				particle.position = emitParams.position;
+				particle.velocity = emitParams.velocity;
+				particle.startLifetime = emitParams.startLifetime;
+				particle.startSize = emitParams.startSize;
+				particle.startColor = emitParams.startColor;
+				_particles.Add(particle);
+			}
+		}
+
+		public int GetParticles(Particle[] particles) => GetParticles(particles, particles?.Length ?? 0);
+		public int GetParticles(Particle[] particles, int size)
+		{
+			if (particles == null)
+			{
+				return 0;
+			}
+			int count = Math.Min(size, Math.Min(particles.Length, _particles.Count));
+			for (int i = 0; i < count; i++)
+			{
+				particles[i] = _particles[i];
+			}
+			return count;
+		}
+		public int GetParticles(List<Particle> particles)
+		{
+			if (particles == null)
+			{
+				return 0;
+			}
+			particles.Clear();
+			particles.AddRange(_particles);
+			return _particles.Count;
+		}
+		public void SetParticles(Particle[] particles, int size)
+		{
+			_particles.Clear();
+			if (particles != null)
+			{
+				for (int i = 0; i < size && i < particles.Length; i++)
+				{
+					_particles.Add(particles[i]);
+				}
+			}
+		}
+		public void SetParticles(Particle[] particles) => SetParticles(particles, particles?.Length ?? 0);
+		public bool IsAlive(bool withChildren = true) => _isPlaying && (_particles.Count > 0 || _isEmitting);
+		public int GetCustomParticleData(List<Vector4> customData, ParticleSystemCustomData streamIndex) => 0;
+		public void SetCustomParticleData(List<Vector4> customData, ParticleSystemCustomData streamIndex) { }
 	}
 }
 )UNITYSRC" },
@@ -4102,10 +5792,105 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Components/ReflectionProbe.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public enum ReflectionProbeMode
+	{
+		Baked = 0,
+		Realtime = 1,
+		Custom = 2
+	}
+
+	public enum ReflectionProbeRefreshMode
+	{
+		OnAwake = 0,
+		EveryFrame = 1,
+		ViaScripting = 2
+	}
+
+	public enum ReflectionProbeTimeSlicingMode
+	{
+		AllFacesAtOnce = 0,
+		IndividualFaces = 1,
+		NoTimeSlicing = 2
+	}
+
+	public enum ReflectionProbeBlendInfo
+	{
+		None = 0
+	}
+
+	public class ReflectionProbe : ComponentBase
+	{
+		public Vector3 center { get; set; } = Vector3.zero;
+		public Vector3 size { get; set; } = Vector3.one;
+		public float intensity { get; set; } = 1f;
+		public float importance { get; set; } = 1f;
+		public float blendDistance { get; set; } = 1f;
+		public float nearClipPlane { get; set; } = 0.3f;
+		public float farClipPlane { get; set; } = 1000f;
+		public int resolution { get; set; } = 128;
+		public int cullingMask { get; set; } = -1;
+		public int importanceInt { get; set; } = 1;
+		public bool boxProjection { get; set; }
+		public bool hdr { get; set; } = true;
+		public Color backgroundColor { get; set; } = Color.black;
+		public ReflectionProbeMode mode { get; set; } = ReflectionProbeMode.Baked;
+		public ReflectionProbeRefreshMode refreshMode { get; set; } = ReflectionProbeRefreshMode.OnAwake;
+		public ReflectionProbeTimeSlicingMode timeSlicingMode { get; set; } = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
+		public int RenderProbe() => 0;
+		public void SetTexture(Texture? texture) { }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Components/Renderer.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
 {
-	public class Renderer : Component
+	public class Renderer : ComponentBase
 	{
+		private MaterialPropertyBlock? _propertyBlock;
+
+		public void GetPropertyBlock(MaterialPropertyBlock properties)
+		{
+			if (properties == null)
+			{
+				return;
+			}
+			properties.CopyFrom(_propertyBlock);
+		}
+
+		public void SetPropertyBlock(MaterialPropertyBlock properties)
+		{
+			if (_propertyBlock == null)
+			{
+				_propertyBlock = new MaterialPropertyBlock();
+			}
+			_propertyBlock.CopyFrom(properties);
+			Material? targetMaterial = material ?? sharedMaterial;
+			if (targetMaterial == null || properties == null)
+			{
+				return;
+			}
+			foreach (System.Collections.Generic.KeyValuePair<string, object?> pair in properties.Values)
+			{
+				if (pair.Value is Texture texture)
+				{
+					targetMaterial.SetTexture(pair.Key, texture);
+				}
+				else if (pair.Value is Color color)
+				{
+					targetMaterial.SetColor(pair.Key, color);
+				}
+				else if (pair.Value is float floatValue)
+				{
+					targetMaterial.SetFloat(pair.Key, floatValue);
+				}
+				else if (pair.Value is Vector4 vector)
+				{
+					targetMaterial.SetVector(pair.Key, vector);
+				}
+			}
+		}
+
 		public Material? material { get; set; }
 		public Material? sharedMaterial { get; set; }
 		public Material[]? materials { get; set; }
@@ -4117,6 +5902,27 @@ namespace UnityEngine
 		public UnityEngine.Rendering.LightProbeUsage lightProbeUsage { get; set; } = UnityEngine.Rendering.LightProbeUsage.BlendProbes;
 		public bool allowOcclusionWhenDynamic { get; set; } = true;
 		public Bounds bounds => new Bounds(gameObject.transform.position, Vector3.one);
+		public bool isVisible
+		{
+			get
+			{
+				Godot.Node? node = gameObject?.godot;
+				if (node == null || !node.IsInsideTree())
+				{
+					return false;
+				}
+				if (node is Godot.CanvasItem canvasItem && !canvasItem.IsVisibleInTree())
+				{
+					return false;
+				}
+				if (node is Godot.Node3D node3D && !node3D.IsVisibleInTree())
+				{
+					return false;
+				}
+				return true;
+			}
+		}
+		public bool isVisibleInHierarchy => isVisible;
 	}
 })UNITYSRC" },
 	{ R"UNITYPATH(Components/Rigidbody.cs)UNITYPATH", R"UNITYSRC(using Godot;
@@ -4127,7 +5933,7 @@ namespace UnityEngine
 	/// Physics body wrapper around the Godot <see cref="RigidBody3D"/> created
 	/// by the Unity importer for GameObjects with a Rigidbody component.
 	/// </summary>
-	public class Rigidbody : Component
+	public class Rigidbody : ComponentBase
 	{
 		private Vector3 _velocity = Vector3.zero;
 		private Vector3 _angularVelocity = Vector3.zero;
@@ -4251,6 +6057,8 @@ namespace UnityEngine
 		public RigidbodyConstraints constraints { get; set; } = RigidbodyConstraints.None;
 		public CollisionDetectionMode collisionDetectionMode { get; set; } = CollisionDetectionMode.Discrete;
 		public RigidbodyInterpolation interpolation { get; set; } = RigidbodyInterpolation.None;
+		public bool freezeRotation { get; set; }
+		public bool freezePosition { get; set; }
 		public Vector3 centerOfMass { get; set; } = Vector3.zero;
 		public Vector3 worldCenterOfMass => transform.position;
 		public bool detectCollisions { get; set; } = true;
@@ -4313,6 +6121,17 @@ namespace UnityEngine
 		public void AddForce(float x, float y, float z, ForceMode mode = ForceMode.Force)
 		{
 			AddForce(new Vector3(x, y, z), mode);
+		}
+
+		public void AddForceAtPosition(Vector3 force, Vector3 position, ForceMode mode = ForceMode.Force)
+		{
+			AddForce(force, mode);
+			AddTorque(Vector3.Cross(position - worldCenterOfMass, force), mode);
+		}
+
+		public void AddTorque(float x, float y, float z, ForceMode mode = ForceMode.Force)
+		{
+			AddTorque(new Vector3(x, y, z), mode);
 		}
 
 		public void AddTorque(Vector3 torque, ForceMode mode = ForceMode.Force)
@@ -4378,7 +6197,7 @@ namespace UnityEngine
 	/// and otherwise keeps a lightweight velocity-based simulation state so
 	/// scripts that use Rigidbody2D compile and run without throwing.
 	/// </summary>
-	public class Rigidbody2D : Component
+	public class Rigidbody2D : ComponentBase
 	{
 		private Vector2 _velocity = Vector2.zero;
 		private float _angularVelocity = 0f;
@@ -4577,6 +6396,90 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Components/SkinnedMeshRenderer.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Renders a skinned mesh. The compatibility layer stores the Unity skinning
+	/// state and mirrors the shared mesh/material onto the wrapped node's
+	/// MeshInstance3D when one exists.
+	/// </summary>
+	public class SkinnedMeshRenderer : Renderer
+	{
+		private Transform[] _bones = Array.Empty<Transform>();
+		private Transform? _rootBone;
+		private Mesh? _sharedMesh;
+		private readonly Dictionary<int, float> _blendShapeWeights = new Dictionary<int, float>();
+
+		public Transform[] bones
+		{
+			get => _bones;
+			set => _bones = value ?? Array.Empty<Transform>();
+		}
+
+		public Transform? rootBone
+		{
+			get => _rootBone;
+			set => _rootBone = value;
+		}
+
+		public Mesh? sharedMesh
+		{
+			get => _sharedMesh;
+			set => _sharedMesh = value;
+		}
+
+		public Mesh? mesh
+		{
+			get => _sharedMesh;
+			set => _sharedMesh = value;
+		}
+
+		public bool updateWhenOffscreen { get; set; }
+		public bool forceMatrixRecalculationPerRender { get; set; }
+		public bool skinnedMotionVectors { get; set; } = true;
+		public float quality { get; set; } = 1f;
+		public Bounds localBounds { get; set; } = new Bounds(Vector3.zero, Vector3.one);
+
+		public float GetBlendShapeWeight(int index)
+		{
+			return _blendShapeWeights.TryGetValue(index, out float weight) ? weight : 0f;
+		}
+
+		public void SetBlendShapeWeight(int index, float value)
+		{
+			_blendShapeWeights[index] = value;
+			if (gameObject?.godot is Godot.MeshInstance3D meshInstance && _sharedMesh != null)
+			{
+				Godot.Mesh godotMesh = _sharedMesh.GetGodotMesh();
+				if (godotMesh is Godot.ArrayMesh arrayMesh)
+				{
+					int blendShapeCount = arrayMesh.GetBlendShapeCount();
+					if (index >= 0 && index < blendShapeCount)
+					{
+						meshInstance.SetBlendShapeValue(index, value / 100f);
+					}
+				}
+			}
+		}
+
+		public void BakeMesh(Mesh mesh, bool useScale = false)
+		{
+			if (mesh != null && _sharedMesh != null)
+			{
+				mesh.CopyFrom(_sharedMesh);
+			}
+		}
+
+		public void BakeMesh(Mesh mesh, bool useScale, bool bakeAnimations)
+		{
+			BakeMesh(mesh, useScale);
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Components/SpriteRenderer.cs)UNITYPATH", R"UNITYSRC(using Godot;
 
 namespace UnityEngine
@@ -4748,6 +6651,379 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Components/Terrain.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+
+namespace UnityEngine
+{
+	public class TerrainLayer : Object
+	{
+		public Texture2D? diffuseTexture { get; set; }
+		public Texture2D? normalMapTexture { get; set; }
+		public Texture2D? maskMap { get; set; }
+		public Vector2 tileSize { get; set; } = new Vector2(10f, 10f);
+		public Vector2 tileOffset { get; set; }
+		public Color diffuseRemapMin { get; set; } = Color.white;
+		public Color diffuseRemapMax { get; set; } = Color.white;
+		public Color specularRemapMin { get; set; } = Color.white;
+		public Color specularRemapMax { get; set; } = Color.white;
+		public float smoothness { get; set; } = 0.5f;
+		public float metallic { get; set; }
+		public float normalScale { get; set; } = 1f;
+	}
+
+	public struct TreePrototype
+	{
+		public GameObject? prefab { get; set; }
+		public float bendFactor { get; set; }
+		public float navMeshLod { get; set; }
+		public int prototypeIndex { get; set; }
+	}
+
+	public struct TreeInstance
+	{
+		public Vector3 position { get; set; }
+		public float widthScale { get; set; }
+		public float heightScale { get; set; }
+		public Color color { get; set; }
+		public Color lightmapColor { get; set; }
+		public float rotation { get; set; }
+		public int prototypeIndex { get; set; }
+	}
+
+	public class DetailPrototype
+	{
+		public GameObject? prototype { get; set; }
+		public Texture2D? prototypeTexture { get; set; }
+		public float minWidth { get; set; } = 1f;
+		public float maxWidth { get; set; } = 2f;
+		public float minHeight { get; set; } = 1f;
+		public float maxHeight { get; set; } = 2f;
+		public float noiseSpread { get; set; } = 0.1f;
+		public Color healthyColor { get; set; } = Color.white;
+		public Color dryColor { get; set; } = Color.white;
+		public int renderMode { get; set; }
+		public bool usePrototypeMesh { get; set; }
+	}
+
+	public class TerrainData : Object
+	{
+		private Vector3 _size = new Vector3(1000f, 600f, 1000f);
+		private int _heightmapResolution = 513;
+		private int _alphamapResolution = 512;
+		private float[,]? _heights;
+		private float[,,]? _alphamaps;
+		private TerrainLayer[] _terrainLayers = Array.Empty<TerrainLayer>();
+		private TreePrototype[] _treePrototypes = Array.Empty<TreePrototype>();
+		private TreeInstance[] _treeInstances = Array.Empty<TreeInstance>();
+		private DetailPrototype[] _detailPrototypes = Array.Empty<DetailPrototype>();
+
+		public Vector3 size
+		{
+			get => _size;
+			set => _size = value;
+		}
+
+		public int heightmapResolution
+		{
+			get => _heightmapResolution;
+			set
+			{
+				_heightmapResolution = Mathf.Max(2, value);
+				_heights = null;
+			}
+		}
+
+		public int heightmapWidth => _heightmapResolution;
+		public int heightmapHeight => _heightmapResolution;
+
+		public int alphamapWidth => _alphamapResolution;
+		public int alphamapHeight => _alphamapResolution;
+		public int alphamapLayers => Mathf.Max(1, _terrainLayers.Length);
+
+		public TerrainLayer[] terrainLayers
+		{
+			get => _terrainLayers;
+			set => _terrainLayers = value ?? Array.Empty<TerrainLayer>();
+		}
+
+		public TreePrototype[] treePrototypes
+		{
+			get => _treePrototypes;
+			set => _treePrototypes = value ?? Array.Empty<TreePrototype>();
+		}
+
+		public TreeInstance[] treeInstances
+		{
+			get => _treeInstances;
+			set => _treeInstances = value ?? Array.Empty<TreeInstance>();
+		}
+
+		public DetailPrototype[] detailPrototypes
+		{
+			get => _detailPrototypes;
+			set => _detailPrototypes = value ?? Array.Empty<DetailPrototype>();
+		}
+
+		public int treeInstanceCount => _treeInstances.Length;
+		public int detailWidth => _alphamapResolution;
+		public int detailHeight => _alphamapResolution;
+
+		private float[,] EnsureHeights()
+		{
+			if (_heights == null || _heights.GetLength(0) != _heightmapResolution || _heights.GetLength(1) != _heightmapResolution)
+			{
+				_heights = new float[_heightmapResolution, _heightmapResolution];
+			}
+			return _heights;
+		}
+
+		private float[,,] EnsureAlphamaps()
+		{
+			int layers = Mathf.Max(1, _terrainLayers.Length);
+			if (_alphamaps == null || _alphamaps.GetLength(0) != _alphamapResolution || _alphamaps.GetLength(1) != _alphamapResolution || _alphamaps.GetLength(2) != layers)
+			{
+				_alphamaps = new float[_alphamapResolution, _alphamapResolution, layers];
+				for (int y = 0; y < _alphamapResolution; y++)
+				{
+					for (int x = 0; x < _alphamapResolution; x++)
+					{
+						_alphamaps[y, x, 0] = 1f;
+					}
+				}
+			}
+			return _alphamaps;
+		}
+
+		public float GetHeight(int x, int y)
+		{
+			float[,] heights = EnsureHeights();
+			x = Mathf.Clamp(x, 0, _heightmapResolution - 1);
+			y = Mathf.Clamp(y, 0, _heightmapResolution - 1);
+			return heights[y, x] * _size.y;
+		}
+
+		public float GetInterpolatedHeight(float x, float y)
+		{
+			float[,] heights = EnsureHeights();
+			x = Mathf.Clamp01(x) * (_heightmapResolution - 1);
+			y = Mathf.Clamp01(y) * (_heightmapResolution - 1);
+			int x0 = Mathf.FloorToInt(x);
+			int y0 = Mathf.FloorToInt(y);
+			int x1 = Mathf.Min(x0 + 1, _heightmapResolution - 1);
+			int y1 = Mathf.Min(y0 + 1, _heightmapResolution - 1);
+			float tx = x - x0;
+			float ty = y - y0;
+			float h00 = heights[y0, x0];
+			float h10 = heights[y0, x1];
+			float h01 = heights[y1, x0];
+			float h11 = heights[y1, x1];
+			float h0 = h00 + (h10 - h00) * tx;
+			float h1 = h01 + (h11 - h01) * tx;
+			return (h0 + (h1 - h0) * ty) * _size.y;
+		}
+
+		public Vector3 GetInterpolatedNormal(float x, float y)
+		{
+			float[,] heights = EnsureHeights();
+			x = Mathf.Clamp01(x);
+			y = Mathf.Clamp01(y);
+			int ix = Mathf.Clamp(Mathf.RoundToInt(x * (_heightmapResolution - 1)), 1, _heightmapResolution - 2);
+			int iy = Mathf.Clamp(Mathf.RoundToInt(y * (_heightmapResolution - 1)), 1, _heightmapResolution - 2);
+			float stepX = _size.x / Mathf.Max(1, _heightmapResolution - 1);
+			float stepZ = _size.z / Mathf.Max(1, _heightmapResolution - 1);
+			float dx = (heights[iy, ix + 1] - heights[iy, ix - 1]) * _size.y / (2f * stepX);
+			float dz = (heights[iy + 1, ix] - heights[iy - 1, ix]) * _size.y / (2f * stepZ);
+			return new Vector3(-dx, 1f, -dz).normalized;
+		}
+
+		public float[,] GetHeights(int xBase, int yBase, int width, int height)
+		{
+			float[,] source = EnsureHeights();
+			float[,] result = new float[height, width];
+			for (int y = 0; y < height; y++)
+			{
+				for (int x = 0; x < width; x++)
+				{
+					int sx = Mathf.Clamp(xBase + x, 0, _heightmapResolution - 1);
+					int sy = Mathf.Clamp(yBase + y, 0, _heightmapResolution - 1);
+					result[y, x] = source[sy, sx];
+				}
+			}
+			return result;
+		}
+
+		public void SetHeights(int xBase, int yBase, float[,] heights)
+		{
+			if (heights == null)
+			{
+				return;
+			}
+			float[,] destination = EnsureHeights();
+			int height = heights.GetLength(0);
+			int width = heights.GetLength(1);
+			for (int y = 0; y < height; y++)
+			{
+				for (int x = 0; x < width; x++)
+				{
+					int dx = xBase + x;
+					int dy = yBase + y;
+					if (dx >= 0 && dx < _heightmapResolution && dy >= 0 && dy < _heightmapResolution)
+					{
+						destination[dy, dx] = Mathf.Clamp01(heights[y, x]);
+					}
+				}
+			}
+		}
+
+		public float[,,] GetAlphamaps(int x, int y, int width, int height)
+		{
+			float[,,] source = EnsureAlphamaps();
+			int layers = source.GetLength(2);
+			float[,,] result = new float[height, width, layers];
+			for (int ly = 0; ly < height; ly++)
+			{
+				for (int lx = 0; lx < width; lx++)
+				{
+					for (int l = 0; l < layers; l++)
+					{
+						int sx = Mathf.Clamp(x + lx, 0, _alphamapResolution - 1);
+						int sy = Mathf.Clamp(y + ly, 0, _alphamapResolution - 1);
+						result[ly, lx, l] = source[sy, sx, l];
+					}
+				}
+			}
+			return result;
+		}
+
+		public void SetAlphamaps(int x, int y, float[,,] maps)
+		{
+			if (maps == null)
+			{
+				return;
+			}
+			float[,,] destination = EnsureAlphamaps();
+			int height = maps.GetLength(0);
+			int width = maps.GetLength(1);
+			int layers = Mathf.Min(maps.GetLength(2), destination.GetLength(2));
+			for (int ly = 0; ly < height; ly++)
+			{
+				for (int lx = 0; lx < width; lx++)
+				{
+					for (int l = 0; l < layers; l++)
+					{
+						int dx = x + )UNITYSRC"
+R"UNITYSRC(lx;
+						int dy = y + ly;
+						if (dx >= 0 && dx < _alphamapResolution && dy >= 0 && dy < _alphamapResolution)
+						{
+							destination[dy, dx, l] = maps[ly, lx, l];
+						}
+					}
+				}
+			}
+		}
+
+		public int[,] GetDetailLayer(int xBase, int yBase, int width, int height, int layer)
+		{
+			return new int[height, width];
+		}
+
+		public void SetDetailLayer(int xBase, int yBase, int layer, int[,] details) { }
+		public float GetSteepness(float x, float y) => 0f;
+		public Vector3 GetInterpolatedNormal(float x, float y, bool unused) => GetInterpolatedNormal(x, y);
+	}
+
+	public class TerrainCollider : Collider
+	{
+		public TerrainData? terrainData { get; set; }
+	}
+
+	public class Terrain : ComponentBase
+	{
+		private static readonly List<Terrain> _allTerrains = new List<Terrain>();
+
+		private TerrainData _terrainData = new TerrainData();
+
+		public TerrainData terrainData
+		{
+			get => _terrainData;
+			set => _terrainData = value ?? new TerrainData();
+		}
+
+		public static Terrain? activeTerrain => _allTerrains.Count > 0 ? _allTerrains[0] : null;
+		public static Terrain[] activeTerrains => _allTerrains.ToArray();
+
+		public float basemapDistance { get; set; } = 1000f;
+		public float heightmapPixelError { get; set; } = 5f;
+		public int heightmapMaximumLOD { get; set; }
+		public bool drawInstanced { get; set; }
+		public bool drawHeightmap { get; set; } = true;
+		public bool allowAutoConnect { get; set; } = true;
+		public float treeDistance { get; set; } = 5000f;
+		public float treeBillboardDistance { get; set; } = 250f;
+		public float treeCrossFadeLength { get; set; } = 50f;
+		public int treeMaximumFullLODCount { get; set; } = 50;
+		public float detailObjectDistance { get; set; } = 80f;
+		public float detailObjectDensity { get; set; } = 1f;
+		public float collectDetailPatches { get; set; }
+		public int preserveTreePrototypeLayers { get; set; }
+		public Terrain? leftNeighbor { get; set; }
+		public Terrain? rightNeighbor { get; set; }
+		public Terrain? topNeighbor { get; set; }
+		public Terrain? bottomNeighbor { get; set; }
+
+		public override void Init()
+		{
+			if (!_allTerrains.Contains(this))
+			{
+				_allTerrains.Add(this);
+			}
+		}
+
+		public void OnDestroy()
+		{
+			_allTerrains.Remove(this);
+		}
+
+		public float SampleHeight(Vector3 worldPosition)
+		{
+			Vector3 position = transform.position;
+			Vector3 size = terrainData.size;
+			float u = size.x > 0f ? (worldPosition.x - position.x) / size.x : 0f;
+			float v = size.z > 0f ? (worldPosition.z - position.z) / size.z : 0f;
+			return terrainData.GetInterpolatedHeight(u, v) + position.y;
+		}
+
+		public void SampleHeight(Vector3 worldPosition, out float height, out Vector3 normal)
+		{
+			height = SampleHeight(worldPosition);
+			Vector3 position = transform.position;
+			Vector3 size = terrainData.size;
+			float u = size.x > 0f ? (worldPosition.x - position.x) / size.x : 0f;
+			float v = size.z > 0f ? (worldPosition.z - position.z) / size.z : 0f;
+			normal = terrainData.GetInterpolatedNormal(u, v);
+		}
+
+		public Vector3 GetPosition()
+		{
+			return transform.position;
+		}
+
+		public static GameObject CreateTerrainGameObject(TerrainData assignTerrain)
+		{
+			GameObject gameObject = new GameObject("Terrain");
+			Terrain terrain = gameObject.AddComponent<Terrain>();
+			terrain.terrainData = assignTerrain ?? new TerrainData();
+			TerrainCollider collider = gameObject.AddComponent<TerrainCollider>();
+			collider.terrainData = terrain.terrainData;
+			return gameObject;
+		}
+
+		public void Flush() { }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Components/TextMesh.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
 {
 	public enum TextAlignment
@@ -4761,7 +7037,7 @@ namespace UnityEngine
 	/// Legacy 3D text mesh component. Provides the common API surface and keeps
 	/// its state so converted scripts can create and configure it safely.
 	/// </summary>
-	public class TextMesh : Component
+	public class TextMesh : ComponentBase
 	{
 		public string text { get; set; } = "";
 		public Font? font { get; set; }
@@ -4898,9 +7174,33 @@ namespace UnityEngine
 	{
 		public Vector3 center;
 		public Vector3 size;
-		public Vector3 extents => size * 0.5f;
-		public Vector3 min => center - extents;
-		public Vector3 max => center + extents;
+		public Vector3 extents
+		{
+			get => size * 0.5f;
+			set => size = value * 2f;
+		}
+
+		public Vector3 min
+		{
+			get => center - extents;
+			set
+			{
+				Vector3 oldMax = max;
+				center = (value + oldMax) * 0.5f;
+				size = oldMax - value;
+			}
+		}
+
+		public Vector3 max
+		{
+			get => center + extents;
+			set
+			{
+				Vector3 oldMin = min;
+				center = (oldMin + value) * 0.5f;
+				size = value - oldMin;
+			}
+		}
 
 		public Bounds(Vector3 center, Vector3 size)
 		{
@@ -4923,6 +7223,88 @@ namespace UnityEngine
 		}
 
 		public float SqrDistance(Vector3 point) => Vector3.SqrMagnitude(Vector3.Max(min - point, Vector3.Max(Vector3.zero, point - max)));
+
+		public Vector3 ClosestPoint(Vector3 point)
+		{
+			float cx = point.x < min.x ? min.x : (point.x > max.x ? max.x : point.x);
+			float cy = point.y < min.y ? min.y : (point.y > max.y ? max.y : point.y);
+			float cz = point.z < min.z ? min.z : (point.z > max.z ? max.z : point.z);
+			return new Vector3(cx, cy, cz);
+		}
+
+		public void SetMinMax(Vector3 min, Vector3 max)
+		{
+			center = (min + max) * 0.5f;
+			size = max - min;
+		}
+
+		public void Encapsulate(Vector3 point)
+		{
+			Vector3 lo = Vector3.Min(min, point);
+			Vector3 hi = Vector3.Max(max, point);
+			SetMinMax(lo, hi);
+		}
+
+		public void Encapsulate(Bounds bounds)
+		{
+			Encapsulate(bounds.center - bounds.extents);
+			Encapsulate(bounds.center + bounds.extents);
+		}
+
+		public void Expand(float amount)
+		{
+			size += Vector3.one * (amount * 2f);
+		}
+
+		public void Expand(Vector3 amount)
+		{
+			size += amount * 2f;
+		}
+
+		public bool IntersectRay(Ray ray, out float distance)
+		{
+			distance = 0f;
+			Vector3 dir = ray.direction;
+			Vector3 origin = ray.origin;
+			float tmin = float.NegativeInfinity;
+			float tmax = float.PositiveInfinity;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				float o = origin[axis];
+				float d = dir[axis];
+				float lo = min[axis];
+				float hi = max[axis];
+				if (Mathf.Abs(d) < 1e-6f)
+				{
+					if (o < lo || o > hi)
+					{
+						return false;
+					}
+				}
+				else
+				{
+					float t1 = (lo - o) / d;
+					float t2 = (hi - o) / d;
+					if (t1 > t2)
+					{
+						float tmp = t1;
+						t1 = t2;
+						t2 = tmp;
+					}
+					if (t1 > tmin) tmin = t1;
+					if (t2 < tmax) tmax = t2;
+					if (tmin > tmax) return false;
+				}
+			}
+			if (tmax < 0f)
+			{
+				return false;
+			}
+			distance = tmin >= 0f ? tmin : tmax;
+			return true;
+		}
+
+		public bool IntersectRay(Ray ray) => IntersectRay(ray, out _);
 
 		public override string ToString() => $"Center: {center}, Extents: {extents}";
 	}
@@ -5258,7 +7640,7 @@ namespace UnityEngine
 
 		public override int GetHashCode ()
 		{
-			return this.GetHashCode ();
+			return this.r.GetHashCode () ^ (this.g.GetHashCode () << 2) ^ (this.b.GetHashCode () >> 2) ^ (this.a.GetHashCode () >> 1);
 		}
 
 		internal Color RGBMultiplied (Color multiplier)
@@ -5306,7 +7688,7 @@ namespace UnityEngine
 
 		public static bool operator == (Color lhs, Color rhs)
 		{
-			return lhs == rhs;
+			return lhs.r == rhs.r && lhs.g == rhs.g && lhs.b == rhs.b && lhs.a == rhs.a;
 		}
 
 		public static implicit operator Vector4 (Color c)
@@ -5324,14 +7706,14 @@ namespace UnityEngine
 			return !(lhs == rhs);
 		}
 
-		public static Color operator * (float b, Color a)
+		public static Color)UNITYSRC"
+R"UNITYSRC( operator * (float b, Color a)
 		{
 			return new Color (a.r * b, a.g * b, a.b * b, a.a * b);
 		}
 
 		public static Color operator * (Color a, float b)
-		{)UNITYSRC"
-R"UNITYSRC(
+		{
 			return new Color (a.r * b, a.g * b, a.b * b, a.a * b);
 		}
 
@@ -5618,21 +8000,42 @@ namespace UnityEngine
 
 		public bool isEmpty => _values.Count == 0;
 
+		internal IEnumerable<KeyValuePair<string, object?>> Values => _values;
+
+		internal void CopyFrom(MaterialPropertyBlock? other)
+		{
+			_values.Clear();
+			if (other == null)
+			{
+				return;
+			}
+			foreach (KeyValuePair<string, object?> pair in other._values)
+			{
+				_values[pair.Key] = pair.Value;
+			}
+		}
+
+		private static string ResolveName(int nameID) => Shader.NameFromID(nameID) ?? nameID.ToString();
+
 		public void Clear() => _values.Clear();
 		public void SetFloat(string name, float value) => _values[name] = value;
-		public void SetFloat(int nameID, float value) => _values[nameID.ToString()] = value;
+		public void SetFloat(int nameID, float value) => _values[ResolveName(nameID)] = value;
 		public void SetInt(string name, int value) => _values[name] = value;
-		public void SetInt(int nameID, int value) => _values[nameID.ToString()] = value;
+		public void SetInt(int nameID, int value) => _values[ResolveName(nameID)] = value;
 		public void SetColor(string name, Color value) => _values[name] = value;
-		public void SetColor(int nameID, Color value) => _values[nameID.ToString()] = value;
+		public void SetColor(int nameID, Color value) => _values[ResolveName(nameID)] = value;
 		public void SetVector(string name, Vector4 value) => _values[name] = value;
-		public void SetVector(int nameID, Vector4 value) => _values[nameID.ToString()] = value;
+		public void SetVector(int nameID, Vector4 value) => _values[ResolveName(nameID)] = value;
 		public void SetTexture(string name, Texture? value) => _values[name] = value;
-		public void SetTexture(int nameID, Texture? value) => _values[nameID.ToString()] = value;
+		public void SetTexture(int nameID, Texture? value) => _values[ResolveName(nameID)] = value;
 		public float GetFloat(string name) => _values.TryGetValue(name, out object? value) && value is float f ? f : 0f;
+		public float GetFloat(int nameID) => GetFloat(ResolveName(nameID));
 		public Color GetColor(string name) => _values.TryGetValue(name, out object? value) && value is Color c ? c : Color.white;
+		public Color GetColor(int nameID) => GetColor(ResolveName(nameID));
 		public Vector4 GetVector(string name) => _values.TryGetValue(name, out object? value) && value is Vector4 v ? v : Vector4.zero;
+		public Vector4 GetVector(int nameID) => GetVector(ResolveName(nameID));
 		public Texture? GetTexture(string name) => _values.TryGetValue(name, out object? value) ? value as Texture : null;
+		public Texture? GetTexture(int nameID) => GetTexture(ResolveName(nameID));
 	}
 }
 )UNITYSRC" },
@@ -5654,6 +8057,173 @@ namespace UnityEngine
 		};
 
 		public static readonly Matrix4x4 zero = new Matrix4x4();
+
+		public static Matrix4x4 Scale(Vector3 vector)
+		{
+			var m = zero;
+			m.m00 = vector.x;
+			m.m11 = vector.y;
+			m.m22 = vector.z;
+			m.m33 = 1f;
+			return m;
+		}
+
+		public static Matrix4x4 Translate(Vector3 vector)
+		{
+			var m = identity;
+			m.m03 = vector.x;
+			m.m13 = vector.y;
+			m.m23 = vector.z;
+			return m;
+		}
+
+		public Matrix4x4 transpose
+		{
+			get
+			{
+				Matrix4x4 result = new Matrix4x4();
+				result.m00 = m00; result.m01 = m10; result.m02 = m20; result.m03 = m30;
+				result.m10 = m01; result.m11 = m11; result.m12 = m21; result.m13 = m31;
+				result.m20 = m02; result.m21 = m12; result.m22 = m22; result.m23 = m32;
+				result.m30 = m03; result.m31 = m13; result.m32 = m23; result.m33 = m33;
+				return result;
+			}
+		}
+
+		public float this[int row, int column]
+		{
+			get => this[row * 4 + column];
+			set => this[row * 4 + column] = value;
+		}
+
+		public float this[int index]
+		{
+			get
+			{
+				return index switch
+				{
+					0 => m00, 1 => m01, 2 => m02, 3 => m03,
+					4 => m10, 5 => m11, 6 => m12, 7 => m13,
+					8 => m20, 9 => m21, 10 => m22, 11 => m23,
+					12 => m30, 13 => m31, 14 => m32, 15 => m33,
+					_ => throw new IndexOutOfRangeException()
+				};
+			}
+			set
+			{
+				switch (index)
+				{
+					case 0: m00 = value; break; case 1: m01 = value; break; case 2: m02 = value; break; case 3: m03 = value; break;
+					case 4: m10 = value; break; case 5: m11 = value; break; case 6: m12 = value; break; case 7: m13 = value; break;
+					case 8: m20 = value; break; case 9: m21 = value; break; case 10: m22 = value; break; case 11: m23 = value; break;
+					case 12: m30 = value; break; case 13: m31 = value; break; case 14: m32 = value; break; case 15: m33 = value; break;
+					default: throw new IndexOutOfRangeException();
+				}
+			}
+		}
+
+		public Matrix4x4 inverse
+		{
+			get
+			{
+				double[,] a = new double[4, 8];
+				for (int r = 0; r < 4; r++)
+				{
+					for (int c = 0; c < 4; c++)
+					{
+						a[r, c] = this[r, c];
+					}
+					a[r, r + 4] = 1.0;
+				}
+				for (int col = 0; col < 4; col++)
+				{
+					int pivot = col;
+					double best = Math.Abs(a[col, col]);
+					for (int r = col + 1; r < 4; r++)
+					{
+						double v = Math.Abs(a[r, col]);
+						if (v > best) { best = v; pivot = r; }
+					}
+					if (best < 1e-12)
+					{
+						return zero;
+					}
+					if (pivot != col)
+					{
+						for (int c = 0; c < 8; c++)
+						{
+							(a[col, c], a[pivot, c]) = (a[pivot, c], a[col, c]);
+						}
+					}
+					double div = a[col, col];
+					for (int c = 0; c < 8; c++)
+					{
+						a[col, c] /= div;
+					}
+					for (int r = 0; r < 4; r++)
+					{
+						if (r == col) continue;
+						double factor = a[r, col];
+						if (Math.Abs(factor) < 1e-15) continue;
+						for (int c = 0; c < 8; c++)
+						{
+							a[r, c] -= factor * a[col, c];
+						}
+					}
+				}
+				Matrix4x4 result = new Matrix4x4();
+				for (int r = 0; r < 4; r++)
+				{
+					for (int c = 0; c < 4; c++)
+					{
+						result[r, c] = (float)a[r, c + 4];
+					}
+				}
+				return result;
+			}
+		}
+
+		public static Matrix4x4 Perspective(float fov, float aspect, float zNear, float zFar)
+		{
+			float radians = fov * Mathf.Deg2Rad;
+			float f = 1f / Mathf.Tan(radians / 2f);
+			Matrix4x4 m = zero;
+			m.m00 = f / aspect;
+			m.m11 = f;
+			m.m22 = -(zFar + zNear) / (zFar - zNear);
+			m.m23 = -2f * zFar * zNear / (zFar - zNear);
+			m.m32 = -1f;
+			return m;
+		}
+
+		public static bool operator ==(Matrix4x4 left, Matrix4x4 right)
+		{
+			for (int i = 0; i < 16; i++)
+			{
+				if (!Mathf.Approximately(left[i], right[i]))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		public static bool operator !=(Matrix4x4 left, Matrix4x4 right) => !(left == right);
+
+		public override bool Equals(object? obj) => obj is Matrix4x4 other && this == other;
+
+		public override int GetHashCode()
+		{
+			unchecked
+			{
+				int hash = 17;
+				for (int i = 0; i < 16; i++)
+				{
+					hash = hash * 31 + this[i].GetHashCode();
+				}
+				return hash;
+			}
+		}
 
 		public Vector4 GetColumn(int index)
 		{
@@ -5688,6 +8258,8 @@ namespace UnityEngine
 				(m10 * point.x + m11 * point.y + m12 * point.z + m13) / w,
 				(m20 * point.x + m21 * point.y + m22 * point.z + m23) / w);
 		}
+
+		public static Matrix4x4 TRS2(Vector3 pos, Quaternion q, Vector3 s) => TRS(pos, q, s);
 
 		public Vector3 MultiplyVector(Vector3 vector)
 			=> new Vector3(
@@ -5745,6 +8317,157 @@ namespace UnityEngine
 			m.m33 = a.m30*b.m03 + a.m31*b.m13 + a.m32*b.m23 + a.m33*b.m33;
 			return m;
 		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Data/Plane.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	/// <summary>
+	/// A mathematical plane in 3D space. Mirrors UnityEngine.Plane so geometry
+	/// queries in converted scripts (camera collision, clipping, ray tests) work.
+	/// </summary>
+	public struct Plane
+	{
+		private Vector3 m_Normal;
+		private float m_Distance;
+
+		public Vector3 normal
+		{
+			get => m_Normal;
+			set
+			{
+				m_Normal = value.normalized;
+			}
+		}
+
+		public float distance
+		{
+			get => m_Distance;
+			set => m_Distance = value;
+		}
+
+		public Plane(Vector3 inNormal, Vector3 inPoint)
+		{
+			m_Normal = inNormal.normalized;
+			m_Distance = -Vector3.Dot(m_Normal, inPoint);
+		}
+
+		public Plane(Vector3 inNormal, float d)
+		{
+			m_Normal = inNormal.normalized;
+			m_Distance = d;
+		}
+
+		public Plane(Vector3 a, Vector3 b, Vector3 c)
+		{
+			m_Normal = Vector3.Cross(b - a, c - a).normalized;
+			m_Distance = -Vector3.Dot(m_Normal, a);
+		}
+
+		public void SetNormalAndPosition(Vector3 inNormal, Vector3 inPoint)
+		{
+			m_Normal = inNormal.normalized;
+			m_Distance = -Vector3.Dot(m_Normal, inPoint);
+		}
+
+		public void Set3Points(Vector3 a, Vector3 b, Vector3 c)
+		{
+			m_Normal = Vector3.Cross(b - a, c - a).normalized;
+			m_Distance = -Vector3.Dot(m_Normal, a);
+		}
+
+		public void Flip()
+		{
+			m_Normal = -m_Normal;
+			m_Distance = -m_Distance;
+		}
+
+		public void Translate(Vector3 translation)
+		{
+			m_Distance += Vector3.Dot(m_Normal, translation);
+		}
+
+		public static Plane Translate(Plane plane, Vector3 translation)
+		{
+			plane.Translate(translation);
+			return plane;
+		}
+
+		public Vector3 ClosestPointOnPlane(Vector3 point)
+		{
+			float dist = Vector3.Dot(m_Normal, point) + m_Distance;
+			return point - m_Normal * dist;
+		}
+
+		public float GetDistanceToPoint(Vector3 point)
+		{
+			return Vector3.Dot(m_Normal, point) + m_Distance;
+		}
+
+		public bool GetSide(Vector3 point)
+		{
+			return GetDistanceToPoint(point) > 0f;
+		}
+
+		public bool SameSide(Vector3 inPt0, Vector3 inPt1)
+		{
+			float d0 = GetDistanceToPoint(inPt0);
+			float d1 = GetDistanceToPoint(inPt1);
+			return (d0 > 0f && d1 > 0f) || (d0 <= 0f && d1 <= 0f);
+		}
+
+		public bool Raycast(Ray ray, out float enter)
+		{
+			float vdot = Vector3.Dot(ray.direction, m_Normal);
+			float ndot = -Vector3.Dot(ray.origin, m_Normal) - m_Distance;
+			if (Mathf.Approximately(vdot, 0f))
+			{
+				enter = 0f;
+				return false;
+			}
+			enter = ndot / vdot;
+			return enter > 0f;
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Data/Pose.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public struct Pose
+	{
+		public Vector3 position;
+		public Quaternion rotation;
+
+		public Vector3 forward => rotation * Vector3.forward;
+		public Vector3 up => rotation * Vector3.up;
+		public Vector3 right => rotation * Vector3.right;
+
+		public Pose(Vector3 position, Quaternion rotation)
+		{
+			this.position = position;
+			this.rotation = rotation;
+		}
+
+		public Pose(Vector3 position)
+			: this(position, Quaternion.identity) { }
+
+		public Pose(Transform transform)
+			: this(transform != null ? transform.position : Vector3.zero,
+				transform != null ? transform.rotation : Quaternion.identity) { }
+
+		public static Pose identity => new Pose(Vector3.zero, Quaternion.identity);
+
+		public Vector3 GetTransformedBy(Pose lhs)
+		{
+			return lhs.position + lhs.rotation * position;
+		}
+
+		public static Pose operator *(Pose lhs, Pose rhs)
+		{
+			return new Pose(lhs.position + lhs.rotation * rhs.position, lhs.rotation * rhs.rotation);
+		}
+
+		public override string ToString() => $"Position: {position}, Rotation: {rotation}";
 	}
 }
 )UNITYSRC" },
@@ -6404,6 +9127,159 @@ namespace UnityEngine
 		{
 			return !(lhs == rhs);
 		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Data/RectInt.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	public struct RectInt : IEquatable<RectInt>
+	{
+		private int m_XMin;
+		private int m_YMin;
+		private int m_Width;
+		private int m_Height;
+
+		public int x
+		{
+			get => m_XMin;
+			set => m_XMin = value;
+		}
+
+		public int y
+		{
+			get => m_YMin;
+			set => m_YMin = value;
+		}
+
+		public int width
+		{
+			get => m_Width;
+			set => m_Width = value;
+		}
+
+		public int height
+		{
+			get => m_Height;
+			set => m_Height = value;
+		}
+
+		public int xMin
+		{
+			get => Math.Min(m_XMin, m_XMin + m_Width);
+			set
+			{
+				int xMax = this.xMax;
+				m_XMin = value;
+				m_Width = xMax - m_XMin;
+			}
+		}
+
+		public int yMin
+		{
+			get => Math.Min(m_YMin, m_YMin + m_Height);
+			set
+			{
+				int yMax = this.yMax;
+				m_YMin = value;
+				m_Height = yMax - m_YMin;
+			}
+		}
+
+		public int xMax
+		{
+			get => m_XMin + m_Width;
+			set => m_Width = value - m_XMin;
+		}
+
+		public int yMax
+		{
+			get => m_YMin + m_Height;
+			set => m_Height = value - m_YMin;
+		}
+
+		public Vector2Int position
+		{
+			get => new Vector2Int(m_XMin, m_YMin);
+			set
+			{
+				m_XMin = value.x;
+				m_YMin = value.y;
+			}
+		}
+
+		public Vector2Int size
+		{
+			get => new Vector2Int(m_Width, m_Height);
+			set
+			{
+				m_Width = value.x;
+				m_Height = value.y;
+			}
+		}
+
+		public Vector2Int min
+		{
+			get => new Vector2Int(xMin, yMin);
+			set
+			{
+				xMin = value.x;
+				yMin = value.y;
+			}
+		}
+
+		public Vector2Int max
+		{
+			get => new Vector2Int(xMax, yMax);
+			set
+			{
+				xMax = value.x;
+				yMax = value.y;
+			}
+		}
+
+		public Vector2 center => new Vector2(m_XMin + m_Width / 2f, m_YMin + m_Height / 2f);
+
+		public RectInt(int xMin, int yMin, int width, int height)
+		{
+			m_XMin = xMin;
+			m_YMin = yMin;
+			m_Width = width;
+			m_Height = height;
+		}
+
+		public RectInt(Vector2Int position, Vector2Int size)
+		{
+			m_XMin = position.x;
+			m_YMin = position.y;
+			m_Width = size.x;
+			m_Height = size.y;
+		}
+
+		public void SetMinMax(Vector2Int minPosition, Vector2Int maxPosition)
+		{
+			min = minPosition;
+			max = maxPosition;
+		}
+
+		public bool Contains(Vector2Int position) => position.x >= xMin && position.x < xMax && position.y >= yMin && position.y < yMax;
+
+		public bool Overlaps(RectInt other) => other.xMin < xMax && other.xMax > xMin && other.yMin < yMax && other.yMax > yMin;
+
+		public bool Equals(RectInt other) => m_XMin == other.m_XMin && m_YMin == other.m_YMin && m_Width == other.m_Width && m_Height == other.m_Height;
+
+		public override bool Equals(object obj) => obj is RectInt other && Equals(other);
+
+		public override int GetHashCode() => HashCode.Combine(m_XMin, m_YMin, m_Width, m_Height);
+
+		public static bool operator ==(RectInt left, RectInt right) => left.Equals(right);
+
+		public static bool operator !=(RectInt left, RectInt right) => !left.Equals(right);
+
+		public override string ToString() => $"(x:{x}, y:{y}, width:{width}, height:{height})";
+
+		public static RectInt zero => new RectInt(0, 0, 0, 0);
 	}
 }
 )UNITYSRC" },
@@ -7181,20 +10057,42 @@ namespace UnityEngine
 		}
 
 
-		/*public static Vector3 Slerp (Vector3 a, Vector3 b, float t)
+		public static Vector3 Slerp (Vector3 a, Vector3 b, float t)
 		{
-			Vector3 result;
-			Vector3.INTERNAL_CALL_Slerp (ref a, ref b, t, out)UNITYSRC"
-R"UNITYSRC( result);
-			return result;
-		}*/
+			return SlerpUnclamped (a, b, Mathf.Clamp01 (t));
+		}
 
-		/*public static Vector3 SlerpUnclamped (Vector3 a, Vector3 b, float t)
+		public static )UNITYSRC"
+R"UNITYSRC(Vector3 SlerpUnclamped (Vector3 a, Vector3 b, float t)
 		{
-			Vector3 result;
-			Vector3.INTERNAL_CALL_SlerpUnclamped (ref a, ref b, t, out result);
-			return result;
-		}*/
+			float ma = a.magnitude;
+			float mb = b.magnitude;
+			if (ma < 1e-6f || mb < 1e-6f)
+			{
+				return LerpUnclamped (a, b, t);
+			}
+			Vector3 na = a / ma;
+			Vector3 nb = b / mb;
+			float dot = Mathf.Clamp (Dot (na, nb), -1f, 1f);
+			float angle = Mathf.Acos (dot);
+			if (angle < 1e-6f)
+			{
+				return LerpUnclamped (a, b, t);
+			}
+			if (Mathf.Abs (angle - Mathf.PI) < 1e-5f)
+			{
+				Vector3 perp = Cross (na, Mathf.Abs (na.x) < 0.9f ? Vector3.right : Vector3.up).normalized;
+				float sinAngle = Mathf.Sin (angle);
+				Vector3 dir = na * Mathf.Cos ((1f - t) * angle) + perp * Mathf.Sin ((1f - t) * angle);
+				Vector3 dirB = nb * Mathf.Cos (t * angle) + perp * Mathf.Sin (t * angle);
+				return LerpUnclamped (a, b, t).normalized * Mathf.LerpUnclamped (ma, mb, t) * 0.5f
+					+ (dir * ma * (1f - t) + dirB * mb * t) * 0.5f;
+			}
+			float invSin = 1f / Mathf.Sin (angle);
+			float wa = Mathf.Sin ((1f - t) * angle) * invSin;
+			float wb = Mathf.Sin (t * angle) * invSin;
+			return (na * wa + nb * wb) * Mathf.LerpUnclamped (ma, mb, t);
+		}
 
 		public static Vector3 SmoothDamp (Vector3 current, Vector3 target, ref Vector3 currentVelocity, float smoothTime)
 		{
@@ -8458,6 +11356,14 @@ namespace UnityEngine
 
 namespace UnityEngine
 {
+	public enum CollisionFlags
+	{
+		None = 0,
+		Sides = 1,
+		Above = 2,
+		Below = 4
+	}
+
 	[Flags]
 	public enum RigidbodyConstraints
 	{
@@ -8615,6 +11521,75 @@ namespace UnityEngine
 	{
 		Baked = 0,
 		Realtime = 1
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Enumerations/RenderingStubs.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine.Rendering
+{
+	public enum GraphicsDeviceType
+	{
+		OpenGL2 = 0,
+		Direct3D9 = 1,
+		Direct3D11 = 2,
+		PlayStation3 = 3,
+		Null = 4,
+		Xbox360 = 6,
+		OpenGLES2 = 8,
+		OpenGLES3 = 11,
+		PlayStationVita = 12,
+		PlayStation4 = 13,
+		XboxOne = 14,
+		Metal = 16,
+		OpenGLCore = 17,
+		Direct3D12 = 18,
+		PlayStation5 = 22,
+		Vulkan = 21,
+		WebGL2 = 24
+	}
+
+	public partial class RenderPipelineAsset : ScriptableObject
+	{
+	}
+
+	public static class GraphicsSettings
+	{
+		public static RenderPipelineAsset? currentRenderPipeline { get; set; }
+		public static RenderPipelineAsset? renderPipelineAsset { get; set; }
+		public static RenderPipelineAsset? defaultRenderPipeline { get; set; }
+		public static bool lightsUseLinearIntensity { get; set; } = false;
+		public static bool useScriptableRenderPipelineBatching { get; set; } = false;
+		public static bool TryGetCurrentRenderPipeline(out RenderPipelineAsset pipelineAsset)
+		{
+			pipelineAsset = currentRenderPipeline ?? renderPipelineAsset ?? defaultRenderPipeline!;
+			return pipelineAsset != null;
+		}
+	}
+
+	public static class RenderPipelineManager
+	{
+		public static event Action<ScriptableRenderContext, Camera>? beginCameraRendering;
+		public static event Action<ScriptableRenderContext, Camera>? endCameraRendering;
+		public static event Action<ScriptableRenderContext, Camera[]>? beginFrameRendering;
+		public static event Action<ScriptableRenderContext, Camera[]>? endFrameRendering;
+
+		internal static void InvokeBeginCameraRendering(ScriptableRenderContext context, Camera camera) => beginCameraRendering?.Invoke(context, camera);
+		internal static void InvokeEndCameraRendering(ScriptableRenderContext context, Camera camera) => endCameraRendering?.Invoke(context, camera);
+		internal static void InvokeBeginFrameRendering(ScriptableRenderContext context, Camera[] cameras) => beginFrameRendering?.Invoke(context, cameras);
+		internal static void InvokeEndFrameRendering(ScriptableRenderContext context, Camera[] cameras) => endFrameRendering?.Invoke(context, cameras);
+	}
+
+	/// <summary>
+	/// Minimal scriptable render context stub so scripts that declare URP/SRP
+	/// callbacks compile. Redot drives rendering through its own renderer.
+	/// </summary>
+	public struct ScriptableRenderContext
+	{
+		public void Submit() { }
+		public void BeginSample(string name) { }
+		public void EndSample(string name) { }
+		public void DrawGizmos() { }
 	}
 }
 )UNITYSRC" },
@@ -8876,7 +11851,7 @@ namespace UnityEngine.EventSystems
 		public void Clear() { gameObject = null; }
 	}
 
-	public abstract partial class UIBehaviour : Component
+	public abstract partial class UIBehaviour : ComponentBase
 	{
 		protected virtual void Awake() { }
 		protected virtual void OnEnable() { }
@@ -8988,8 +11963,8 @@ namespace UnityEngine.EventSystems
 		public static EventFunction<ICancelHandler> cancelHandler = (handler, data) => handler.OnCancel((BaseEventData)data);
 		public static EventFunction<IUpdateSelectedHandler> updateSelectedHandler = (handler, data) => handler.OnUpdateSelected((BaseEventData)data);
 		public static EventFunction<IInitializePotentialDragHandler> initializePotentialDrag = (handler, data) => handler.OnInitializePotentialDrag((PointerEventData)data);
-		public static EventFunction<IMoveHandler> moveHandler = (handler, data) => handler.OnMove((AxisEventData)data))UNITYSRC"
-R"UNITYSRC(;
+		public static EventFunction<IMoveHandler> moveHandler = (handler, data) => handler.OnMove((AxisEventData)d)UNITYSRC"
+R"UNITYSRC(ata);
 	}
 
 	public interface IEventSystemHandler { }
@@ -9011,7 +11986,7 @@ R"UNITYSRC(;
 	public interface ISubmitHandler : IEventSystemHandler { void OnSubmit(BaseEventData eventData); }
 	public interface ICancelHandler : IEventSystemHandler { void OnCancel(BaseEventData eventData); }
 
-	public partial class EventTrigger : Component
+	public partial class EventTrigger : ComponentBase
 	{
 		[Serializable]
 		public class TriggerEvent : UnityEngine.Events.UnityEvent<BaseEventData> { }
@@ -9911,9 +12886,34 @@ namespace UnityEngine
 			return FindObjectOfType<T>(false);
 		}
 
+		public static T FindAnyObjectByType<T>(FindObjectsInactive inactive)
+		{
+			return FindObjectOfType<T>(inactive == FindObjectsInactive.Include);
+		}
+
+		public static Object? FindAnyObjectByType(Type type, FindObjectsInactive inactive)
+		{
+			return FindObjectOfType(type, inactive == FindObjectsInactive.Include);
+		}
+
 		public static T FindFirstObjectByType<T>()
 		{
 			return FindObjectOfType<T>(false);
+		}
+
+		public static T FindFirstObjectByType<T>(FindObjectsInactive inactive)
+		{
+			return FindObjectOfType<T>(inactive == FindObjectsInactive.Include);
+		}
+
+		public static Object? FindFirstObjectByType(Type type, FindObjectsInactive inactive)
+		{
+			return FindObjectOfType(type, inactive == FindObjectsInactive.Include);
+		}
+
+		public static T[] FindObjectsByType<T>()
+		{
+			return FindObjectsOfType<T>(false);
 		}
 
 		public static T[] FindObjectsByType<T>(FindObjectsSortMode sortMode)
@@ -9926,6 +12926,16 @@ namespace UnityEngine
 			return FindObjectsOfType<T>(inactive == FindObjectsInactive.Include);
 		}
 
+		public static Object[] FindObjectsByType(Type type, FindObjectsSortMode sortMode)
+		{
+			return FindObjectsOfType(type, false);
+		}
+
+		public static Object[] FindObjectsByType(Type type, FindObjectsInactive inactive, FindObjectsSortMode sortMode)
+		{
+			return FindObjectsOfType(type, inactive == FindObjectsInactive.Include);
+		}
+
 		private static object? FindObjectOfTypeInternal(Type type, bool includeInactive)
 		{
 			List<object> results = new List<object>();
@@ -9935,7 +12945,8 @@ namespace UnityEngine
 
 		private static void CollectAllObjects(Type type, bool includeInactive, List<object> results)
 		{
-			Godot.SceneTree? tree = Godot.Engine.GetMainLoop() as Godot.SceneTree;
+			Godot.SceneTree? tree = Godot.Engine.GetMainLoop() as Godot.SceneTree;)UNITYSRC"
+R"UNITYSRC(
 			Godot.Node? root = tree?.Root;
 			if (root == null)
 			{
@@ -10290,6 +13301,7 @@ namespace UnityEngine
 })UNITYSRC" },
 	{ R"UNITYPATH(InputSystem/InputSystem.cs)UNITYPATH", R"UNITYSRC(using System;
 using System.Collections.Generic;
+using UnityEngine.InputSystem.Utilities;
 
 namespace UnityEngine.InputSystem
 {
@@ -10370,7 +13382,18 @@ namespace UnityEngine.InputSystem
 		F9 = 72,
 		F10 = 73,
 		F11 = 74,
-		F12 = 75
+		F12 = 75,
+		PageUp = 76,
+		PageDown = 77,
+		Home = 78,
+		End = 79,
+		Insert = 80,
+		CapsLock = 81,
+		NumLock = 82,
+		PrintScreen = 83,
+		ScrollLock = 84,
+		Pause = 85,
+		ContextMenu = 86
 	}
 
 	public enum InputActionType
@@ -10543,6 +13566,10 @@ namespace UnityEngine.InputSystem
 			this.name = name;
 		}
 
+		public IEnumerator<InputAction> GetEnumerator() => _actions.GetEnumerator();
+
+		public bool Contains(InputAction action) => _actions.Contains(action);
+
 		public InputAction AddAction(string name, InputActionType type = InputActionType.Button, string? binding = null)
 		{
 			InputAction action = new InputAction(name) { type = type };
@@ -10588,9 +13615,22 @@ namespace UnityEngine.InputSystem
 	public partial class InputActionAsset : ScriptableObject
 	{
 		private readonly List<InputActionMap> _actionMaps = new();
+		private readonly List<InputControlScheme> _controlSchemes = new();
+		private readonly List<InputBinding> _bindings = new();
 
 		public IReadOnlyList<InputActionMap> actionMaps => _actionMaps;
 		public bool enabled { get; private set; }
+		public InputBinding? bindingMask { get; set; }
+		public ReadOnlyArray<InputDevice>? devices { get; set; }
+		public ReadOnlyArray<InputControlScheme> controlSchemes => new ReadOnlyArray<InputControlScheme>(_controlSchemes.ToArray());
+		public IEnumerable<InputBinding> bindings => _bindings;
+
+		public static InputActionAsset FromJson(string json)
+		{
+			return new InputActionAsset();
+		}
+
+		public string ToJson() => "{}";
 
 		public InputActionMap AddActionMap(string name)
 		{
@@ -10609,10 +13649,30 @@ namespace UnityEngine.InputSystem
 					return action;
 				}
 			}
+			if (throwIfNotFound)
+			{
+				throw new Argument)UNITYSRC"
+R"UNITYSRC(Exception("Action not found: " + name);
+			}
 			return null;
 		}
 
-		public InputActionMap? FindActionMap(string name)
+		public InputAction? FindAction(Guid id)
+		{
+			foreach (InputActionMap map in _actionMaps)
+			{
+				foreach (InputAction action in map.actions)
+				{
+					if (action.id == id)
+					{
+						return action;
+					}
+				}
+			}
+			return null;
+		}
+
+		public InputActionMap? FindActionMap(string name, bool throwIfNotFound = false)
 		{
 			foreach (InputActionMap map in _actionMaps)
 			{
@@ -10621,7 +13681,63 @@ namespace UnityEngine.InputSystem
 					return map;
 				}
 			}
+			if (throwIfNotFound)
+			{
+				throw new ArgumentException("Action map not found: " + name);
+			}
 			return null;
+		}
+
+		public InputActionMap? FindActionMap(Guid id)
+		{
+			foreach (InputActionMap map in _actionMaps)
+			{
+				if (map.name.GetHashCode() == id.GetHashCode())
+				{
+					return map;
+				}
+			}
+			return null;
+		}
+
+		public int FindControlSchemeIndex(string name)
+		{
+			for (int i = 0; i < _controlSchemes.Count; i++)
+			{
+				if (_controlSchemes[i].name == name)
+				{
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		public bool Contains(InputAction action)
+		{
+			foreach (InputActionMap map in _actionMaps)
+			{
+				if (map.Contains(action))
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public int FindBinding(InputBinding bindingMask, out InputAction? action)
+		{
+			action = null;
+			return -1;
+		}
+
+		public IEnumerator<InputAction> GetEnumerator()
+		{
+			List<InputAction> result = new List<InputAction>();
+			foreach (InputActionMap map in _actionMaps)
+			{
+				result.AddRange(map.actions);
+			}
+			return result.GetEnumerator();
 		}
 
 		public void Enable()
@@ -10663,15 +13779,32 @@ namespace UnityEngine.InputSystem
 		public InputAction ToInputAction() => action ?? new InputAction();
 	}
 
-	public partial class PlayerI)UNITYSRC"
-R"UNITYSRC(nput : Component
+	public partial class PlayerInput : ComponentBase
 	{
 		public InputActionAsset? actions { get; set; }
 		public string defaultControlMapName { get; set; } = "";
+		public string defaultActionMap { get; set; } = "";
 		public bool inputEnabled { get; set; } = true;
+		public int playerIndex { get; set; } = 0;
+		public string currentControlScheme { get; set; } = "";
+		public ReadOnlyArray<InputDevice> devices => default;
+		public InputUser? user { get; set; }
+		public Camera? camera { get; set; }
+		public bool neverAutoSwitchControlSchemes { get; set; }
 		public void ActivateInput() { inputEnabled = true; }
 		public void DeactivateInput() { inputEnabled = false; }
-		public void SwitchCurrentControlScheme(params string[] controlSchemes) { }
+		public void SwitchCurrentControlScheme(params string[] controlSchemes)
+		{
+			if (controlSchemes != null && controlSchemes.Length > 0)
+			{
+				currentControlScheme = controlSchemes[0];
+			}
+		}
+		public void SwitchCurrentControlScheme(string controlScheme, InputDevice device)
+		{
+			currentControlScheme = controlScheme ?? "";
+		}
+		public T? GetDevice<T>() where T : InputControl => null;
 		public static event Action<PlayerInput>? onPlayerJoined;
 		public static event Action<PlayerInput>? onPlayerLeft;
 	}
@@ -10681,6 +13814,383 @@ R"UNITYSRC(nput : Component
 		public static InputActionAsset? actions { get; set; }
 		public static bool settingsUpdateMode { get; set; }
 		public static void Update() { }
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(InputSystem/InputSystemExtra.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine.InputSystem.Utilities;
+
+namespace UnityEngine.InputSystem
+{
+	public struct InputBinding : IEquatable<InputBinding>
+	{
+		public string path { get; set; }
+		public string action { get; set; }
+		public string groups { get; set; }
+		public string interactions { get; set; }
+		public string processors { get; set; }
+		public string name { get; set; }
+		public bool isComposite { get; set; }
+		public bool isPartOfComposite { get; set; }
+		public bool isNegative { get; set; }
+		public string overridePath { get; set; }
+		public Guid id { get; set; }
+		public string effectivePath => string.IsNullOrEmpty(overridePath) ? path : overridePath;
+		public string effectiveInteractions => interactions ?? "";
+		public string effectiveProcessors => processors ?? "";
+
+		public InputBinding(string path, string action, string groups = null, string interactions = null, string processors = null)
+		{
+			this.path = path ?? "";
+			this.action = action ?? "";
+			this.groups = groups ?? "";
+			this.interactions = interactions ?? "";
+			this.processors = processors ?? "";
+			name = "";
+			isComposite = false;
+			isPartOfComposite = false;
+			isNegative = false;
+			overridePath = null;
+			id = Guid.NewGuid();
+		}
+
+		public bool Equals(InputBinding other) => id == other.id && path == other.path && action == other.action;
+		public override bool Equals(object? obj) => obj is InputBinding other && Equals(other);
+		public override int GetHashCode() => id.GetHashCode();
+		public static bool operator ==(InputBinding left, InputBinding right) => left.Equals(right);
+		public static bool operator !=(InputBinding left, InputBinding right) => !left.Equals(right);
+		public override string ToString() => $"{path} -> {action}";
+	}
+
+	public struct InputControlScheme
+	{
+		public string name { get; set; }
+		public string bindingGroup { get; set; }
+		public ReadOnlyArray<InputControlScheme.DeviceRequirement> devices { get; set; }
+		public bool supportsMouse => false;
+
+		public struct DeviceRequirement
+		{
+			public string controlPath { get; set; }
+			public bool isOptional { get; set; }
+			public bool isOR { get; set; }
+		}
+	}
+
+	public class InputDevice : InputControl
+	{
+		public int deviceId { get; set; }
+		public string displayName { get; set; } = "";
+		public bool enabled { get; set; } = true;
+		public bool added { get; set; } = true;
+		public InputDeviceDescription description { get; set; }
+		public static ReadOnlyArray<InputDevice> all => default;
+	}
+
+	public struct InputDeviceDescription
+	{
+		public string interfaceName { get; set; }
+		public string deviceClass { get; set; }
+		public string manufacturer { get; set; }
+		public string product { get; set; }
+		public string serial { get; set; }
+		public string version { get; set; }
+	}
+
+	public struct InputValue
+	{
+		private bool _pressed;
+
+		public bool isPressed => _pressed;
+
+		public T Get<T>() where T : struct => default;
+
+		public bool TryGetValue<T>(out T value) where T : struct
+		{
+			value = default;
+			return false;
+		}
+
+		public static implicit operator bool(InputValue value) => value.isPressed;
+	}
+
+	public class InputUser
+	{
+		public int id { get; set; }
+		public int index { get; set; }
+	}
+
+	public class Keyboard : InputDevice
+	{
+		public static Keyboard? current => null;
+
+		private static KeyControl MakeKey(Key key) => new KeyControl { keyCode = key };
+
+		public ButtonControl? anyKey { get; set; } = new ButtonControl();
+		public KeyControl? spaceKey { get; set; } = MakeKey(Key.Space);
+		public KeyControl? enterKey { get; set; } = MakeKey(Key.Enter);
+		public KeyControl? tabKey { get; set; } = MakeKey(Key.Tab);
+		public KeyControl? backquoteKey { get; set; } = MakeKey(Key.Backquote);
+		public KeyControl? quoteKey { get; set; } = MakeKey(Key.Quote);
+		public KeyControl? semicolonKey { get; set; } = MakeKey(Key.Semicolon);
+		public KeyControl? commaKey { get; set; } = MakeKey(Key.Comma);
+		public KeyControl? periodKey { get; set; } = MakeKey(Key.Period);
+		public KeyControl? slashKey { get; set; } = MakeKey(Key.Slash);
+		public KeyControl? backslashKey { get; set; } = MakeKey(Key.Backslash);
+		public KeyControl? leftBracketKey { get; set; } = MakeKey(Key.LeftBracket);
+		public KeyControl? rightBracketKey { get; set; } = MakeKey(Key.RightBracket);
+		public KeyControl? minusKey { get; set; } = MakeKey(Key.Minus);
+		public KeyControl? equalsKey { get; set; } = MakeKey(Key.Equals);
+		public KeyControl? escapeKey { get; set; } = MakeKey(Key.Escape);
+		public KeyControl? leftShiftKey { get; set; } = MakeKey(Key.LeftShift);
+		public KeyControl? rightShiftKey { get; set; } = MakeKey(Key.RightShift);
+		public KeyControl? leftAltKey { get; set; } = MakeKey(Key.LeftAlt);
+		public KeyControl? rightAltKey { get; set; } = MakeKey(Key.RightAlt);
+		public KeyControl? leftCtrlKey { get; set; } = MakeKey(Key.LeftCtrl);
+		public KeyControl? rightCtrlKey { get; set; } = MakeKey(Key.RightCtrl);
+		public KeyControl? leftArrowKey { get; set; } = MakeKey(Key.LeftArrow);
+		public KeyControl? rightArrowKey { get; set; } = MakeKey(Key.RightArrow);
+		public KeyControl? upArrowKey { get; set; } = MakeKey(Key.UpArrow);
+		public KeyControl? downArrowKey { get; set; } = MakeKey(Key.DownArrow);
+		public KeyControl? backspaceKey { get; set; } = MakeKey(Key.Backspace);
+		public KeyControl? deleteKey { get; set; } = MakeKey(Key.Delete);
+		public KeyControl? pageUpKey { get; set; } = MakeKey(Key.PageUp);
+		public KeyControl? pageDownKey { get; set; } = MakeKey(Key.PageDown);
+		public KeyControl? homeKey { get; set; } = MakeKey(Key.Home);
+		public KeyControl? endKey { get; set; } = MakeKey(Key.End);
+		public KeyControl? insertKey { get; set; } = MakeKey(Key.Insert);
+		public KeyControl? capsLockKey { get; set; } = MakeKey(Key.CapsLock);
+		public KeyControl? numLockKey { get; set; } = MakeKey(Key.NumLock);
+		public KeyControl? printScreenKey { get; set; } = MakeKey(Key.PrintScreen);
+		public KeyControl? scrollLockKey { get; set; } = MakeKey(Key.ScrollLock);
+		public KeyControl? pauseKey { get; set; } = MakeKey(Key.Pause);
+		public KeyControl? contextMenuKey { get; set; } = MakeKey(Key.ContextMenu);
+		public KeyControl? aKey { get; set; } = MakeKey(Key.A);
+		public KeyControl? bKey { get; set; } = MakeKey(Key.B);
+		public KeyControl? cKey { get; set; } = MakeKey(Key.C);
+		public KeyControl? dKey { get; set; } = MakeKey(Key.D);
+		public KeyControl? eKey { get; set; } = MakeKey(Key.E);
+		public KeyControl? fKey { get; set; } = MakeKey(Key.F);
+		public KeyControl? gKey { get; set; } = MakeKey(Key.G);
+		public KeyControl? hKey { get; set; } = MakeKey(Key.H);
+		public KeyControl? iKey { get; set; } = MakeKey(Key.I);
+		public KeyControl? jKey { get; set; } = MakeKey(Key.J);
+		public KeyControl? kKey { get; set; } = MakeKey(Key.K);
+		public KeyControl? lKey { get; set; } = MakeKey(Key.L);
+		public KeyControl? mKey { get; set; } = MakeKey(Key.M);
+		public KeyControl? nKey { get; set; } = MakeKey(Key.N);
+		public KeyControl? oKey { get; set; } = MakeKey(Key.O);
+		public KeyControl? pKey { get; set; } = MakeKey(Key.P);
+		public KeyControl? qKey { get; set; } = MakeKey(Key.Q);
+		public KeyControl? rKey { get; set; } = MakeKey(Key.R);
+		public KeyControl? sKey { get; set; } = MakeKey(Key.S);
+		public KeyControl? tKey { get; set; } = MakeKey(Key.T);
+		public KeyControl? uKey { get; set; } = MakeKey(Key.U);
+		public KeyControl? vKey { get; set; } = MakeKey(Key.V);
+		public KeyControl? wKey { get; set; } = MakeKey(Key.W);
+		public KeyControl? xKey { get; set; } = MakeKey(Key.X);
+		public KeyControl? yKey { get; set; } = MakeKey(Key.Y);
+		public KeyControl? zKey { get; set; } = MakeKey(Key.Z);
+		public KeyControl? digit0Key { get; set; } = MakeKey(Key.Digit0);
+		public KeyControl? digit1Key { get; set; } = MakeKey(Key.Digit1);
+		public KeyControl? digit2Key { get; set; } = MakeKey(Key.Digit2);
+		public KeyControl? digit3Key { get; set; } = MakeKey(Key.Digit3);
+		public KeyControl? digit4Key { get; set; } =)UNITYSRC"
+R"UNITYSRC( MakeKey(Key.Digit4);
+		public KeyControl? digit5Key { get; set; } = MakeKey(Key.Digit5);
+		public KeyControl? digit6Key { get; set; } = MakeKey(Key.Digit6);
+		public KeyControl? digit7Key { get; set; } = MakeKey(Key.Digit7);
+		public KeyControl? digit8Key { get; set; } = MakeKey(Key.Digit8);
+		public KeyControl? digit9Key { get; set; } = MakeKey(Key.Digit9);
+		public KeyControl? f1Key { get; set; } = MakeKey(Key.F1);
+		public KeyControl? f2Key { get; set; } = MakeKey(Key.F2);
+		public KeyControl? f3Key { get; set; } = MakeKey(Key.F3);
+		public KeyControl? f4Key { get; set; } = MakeKey(Key.F4);
+		public KeyControl? f5Key { get; set; } = MakeKey(Key.F5);
+		public KeyControl? f6Key { get; set; } = MakeKey(Key.F6);
+		public KeyControl? f7Key { get; set; } = MakeKey(Key.F7);
+		public KeyControl? f8Key { get; set; } = MakeKey(Key.F8);
+		public KeyControl? f9Key { get; set; } = MakeKey(Key.F9);
+		public KeyControl? f10Key { get; set; } = MakeKey(Key.F10);
+		public KeyControl? f11Key { get; set; } = MakeKey(Key.F11);
+		public KeyControl? f12Key { get; set; } = MakeKey(Key.F12);
+		public KeyControl? this[Key key] => null;
+	}
+
+	public class Mouse : InputDevice
+	{
+		public static Mouse? current => null;
+		public ButtonControl? leftButton { get; set; }
+		public ButtonControl? rightButton { get; set; }
+		public ButtonControl? middleButton { get; set; }
+		public Vector2Control? position { get; set; }
+		public Vector2Control? delta { get; set; }
+		public Vector2Control? scroll { get; set; }
+	}
+
+	public class Pen : InputDevice
+	{
+		public static Pen? current => null;
+	}
+
+	public class Touchscreen : InputDevice
+	{
+		public static Touchscreen? current => null;
+	}
+
+	public class Pointer : InputDevice
+	{
+		public static Pointer? current => null;
+		public Vector2Control? position { get; set; }
+		public Vector2Control? delta { get; set; }
+		public ButtonControl? press { get; set; }
+	}
+
+	public class Vector2Control : InputControl<Vector2>
+	{
+		public new Vector2 ReadValue() => ReadValue<Vector2>();
+	}
+
+	public class Vector3Control : InputControl<Vector3> { }
+	public class AxisControl : InputControl<float> { }
+	public class IntegerControl : InputControl<int> { }
+	public class StickControl : Vector2Control
+	{
+		public ButtonControl? up { get; set; } = new ButtonControl();
+		public ButtonControl? down { get; set; } = new ButtonControl();
+		public ButtonControl? left { get; set; } = new ButtonControl();
+		public ButtonControl? right { get; set; } = new ButtonControl();
+	}
+	public class DpadControl : Vector2Control
+	{
+		public ButtonControl? up { get; set; } = new ButtonControl();
+		public ButtonControl? down { get; set; } = new ButtonControl();
+		public ButtonControl? left { get; set; } = new ButtonControl();
+		public ButtonControl? right { get; set; } = new ButtonControl();
+	}
+
+	public class Gamepad : InputDevice
+	{
+		public static Gamepad? current => null;
+		public StickControl? leftStick { get; set; }
+		public StickControl? rightStick { get; set; }
+		public ButtonControl? leftStickButton { get; set; } = new ButtonControl();
+		public ButtonControl? rightStickButton { get; set; } = new ButtonControl();
+		public DpadControl? dpad { get; set; }
+		public ButtonControl? startButton { get; set; } = new ButtonControl();
+		public ButtonControl? selectButton { get; set; } = new ButtonControl();
+		public ButtonControl? buttonSouth { get; set; } = new ButtonControl();
+		public ButtonControl? buttonEast { get; set; } = new ButtonControl();
+		public ButtonControl? buttonWest { get; set; } = new ButtonControl();
+		public ButtonControl? buttonNorth { get; set; } = new ButtonControl();
+		public ButtonControl? leftShoulder { get; set; } = new ButtonControl();
+		public ButtonControl? rightShoulder { get; set; } = new ButtonControl();
+		public ButtonControl? leftTrigger { get; set; } = new ButtonControl();
+		public ButtonControl? rightTrigger { get; set; } = new ButtonControl();
+	}
+
+	public interface IInputActionCollection : IEnumerable<InputAction>
+	{
+		void Enable();
+		void Disable();
+	}
+
+	public interface IInputActionCollection2 : IInputActionCollection
+	{
+		IEnumerable<InputBinding> bindings { get; }
+		int FindBinding(InputBinding bindingMask, out InputAction action);
+	}
+
+	public partial class PlayerInputManager : MonoBehaviour
+	{
+		public bool enabled { get; set; } = true;
+		public bool joiningEnabled { get; set; }
+		public PlayerInput? playerPrefab { get; set; }
+		public bool splitScreen { get; set; }
+		public int maxPlayerCount { get; set; } = 4;
+		public int playerCount { get; set; }
+		public InputActionProperty joinAction { get; set; }
+		public void EnableJoining() { joiningEnabled = true; }
+		public void DisableJoining() { joiningEnabled = false; }
+		public static PlayerInputManager? instance => null;
+	}
+
+	public struct InputActionProperty
+	{
+		public InputAction? action { get; set; }
+		public InputActionReference? reference { get; set; }
+		public InputActionProperty(InputAction action) { this.action = action; reference = null; }
+		public InputActionProperty(InputActionReference reference) { action = null; this.reference = reference; }
+		public static implicit operator InputAction(InputActionProperty property) => property.action ?? new InputAction();
+	}
+}
+
+namespace UnityEngine.InputSystem.Utilities
+{
+	public struct ReadOnlyArray<T> : IReadOnlyList<T>, IEnumerable<T>
+	{
+		private readonly T[]? _array;
+
+		public ReadOnlyArray(T[] array)
+		{
+			_array = array;
+		}
+
+		public ReadOnlyArray(T[] array, int length)
+		{
+			if (array == null || length <= 0)
+			{
+				_array = Array.Empty<T>();
+				return;
+			}
+			T[] copy = new T[length];
+			Array.Copy(array, copy, length);
+			_array = copy;
+		}
+
+		public int Count => _array?.Length ?? 0;
+		public T this[int index] => _array != null ? _array[index] : default!;
+
+		public IEnumerator<T> GetEnumerator()
+		{
+			if (_array == null)
+			{
+				yield break;
+			}
+			for (int i = 0; i < _array.Length; i++)
+			{
+				yield return _array[i];
+			}
+		}
+
+		IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+		public T[] ToArray()
+		{
+			if (_array == null)
+			{
+				return Array.Empty<T>();
+			}
+			T[] copy = new T[_array.Length];
+			Array.Copy(_array, copy, _array.Length);
+			return copy;
+		}
+
+		public static implicit operator ReadOnlyArray<T>(T[] array) => new ReadOnlyArray<T>(array);
+	}
+
+	public class InternedString
+	{
+		public string value { get; set; } = "";
+		public InternedString(string value) { this.value = value ?? ""; }
+		public override string ToString() => value;
+	}
+
+	public static class InputControlPath
+	{
+		public static string ToHumanReadableString(string path) => path ?? "";
 	}
 }
 )UNITYSRC" },
@@ -10799,7 +14309,7 @@ namespace UnityEngine
 	/// the Unity importer (or creates one on demand) and mirrors the common
 	/// UnityEngine.AudioSource API.
 	/// </summary>
-	public partial class AudioSource : Component
+	public partial class AudioSource : ComponentBase
 	{
 		private AudioClip? _clip;
 		private bool _loop = false;
@@ -11113,8 +14623,8 @@ namespace UnityEngine
 		public void Stop()
 		{
 			GodotPlayer2D?.Stop();
-			Godot)UNITYSRC"
-R"UNITYSRC(Player3D?.Stop();
+			G)UNITYSRC"
+R"UNITYSRC(odotPlayer3D?.Stop();
 		}
 
 		public void Pause()
@@ -11348,7 +14858,7 @@ namespace UnityEngine
 		public bool richText { get; set; } = true;
 		public bool stretchWidth { get; set; } = false;
 		public bool stretchHeight { get; set; } = false;
-		public bool clipping { get; set; } = false;
+		public TextClipping clipping { get; set; } = TextClipping.Overflow;
 		public float fixedWidth { get; set; } = 0f;
 		public float fixedHeight { get; set; } = 0f;
 		public RectOffset border { get; set; } = new RectOffset();
@@ -11363,7 +14873,7 @@ namespace UnityEngine
 		public GUIStyleState onHover { get; set; } = new GUIStyleState();
 		public GUIStyleState onActive { get; set; } = new GUIStyleState();
 		public GUIContent? imagePosition { get; set; }
-		public TextClipping textClipping { get; set; } = TextClipping.Overflow;
+		public TextClipping textClipping { get => clipping; set => clipping = value; }
 
 		public GUIStyle() { }
 
@@ -11400,16 +14910,28 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
-	{ R"UNITYPATH(Resources/Material.cs)UNITYPATH", R"UNITYSRC(using Godot;
+	{ R"UNITYPATH(Resources/Material.cs)UNITYPATH", R"UNITYSRC(using System.Collections.Generic;
+using Godot;
 
 namespace UnityEngine
 {
+	[System.Flags]
+	public enum MaterialGlobalIlluminationFlags
+	{
+		None = 0,
+		RealtimeEmissive = 1,
+		BakedEmissive = 2,
+		EmissiveIsBlack = 4,
+		AnyEmissive = RealtimeEmissive | BakedEmissive
+	}
+
 	public class Material : Object
 	{
 		public Godot.ShaderMaterial? godot;
 		private Shader? _shader;
 		private Color _color = Color.white;
 		private Texture2D? _mainTexture;
+		private readonly Dictionary<string, Texture?> _textures = new Dictionary<string, Texture?>();
 
 		// ---- Constructors ----
 		public Material()
@@ -11463,6 +14985,7 @@ namespace UnityEngine
 			set
 			{
 				_mainTexture = value;
+				_textures["_MainTex"] = value;
 				if (value != null)
 					godot?.SetShaderParameter("_MainTex", value.godotTex);
 			}
@@ -11472,11 +14995,52 @@ namespace UnityEngine
 		public Vector2 mainTextureScale  { get; set; } = Vector2.one;
 
 		// ---- Shader parameters ----
+		private static string ResolveName(int nameID) => Shader.NameFromID(nameID) ?? nameID.ToString();
+
 		public void SetTexture(string name, Texture? tex)
 		{
+			if (string.IsNullOrEmpty(name))
+			{
+				return;
+			}
+			_textures[name] = tex;
+			if (name == "_MainTex" && tex is Texture2D texture2D)
+			{
+				_mainTexture = texture2D;
+			}
 			if (tex != null)
 				godot?.SetShaderParameter(name, tex.godotTex);
 		}
+
+		public void SetTexture(int nameID, Texture? tex) => SetTexture(ResolveName(nameID), tex);
+
+		public Texture? GetTexture(string name)
+		{
+			if (string.IsNullOrEmpty(name))
+			{
+				return null;
+			}
+			if (_textures.TryGetValue(name, out Texture? texture))
+			{
+				return texture;
+			}
+			if (name == "_MainTex")
+			{
+				return _mainTexture;
+			}
+			Godot.Variant value = godot?.GetShaderParameter(name) ?? default;
+			if (value.VariantType == Variant.Type.Object)
+			{
+				GodotObject? resource = value.AsGodotObject();
+				if (resource is Godot.Texture2D godotTexture)
+				{
+					return new Texture2D(godotTexture);
+				}
+			}
+			return null;
+		}
+
+		public Texture? GetTexture(int nameID) => GetTexture(ResolveName(nameID));
 
 		public void SetTextureOffset(string name, Vector2 offset)
 		{
@@ -11553,29 +15117,32 @@ namespace UnityEngine
 		public string[] shaderKeywords { get; set; } = new string[0];
 		public bool doubleSidedGI { get; set; }
 		public bool enableInstancing { get; set; }
+		public MaterialGlobalIlluminationFlags globalIlluminationFlags { get; set; } = MaterialGlobalIlluminationFlags.None;
 
 		public void SetFloat(string name, float value)
 			=> godot?.SetShaderParameter(name, value);
 
-		public void SetFloat(int nameID, float value) => SetFloat(nameID.ToString(), value);
+		public void SetFloat(int nameID, float value) => SetFloat(ResolveName(nameID), value);
 
 		public void SetInt(string name, int value)
 			=> godot?.SetShaderParameter(name, value);
 
-		public void SetInt(int nameID, int value) => SetInt(nameID.ToString(), value);
+		public void SetInt(int nameID, int value) => SetInt(ResolveName(nameID), value);
+		public void SetInteger(string name, int value) => SetInt(name, value);
+		public void SetInteger(int nameID, int value) => SetInt(ResolveName(nameID), value);
 
 		public void SetColor(string name, Color value)
 			=> godot?.SetShaderParameter(name, value.toGodot());
 
-		public void SetColor(int nameID, Color value) => SetColor(nameID.ToString(), value);
+		public void SetColor(int nameID, Color value) => SetColor(ResolveName(nameID), value);
 
 		public void SetVector(string name, Vector4 value)
 			=> godot?.SetShaderParameter(name, value.toGodot());
 
-		public void SetVector(int nameID, Vector4 value) => SetVector(nameID.ToString(), value);
+		public void SetVector(int nameID, Vector4 value) => SetVector(ResolveName(nameID), value);
 		public void SetVector(string name, Vector3 value)
 			=> godot?.SetShaderParameter(name, (Godot.Vector3)value);
-		public void SetVector(int nameID, Vector3 value) => SetVector(nameID.ToString(), value);
+		public void SetVector(int nameID, Vector3 value) => SetVector(ResolveName(nameID), value);
 
 		public void SetMatrix(string name, Matrix4x4 value)
 		{
@@ -11589,6 +15156,12 @@ namespace UnityEngine
 			return v.HasValue && v.Value.VariantType == Variant.Type.Float ? v.Value.AsSingle() : 0f;
 		}
 
+		public float GetFloat(int nameID) => GetFloat(ResolveName(nameID));
+		public int GetInt(string name) => Mathf.RoundToInt(GetFloat(name));
+		public int GetInt(int nameID) => Mathf.RoundToInt(GetFloat(nameID));
+		public int GetInteger(string name) => GetInt(name);
+		public int GetInteger(int nameID) => GetInt(nameID);
+
 		public Color GetColor(string name)
 		{
 			var v = godot?.GetShaderParameter(name);
@@ -11597,10 +15170,17 @@ namespace UnityEngine
 				var c = v.Value.AsColor();
 				return new Color(c.R, c.G, c.B, c.A);
 			}
+			if (_color != null && (name == "_Color" || name == "_BaseColor"))
+			{
+				return _color;
+			}
 			return Color.black;
 		}
 
+		public Color GetColor(int nameID) => GetColor(ResolveName(nameID));
+
 		public bool HasProperty(string name) => true; // Can't easily query Godot shader params
+		public bool HasProperty(int nameID) => HasProperty(ResolveName(nameID));
 
 		public void EnableKeyword(string keyword) { }
 		public void DisableKeyword(string keyword) { }
@@ -11616,6 +15196,33 @@ namespace UnityEngine
 	{
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Resources/PhysicMaterial.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
+{
+	public class PhysicMaterial : Object
+	{
+		public float dynamicFriction { get; set; } = 0.6f;
+		public float staticFriction { get; set; } = 0.6f;
+		public float bounciness { get; set; } = 0f;
+		public PhysicMaterialCombine frictionCombine { get; set; } = PhysicMaterialCombine.Average;
+		public PhysicMaterialCombine bounceCombine { get; set; } = PhysicMaterialCombine.Average;
+
+		public PhysicMaterial() { }
+
+		public PhysicMaterial(string name)
+		{
+			this.name = name;
+		}
+	}
+
+	public enum PhysicMaterialCombine
+	{
+		Average = 0,
+		Multiply = 1,
+		Minimum = 2,
+		Maximum = 3
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Resources/PhysicsMaterial2D.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine
 {
 	public class PhysicsMaterial2D : Object
@@ -11808,6 +15415,11 @@ namespace UnityEngine
 			_texture = null;
 		}
 
+		internal void SetSourceTexture(Godot.Texture2D? texture)
+		{
+			_texture = texture;
+		}
+
 		public void DiscardContents() { }
 
 		public void GenerateMips() { }
@@ -11857,6 +15469,7 @@ namespace UnityEngine
 )UNITYSRC" },
 	{ R"UNITYPATH(Resources/Resources.cs)UNITYPATH", R"UNITYSRC(using Godot;
 using System;
+using System.Collections.Generic;
 
 namespace UnityEngine
 {
@@ -11882,14 +15495,18 @@ namespace UnityEngine
 		/// </summary>
 		public static string ShaderExtension = ".gdshader";
 
-		public static T? Load<T>(string path) where T : Object
+		public static T? Load<T>(string path) where T : class
 		{
+			if (string.IsNullOrEmpty(path))
+			{
+				return null;
+			}
 			if (typeof(T) == typeof(Texture2D))
 			{
 				var godotTex = GD.Load<Godot.Texture2D>(ResourceRoot + path + TextureExtension);
 				if (godotTex == null) godotTex = GD.Load<Godot.Texture2D>(ResourceRoot + path + ".png");
 				if (godotTex == null) godotTex = GD.Load<Godot.Texture2D>(path); // try absolute
-				return godotTex != null ? (T)(Object)new Texture2D(godotTex) : null;
+				return godotTex != null ? (T)(object)new Texture2D(godotTex) : null;
 			}
 
 			if (typeof(T) == typeof(Font))
@@ -11897,7 +15514,7 @@ namespace UnityEngine
 				var godotFont = GD.Load<Godot.Font>(ResourceRoot + path + ".ttf");
 				if (godotFont == null) godotFont = GD.Load<Godot.Font>(ResourceRoot + path + ".otf");
 				if (godotFont == null) godotFont = GD.Load<Godot.Font>(path);
-				return godotFont != null ? (T)(Object)new Font(godotFont) : null;
+				return godotFont != null ? (T)(object)new Font(godotFont) : null;
 			}
 
 			if (typeof(T) == typeof(TextAsset))
@@ -11914,7 +15531,7 @@ namespace UnityEngine
 				{
 					return null;
 				}
-				return (T)(Object)new TextAsset(file.GetAsText());
+				return (T)(object)new TextAsset(file.GetAsText());
 			}
 
 			if (typeof(T) == typeof(Mesh))
@@ -11924,14 +15541,14 @@ namespace UnityEngine
 				if (godotMesh == null) return null;
 				var m = new Mesh();
 				m.SetGodotMesh(godotMesh);
-				return (T)(Object)m;
+				return (T)(object)m;
 			}
 
 			if (typeof(T) == typeof(Shader))
 			{
 				var godotShader = GD.Load<Godot.Shader>(ResourceRoot + path + ShaderExtension);
 				if (godotShader == null) godotShader = GD.Load<Godot.Shader>(path);
-				return godotShader != null ? (T)(Object)new Shader { godot = godotShader } : null;
+				return godotShader != null ? (T)(object)new Shader { godot = godotShader } : null;
 			}
 
 			if (typeof(T) == typeof(Material))
@@ -11942,10 +15559,123 @@ namespace UnityEngine
 				var shader = new Shader { godot = godotMat.Shader };
 				var mat = new Material(shader);
 				mat.godot = godotMat;
-				return (T)(Object)mat;
+				return (T)(object)mat;
+			}
+
+			if (typeof(T) == typeof(AudioClip))
+			{
+				string[] audioExtensions = { ".ogg", ".mp3", ".wav" };
+				foreach (string extension in audioExtensions)
+				{
+					Godot.AudioStream? stream = GD.Load<Godot.AudioStream>(ResourceRoot + path + extension);
+					if (stream == null)
+					{
+						stream = GD.Load<Godot.AudioStream>("res://" + path + extension);
+					}
+					if (stream != null)
+					{
+						AudioClip clip = new AudioClip
+						{
+							name = System.IO.Path.GetFileName(path),
+							godotStream = stream,
+							length = (float)stream.GetLength()
+						};
+						return (T)(object)clip;
+					}
+				}
+				return null;
+			}
+
+			if (typeof(ScriptableObject).IsAssignableFrom(typeof(T)) || typeof(Godot.Resource).IsAssignableFrom(typeof(T)))
+			{
+				Godot.Resource? resource = LoadGodotResource(path);
+				return resource as T;
 			}
 
 			Debug.LogError($"Resources.Load<{typeof(T).Name}>(\"{path}\"): type not supported.");
+			return null;
+		}
+
+		private static Godot.Resource? LoadGodotResource(string path)
+		{
+			string normalizedPath = path.Replace('\\', '/');
+			string[] candidates =
+			{
+				normalizedPath,
+				ResourceRoot + normalizedPath,
+				ResourceRoot + normalizedPath + ".tres",
+				ResourceRoot + normalizedPath + ".res",
+				"res://" + normalizedPath,
+				"res://" + normalizedPath + ".tres"
+			};
+			foreach (string candidate in candidates)
+			{
+				if (string.IsNullOrEmpty(candidate))
+				{
+					continue;
+				}
+				string resourcePath = candidate.StartsWith("res://") ? candidate : "res://" + candidate.TrimStart('/');
+				if (Godot.ResourceLoader.Exists(resourcePath))
+				{
+					Godot.Resource? loaded = GD.Load<Godot.Resource>(resourcePath);
+					if (loaded != null)
+					{
+						return loaded;
+					}
+				}
+			}
+			string baseDirectory = ResourceRoot.TrimEnd('/');
+			if (!baseDirectory.StartsWith("res://"))
+			{
+				baseDirectory = "res://" + baseDirectory.TrimStart('/');
+			}
+			string baseName = System.IO.Path.GetFileNameWithoutExtension(normalizedPath);
+			string? found = FindBakedResource(baseDirectory, baseName);
+			return string.IsNullOrEmpty(found) ? null : GD.Load<Godot.Resource>(found);
+		}
+
+		private static string? FindBakedResource(string directory, string baseName)
+		{
+			using DirAccess? dir = DirAccess.Open(directory);
+			if (dir == null)
+			{
+				return null;
+			}
+			dir.ListDirBegin();
+			while (true)
+			{
+				string entry = dir.GetNext();
+				if (string.IsNullOrEmpty(entry))
+				{
+					break;
+				}
+				if (entry == "." || entry == "..")
+				{
+					continue;
+				}
+				string entryPath = directory + "/" + entry;
+				if (dir.CurrentIsDir())
+				{
+					string? nested = FindBakedResource(entryPath, baseName);
+					if (!string.IsNullOrEmpty(nested))
+					{
+						return nested;
+					}
+					continue;
+				}
+				string extension = System.IO.Path.GetExtension(entry).ToLowerInvariant();
+				if (extension != ".tres" && extension != ".res")
+				{
+					continue;
+				}
+				string stem = System.IO.Path.GetFileNameWithoutExtension(entry);
+				if (stem.Equals(baseName, StringComparison.OrdinalIgnoreCase)
+					|| stem.StartsWith(baseName + "_", StringComparison.OrdinalIgnoreCase))
+				{
+					return entryPath;
+				}
+			}
+			dir.ListDirEnd();
 			return null;
 		}
 
@@ -12008,7 +15738,8 @@ namespace UnityEngine
 			{
 				return Load<AudioClip>(path);
 			}
-			Debug.LogWarning($"Resources.Load(\"{path}\", typeof({systemTypeInstance.Name})): type not supported.");
+			Debug.LogWarning($"Resources.Load(\"{path}\", ty)UNITYSRC"
+R"UNITYSRC(peof({systemTypeInstance.Name})): type not supported.");
 			return null;
 		}
 
@@ -12076,6 +15807,107 @@ namespace UnityEngine
 		}
 
 		public static void UnloadAsset(Object asset) { }
+
+		public static T[] FindObjectsOfTypeAll<T>() where T : class
+		{
+			return UnityObjectOps.FindObjectsOfType<T>(true);
+		}
+
+		public static Object[] FindObjectsOfTypeAll(Type type)
+		{
+			return type == null ? Array.Empty<Object>() : UnityObjectOps.FindObjectsOfType(type, true);
+		}
+
+		public static T[] LoadAll<T>(string path) where T : class
+		{
+			List<T> results = new List<T>();
+			if (string.IsNullOrEmpty(path))
+			{
+				return results.ToArray();
+			}
+			string directory = ResourceRoot.TrimEnd('/') + "/" + path.Trim('/');
+			if (!directory.StartsWith("res://") && !directory.StartsWith("user://"))
+			{
+				directory = "res://" + directory;
+			}
+			CollectAssetsInDirectory<T>(directory, path.Trim('/'), results);
+			return results.ToArray();
+		}
+
+		private static void CollectAssetsInDirectory<T>(string directory, string relativePrefix, List<T> results) where T : class
+		{
+			using DirAccess? dir = DirAccess.Open(directory);
+			if (dir == null)
+			{
+				return;
+			}
+			dir.ListDirBegin();
+			while (true)
+			{
+				string entry = dir.GetNext();
+				if (string.IsNullOrEmpty(entry))
+				{
+					break;
+				}
+				if (entry == "." || entry == "..")
+				{
+					continue;
+				}
+				string entryPath = directory + "/" + entry;
+				if (dir.CurrentIsDir())
+				{
+					CollectAssetsInDirectory<T>(entryPath, relativePrefix + "/" + entry, results);
+					continue;
+				}
+				string extension = System.IO.Path.GetExtension(entry).ToLowerInvariant();
+				if (extension != ".tres" && extension != ".res" && extension != ".scn" && extension != ".tscn"
+					&& extension != ".png" && extension != ".jpg" && extension != ".jpeg" && extension != ".webp"
+					&& extension != ".ogg" && extension != ".mp3" && extension != ".wav" && extension != ".ttf" && extension != ".otf")
+				{
+					continue;
+				}
+				string stem = System.IO.Path.GetFileNameWithoutExtension(entry);
+				if (typeof(GameObject).IsAssignableFrom(typeof(T)) && (extension == ".scn" || extension == ".tscn"))
+				{
+					try
+					{
+						PackedScene? packed = GD.Load<PackedScene>(entryPath);
+						if (packed != null)
+						{
+							Node? instance = packed.Instantiate();
+							if (instance != null)
+							{
+								GameObject? go = GameObject.ForNode(instance);
+								if (go != null && go is T typedGo)
+								{
+									results.Add(typedGo);
+								}
+								else
+								{
+									instance.QueueFree();
+								}
+							}
+						}
+					}
+					catch
+					{
+					}
+					continue;
+				}
+				try
+				{
+					T? asset = Load<T>(relativePrefix + "/" + stem);
+					if (asset != null)
+					{
+						results.Add(asset);
+					}
+				}
+				catch
+				{
+				}
+			}
+			dir.ListDirEnd();
+		}
 	}
 }
 )UNITYSRC" },
@@ -12091,6 +15923,7 @@ namespace UnityEngine
 		public Godot.Shader? godot;
 
 		private static readonly Dictionary<string, Shader> _builtin = new();
+		private static readonly Dictionary<int, string> _propertyNames = new();
 
 		public bool isSupported => true;
 
@@ -12111,8 +15944,14 @@ namespace UnityEngine
 				{
 					hash = hash * 31 + c;
 				}
+				_propertyNames[hash] = name;
 				return hash;
 			}
+		}
+
+		public static string? NameFromID(int nameID)
+		{
+			return _propertyNames.TryGetValue(nameID, out string? name) ? name : null;
 		}
 
 		public static void SetGlobalFloat(string name, float value) { }
@@ -12226,6 +16065,7 @@ namespace UnityEngine
 	{ R"UNITYPATH(Resources/Texture2D.cs)UNITYPATH", R"UNITYSRC(using System;
 using System.Collections.Generic;
 using Godot;
+using Unity.Collections;
 
 namespace UnityEngine
 {
@@ -12369,6 +16209,140 @@ namespace UnityEngine
 				}
 		}
 
+		public void SetPixels32(Color32[] colors, int miplevel = 0)
+		{
+			if (colors == null)
+			{
+				return;
+			}
+			EnsurePixelData();
+			int count = Math.Min(colors.Length, _pixelData!.Length);
+			for (int i = 0; i < count; i++)
+			{
+				_pixelData[i] = colors[i];
+			}
+		}
+
+		public void SetPixels32(int x, int y, int blockWidth, int blockHeight, Color32[] colors, int miplevel = 0)
+		{
+			if (colors == null)
+			{
+				return;
+			}
+			EnsurePixelData();
+			for (int j = 0; j < blockHeight; j++)
+			{
+				for (int i = 0; i < blockWidth; i++)
+				{
+					int idx = j * blockWidth + i;
+					if (idx >= colors.Length)
+					{
+						continue;
+					}
+					int px = x + i;
+					int py = y + j;
+					if (px >= 0 && px < _width && py >= 0 && py < _height)
+					{
+						_pixelData![py * _width + px] = colors[idx];
+					}
+				}
+			}
+		}
+
+		public Color32[] GetPixels32(int miplevel = 0)
+		{
+			Color[] pixels = GetPixels(miplevel);
+			Color32[] result = new Color32[pixels.Length];
+			for (int i = 0; i < pixels.Length; i++)
+			{
+				result[i] = pixels[i];
+			}
+			return result;
+		}
+
+		public void GetPixels32(Color32[] colors)
+		{
+			if (colors == null)
+			{
+				return;
+			}
+			Color32[] all = GetPixels32();
+			Array.Copy(all, colors, Math.Min(all.Length, colors.Length));
+		}
+
+		public void ReadPixels(Rect source, int destX, int destY)
+		{
+			ReadPixels(source, destX, destY, true);
+		}
+
+		public void ReadPixels(Rect source, int destX, int destY, bool recalculateMipMaps)
+		{
+			EnsurePixelData();
+			int sx = Mathf.RoundToInt(source.x);
+			int sy = Mathf.RoundToInt(source.y);
+			int sw = Mathf.Max(0, Mathf.RoundToInt(source.width));
+			int sh = Mathf.Max(0, Mathf.RoundToInt(source.height));
+
+			int sourceW = _width;
+			int sourceH = _height;
+			Color[]? sourcePixels = null;
+			RenderTexture? active = RenderTexture.active;
+			if (active?.godotTex != null)
+			{
+				try
+				{
+					Godot.Image? image = active.godotTex.GetImage();
+					if (image != null)
+					{
+						int iw = image.GetWidth();
+						int ih = image.GetHeight();
+						sourcePixels = new Color[iw * ih];
+						for (int y = 0; y < ih; y++)
+						{
+							for (int x = 0; x < iw; x++)
+							{
+								Godot.Color c = image.GetPixel(x, y);
+								sourcePixels[y * iw + x] = new Color(c.R, c.G, c.B, c.A);
+							}
+						}
+						sourceW = iw;
+						sourceH = ih;
+					}
+				}
+				catch
+				{
+					sourcePixels = null;
+				}
+			}
+			if (sourcePixels == null)
+			{
+				sourcePixels = _pixelData;
+			}
+			if (sourcePixels == null)
+			{
+				return;
+			}
+			for (int j = 0; j < sh; j++)
+			{
+				for (int i = 0; i < sw; i++)
+				{
+					int srcX = sx + i;
+					int srcY = sourceH - 1 - (sy + j);
+					int dstX = destX + i;
+					int dstY = destY + j;
+					if (srcX < 0 || srcX >= sourceW || srcY < 0 || srcY >= sourceH)
+					{
+						continue;
+					}
+					if (dstX < 0 || dstX >= _width || dstY < 0 || dstY >= _height)
+					{
+						continue;
+					}
+					_pixelData![dstY * _width + dstX] = sourcePixels[srcY * sourceW + srcX];
+				}
+			}
+		}
+
 		public void Apply(bool updateMipmaps = true, bool makeNoLongerReadable = false)
 		{
 			if (_pixelData == null) return;
@@ -12417,9 +16391,17 @@ namespace UnityEngine
 			{
 				var img = it.GetImage();
 				if (img != null)
-					return img.GetData();
+					return img.GetData())UNITYSRC"
+R"UNITYSRC(;
 			}
 			return Array.Empty<byte>();
+		}
+
+		public NativeArray<T> GetRawTextureData<T>() where T : struct
+		{
+			int bytesPerElement = Math.Max(1, System.Runtime.InteropServices.Marshal.SizeOf<T>());
+			int elementCount = Math.Max(1, (_width * _height * 4) / bytesPerElement);
+			return new NativeArray<T>(elementCount, Allocator.Persistent);
 		}
 
 		public bool Resize(int width, int height, TextureFormat format = TextureFormat.RGBA32, bool hasMipMap = false)
@@ -12455,6 +16437,72 @@ namespace UnityEngine
 	}
 }
 
+)UNITYSRC" },
+	{ R"UNITYPATH(Resources/Texture3D.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Volume texture compatibility type. Converted scripts can construct and
+	/// fill Texture3D data (for example procedural noise masks); the data is
+	/// retained in managed memory and exposed to Godot through GetPixels32.
+	/// </summary>
+	public class Texture3D : Texture
+	{
+		private int _width;
+		private int _height;
+		private int _depth;
+		private Color32[]? _pixels;
+
+		public override int width => _width;
+		public override int height => _height;
+		public int depth => _depth;
+		public TextureFormat format { get; private set; } = TextureFormat.RGBA32;
+		public bool isReadable => true;
+		public int mipmapCount => 1;
+
+		public Texture3D(int width, int height, int depth, TextureFormat textureFormat, bool mipChain)
+		{
+			_width = Math.Max(1, width);
+			_height = Math.Max(1, height);
+			_depth = Math.Max(1, depth);
+			format = textureFormat;
+			_pixels = new Color32[_width * _height * _depth];
+		}
+
+		public void SetPixels32(Color32[] colors, int miplevel = 0)
+		{
+			if (colors == null)
+			{
+				return;
+			}
+			_pixels = (Color32[])colors.Clone();
+		}
+
+		public Color32[] GetPixels32(int miplevel = 0)
+		{
+			return _pixels != null ? (Color32[])_pixels.Clone() : Array.Empty<Color32>();
+		}
+
+		public void SetPixels(Color[] colors, int miplevel = 0)
+		{
+			if (colors == null)
+			{
+				return;
+			}
+			var converted = new Color32[colors.Length];
+			for (int i = 0; i < colors.Length; i++)
+			{
+				converted[i] = colors[i];
+			}
+			_pixels = converted;
+		}
+
+		public void Apply(bool updateMipmaps = true, bool makeNoLongerReadable = false)
+		{
+		}
+	}
+}
 )UNITYSRC" },
 	{ R"UNITYPATH(SceneManagement/Scene.cs)UNITYPATH", R"UNITYSRC(using System;
 using System.Collections.Generic;
@@ -12506,8 +16554,16 @@ namespace UnityEngine.SceneManagement
 	public static class SceneManager
 	{
 		public static int sceneCount => 1;
-		public static int sceneCountInBuildSettings => Math.Max(1, _buildScenes.Count);
+		public static int sceneCountInBuildSettings
+		{
+			get
+			{
+				EnsureBuildScenes();
+				return Math.Max(1, _buildScenes.Count);
+			}
+		}
 		private static readonly List<string> _buildScenes = new List<string>();
+		private static bool _buildScenesScanned;
 		private static Scene _activeScene = new Scene { name = "Scene", path = "", buildIndex = 0, isLoaded = true };
 
 		public static event Action<Scene, LoadSceneMode>? sceneLoaded;
@@ -12521,6 +16577,7 @@ namespace UnityEngine.SceneManagement
 
 		public static void LoadScene(int sceneBuildIndex, LoadSceneMode mode = LoadSceneMode.Single)
 		{
+			EnsureBuildScenes();
 			if (sceneBuildIndex >= 0 && sceneBuildIndex < _buildScenes.Count)
 			{
 				ActiveGodotScene(_buildScenes[sceneBuildIndex]);
@@ -12590,6 +16647,7 @@ namespace UnityEngine.SceneManagement
 
 		public static Scene GetSceneByBuildIndex(int buildIndex)
 		{
+			EnsureBuildScenes();
 			if (buildIndex >= 0 && buildIndex < _buildScenes.Count)
 			{
 				return GetSceneByName(_buildScenes[buildIndex]);
@@ -12610,6 +16668,7 @@ namespace UnityEngine.SceneManagement
 			{
 				return;
 			}
+			EnsureBuildScenes();
 			SceneTree? tree = Engine.GetMainLoop() as SceneTree;
 			if (tree == null)
 			{
@@ -12660,6 +16719,98 @@ namespace UnityEngine.SceneManagement
 				_buildScenes.Add(sceneName);
 			}
 		}
+
+		internal static void EnsureBuildScenes()
+		{
+			if (_buildScenes.Count > 0 || _buildScenesScanned)
+			{
+				return;
+			}
+			_buildScenesScanned = true;
+			using DirAccess? dir = DirAccess.Open("res://Scenes");
+			if (dir == null)
+			{
+				return;
+			}
+			List<string> names = new List<string>();
+			dir.ListDirBegin();
+			while (true)
+			{
+				string entry = dir.GetNext();
+				if (string.IsNullOrEmpty(entry))
+				{
+					break;
+				}
+				if (entry == "." || entry == "..")
+				{
+					continue;
+				}
+				if (dir.CurrentIsDir())
+				{
+					continue;
+				}
+				string extension = System.IO.Path.GetExtension(entry).ToLowerInvariant();
+				if (extension == ".tscn" || extension == ".scn")
+				{
+					names.Add(System.IO.Path.GetFileNameWithoutExtension(entry));
+				}
+			}
+			dir.ListDirEnd();
+			names.Sort(StringComparer.OrdinalIgnoreCase);
+			foreach (string name in names)
+			{
+				RegisterBuildScene(name);
+			}
+		}
+
+		internal static IReadOnlyList<string> BuildScenes
+		{
+			get
+			{
+				EnsureBuildScenes();
+				return _buildScenes;
+			}
+		}
+	}
+
+	public static class SceneUtility
+	{
+		public static int GetBuildIndexByScenePath(string scenePath)
+		{
+			if (string.IsNullOrEmpty(scenePath))
+			{
+				return -1;
+			}
+			string normalized = scenePath.Replace('\\', '/');
+			string withoutExtension = normalized;
+			if (withoutExtension.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+			{
+				withoutExtension = withoutExtension.Substring(0, withoutExtension.Length - ".unity".Length);
+			}
+			string name = System.IO.Path.GetFileName(withoutExtension);
+			IReadOnlyList<string> scenes = SceneManager.BuildScenes;
+			for (int i = 0; i < scenes.Count; i++)
+			{
+				string entry = scenes[i];
+				if (entry.Equals(name, StringComparison.OrdinalIgnoreCase)
+					|| entry.Equals(withoutExtension, StringComparison.OrdinalIgnoreCase)
+					|| ("res://Scenes/" + entry + ".tscn").Equals(normalized, StringComparison.OrdinalIgnoreCase))
+				{
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		public static string GetScenePathByBuildIndex(int buildIndex)
+		{
+			IReadOnlyList<string> scenes = SceneManager.BuildScenes;
+			if (buildIndex >= 0 && buildIndex < scenes.Count)
+			{
+				return "Assets/Scenes/" + scenes[buildIndex] + ".unity";
+			}
+			return "";
+		}
 	}
 }
 )UNITYSRC" },
@@ -12702,6 +16853,39 @@ namespace UnityEngine
 			set => DisplayServer.WindowSetMode(value ? DisplayServer.WindowMode.Fullscreen : DisplayServer.WindowMode.Windowed);
 		}
 
+		public static FullScreenMode fullScreenMode
+		{
+			get
+			{
+				DisplayServer.WindowMode mode = DisplayServer.WindowGetMode();
+				if (mode == DisplayServer.WindowMode.Fullscreen)
+				{
+					return FullScreenMode.FullScreenWindow;
+				}
+				if (mode == DisplayServer.WindowMode.Maximized)
+				{
+					return FullScreenMode.MaximizedWindow;
+				}
+				return FullScreenMode.Windowed;
+			}
+			set
+			{
+				switch (value)
+				{
+					case FullScreenMode.ExclusiveFullScreen:
+					case FullScreenMode.FullScreenWindow:
+						DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
+						break;
+					case FullScreenMode.MaximizedWindow:
+						DisplayServer.WindowSetMode(DisplayServer.WindowMode.Maximized);
+						break;
+					default:
+						DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
+						break;
+				}
+			}
+		}
+
 		public static Resolution currentResolution
 		{
 			get => new Resolution { width = width, height = height };
@@ -12719,6 +16903,20 @@ namespace UnityEngine
 			else
 				DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
 		}
+
+		public static void SetResolution(int width, int height, FullScreenMode preferredFullscreenMode, int preferredRefreshRate = 0)
+		{
+			DisplayServer.WindowSetSize(new Vector2I(width, height));
+			fullScreenMode = preferredFullscreenMode;
+		}
+	}
+
+	public enum FullScreenMode
+	{
+		ExclusiveFullScreen = 0,
+		FullScreenWindow = 1,
+		MaximizedWindow = 2,
+		Windowed = 3
 	}
 
 	public enum ScreenOrientation
@@ -13182,6 +17380,7 @@ R"UNITYSRC(gModes.Normal : TextWrappingModes.NoWrap;
 		public bool isTextObjectScaleStatic { get; set; } = false;
 		public bool autoSizeTextContainer { get; set; } = false;
 		public bool isOverlay { get; set; } = false;
+		public bool enableKerning { get; set; } = true;
 
 		public Vector2 GetPreferredValues() => new Vector2(preferredWidth, preferredHeight);
 		public Vector2 GetPreferredValues(float width, float height) => new Vector2(preferredWidth, preferredHeight);
@@ -13273,7 +17472,7 @@ R"UNITYSRC(gModes.Normal : TextWrappingModes.NoWrap;
 		BottomRight = 8
 	}
 
-	public class TextContainer : Component
+	public class TextContainer : ComponentBase
 	{
 		public Vector2 margin { get; set; } = Vector2.zero;
 		public bool enableAutoSizing { get; set; } = false;
@@ -13340,9 +17539,9 @@ R"UNITYSRC(gModes.Normal : TextWrappingModes.NoWrap;
 		public Color selectionColor { get; set; } = new Color(0.658f, 0.807f, 1f, 0.5f);
 		public bool shouldHideMobileInput { get; set; } = true;
 		public bool shouldHideSoftKeyboard { get; set; } = false;
-		public bool multiLine => lineType == LineType.MultiLineNewline || lineType == LineType.MultiLineSubmit;
-		p)UNITYSRC"
-R"UNITYSRC(ublic int selectionAnchorPosition
+		public bool multiLine => lineType == LineType.MultiLi)UNITYSRC"
+R"UNITYSRC(neNewline || lineType == LineType.MultiLineSubmit;
+		public int selectionAnchorPosition
 		{
 			get => _selectionAnchorPosition;
 			set => _selectionAnchorPosition = value;
@@ -13525,7 +17724,7 @@ R"UNITYSRC(ublic int selectionAnchorPosition
 		public float size { get; set; } = 0.2f;
 	}
 
-	public partial class TMP_SpriteAnimator : Component
+	public partial class TMP_SpriteAnimator : ComponentBase
 	{
 		public void StopAllAnimations() { }
 	}
@@ -13637,12 +17836,78 @@ R"UNITYSRC(ublic int selectionAnchorPosition
 		public UnityEngine.Bounds lineExtents;
 	}
 
+	public sealed class TMPUV0Array
+	{
+		private Vector4[] values;
+
+		public TMPUV0Array()
+		{
+			values = Array.Empty<Vector4>();
+		}
+
+		public TMPUV0Array(Vector4[] source)
+		{
+			values = source ?? Array.Empty<Vector4>();
+		}
+
+		public TMPUV0Array(Vector2[] source)
+		{
+			if (source == null)
+			{
+				values = Array.Empty<Vector4>();
+				return;
+			}
+			values = new Vector4[source.Length];
+			for (int i = 0; i < source.Length; i++)
+			{
+				values[i] = new Vector4(source[i].x, source[i].y, 0.0f, 0.0f);
+			}
+		}
+
+		public int Length => values.Length;
+
+		public Vector4 this[int index]
+		{
+			get => values[index];
+			set => values[index] = value;
+		}
+
+		public TMPUV0Array CloneArray()
+		{
+			return new TMPUV0Array((Vector4[])values.Clone());
+		}
+
+		public static implicit operator TMPUV0Array(Vector4[] source) => new TMPUV0Array(source);
+
+		public static implicit operator TMPUV0Array(Vector2[] source) => new TMPUV0Array(source);
+
+		public static implicit operator Vector4[](TMPUV0Array source)
+		{
+			return source != null ? source.values : Array.Empty<Vector4>();
+		}
+
+		public static implicit operator Vector2[](TMPUV0Array source)
+		{
+			if (source == null)
+			{
+				return Array.Empty<Vector2>();
+			}
+			Vector2[] result = )UNITYSRC"
+R"UNITYSRC(new Vector2[source.values.Length];
+			for (int i = 0; i < source.values.Length; i++)
+			{
+				result[i] = new Vector2(source.values[i].x, source.values[i].y);
+			}
+			return result;
+		}
+	}
+
 	public class TMP_MeshInfo
 	{
 		public Vector3[] vertices = Array.Empty<Vector3>();
 		public Vector3[] normals = Array.Empty<Vector3>();
 		public Vector4[] tangents = Array.Empty<Vector4>();
-		public Vector4[] uvs0 = Array.Empty<Vector4>();
+		public TMPUV0Array uvs0 = new TMPUV0Array();
 		public Vector2[] uvs2 = Array.Empty<Vector2>();
 		public Color32[] colors32 = Array.Empty<Color32>();
 		public UIVertex[] uiVertices = Array.Empty<UIVertex>();
@@ -13674,8 +17939,7 @@ R"UNITYSRC(ublic int selectionAnchorPosition
 		public int characterCount;
 		public int lineCount;
 		public int wordCount;
-		public)UNITYSRC"
-R"UNITYSRC( int spaceCount;
+		public int spaceCount;
 		public int spriteCount;
 		public int linkCount;
 		public int pageCount = 1;
@@ -13695,7 +17959,7 @@ R"UNITYSRC( int spaceCount;
 					vertices = (Vector3[])meshInfo[i].vertices.Clone(),
 					normals = (Vector3[])meshInfo[i].normals.Clone(),
 					tangents = (Vector4[])meshInfo[i].tangents.Clone(),
-					uvs0 = (Vector4[])meshInfo[i].uvs0.Clone(),
+					uvs0 = meshInfo[i].uvs0.CloneArray(),
 					uvs2 = (Vector2[])meshInfo[i].uvs2.Clone(),
 					colors32 = (Color32[])meshInfo[i].colors32.Clone(),
 					uiVertices = (UIVertex[])meshInfo[i].uiVertices.Clone()
@@ -13846,7 +18110,8 @@ R"UNITYSRC( int spaceCount;
 		public static bool IsIntersectingRectTransform(RectTransform rectTransform, Vector3 position, Camera? camera) => false;
 		public static int FindIntersectingCharacter(TMP_Text text, Vector3 position, Camera? camera, bool visibleOnly) => -1;
 		public static int FindNearestCharacterOnLine(TMP_Text text, Vector3 position, int line, Camera? camera, bool visibleOnly) => -1;
-		public static int FindIntersectingWord(TMP_Text text, Vector3 position, Camera? camera) => -1;
+		public static int FindIntersectingWord(TMP_Text text, )UNITYSRC"
+R"UNITYSRC(Vector3 position, Camera? camera) => -1;
 		public static int FindIntersectingLine(TMP_Text text, Vector3 position, Camera? camera) => -1;
 		public static int FindIntersectingLink(TMP_Text text, Vector3 position, Camera? camera) => -1;
 		public static bool IsPointInsideRectangle(Rect rect, Vector2 point) => false;
@@ -13913,6 +18178,558 @@ namespace UnityEngine.TextCore.LowLevel
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Unity.AI.Navigation/NavMeshSurface.cs)UNITYPATH", R"UNITYSRC(using UnityEngine;
+using UnityEngine.AI;
+
+namespace Unity.AI.Navigation
+{
+	public enum CollectObjects
+	{
+		All = 0,
+		Volume = 1,
+		Children = 2,
+		MarkedWithModifier = 3
+	}
+
+	public enum NavMeshCollectGeometry
+	{
+		RenderMeshes = 0,
+		PhysicsColliders = 1
+	}
+
+	/// <summary>
+	/// Compatibility surface for Unity's AI Navigation package. Redot projects
+	/// use Godot navigation; this wrapper lets scripts request rebuilds without
+	/// requiring the Unity navigation bake pipeline.
+	/// </summary>
+	public partial class NavMeshSurface : MonoBehaviour
+	{
+		public CollectObjects collectObjects { get; set; } = CollectObjects.All;
+		public NavMeshCollectGeometry useGeometry { get; set; } = NavMeshCollectGeometry.RenderMeshes;
+		public LayerMask layerMask { get; set; } = ~0;
+		public int defaultArea { get; set; }
+		public int agentTypeID { get; set; }
+		public NavMeshData? navMeshData { get; set; }
+		public bool overrideTileSize { get; set; }
+		public int tileSize { get; set; } = 256;
+		public bool overrideVoxelSize { get; set; }
+		public float voxelSize { get; set; } = 0.16666667f;
+		public bool buildHeightMesh { get; set; }
+		public float minRegionArea { get; set; }
+		public bool overrideVoxelSizeValue => overrideVoxelSize;
+
+		public void BuildNavMesh()
+		{
+			navMeshData ??= new NavMeshData();
+		}
+
+		public AsyncOperation BuildNavMeshAsync()
+		{
+			BuildNavMesh();
+			return new AsyncOperation { isDone = true, progress = 1f };
+		}
+
+		public AsyncOperation UpdateNavMesh(NavMeshData data)
+		{
+			navMeshData = data;
+			return new AsyncOperation { isDone = true, progress = 1f };
+		}
+
+		public void AddData()
+		{
+			navMeshData ??= new NavMeshData();
+		}
+
+		public void RemoveData()
+		{
+			navMeshData = null;
+		}
+
+		public void RemoveAllNavMeshData()
+		{
+			navMeshData = null;
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityCollections/Collections.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections;
+using System.Collections.Generic;
+
+namespace Unity.Collections
+{
+	public enum Allocator
+	{
+		Invalid = 0,
+		None = 1,
+		Temp = 2,
+		TempJob = 3,
+		Persistent = 4
+	}
+
+	public enum NativeArrayOptions
+	{
+		UninitializedMemory = 0,
+		ClearMemory = 1
+	}
+
+	[AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter)]
+	public sealed class ReadOnlyAttribute : Attribute
+	{
+	}
+
+	[AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter)]
+	public sealed class WriteOnlyAttribute : Attribute
+	{
+	}
+
+	[AttributeUsage(AttributeTargets.Field)]
+	public sealed class DeallocateOnJobCompletionAttribute : Attribute
+	{
+	}
+
+	[AttributeUsage(AttributeTargets.Field)]
+	public sealed class NativeDisableParallelForRestrictionAttribute : Attribute
+	{
+	}
+
+	[AttributeUsage(AttributeTargets.Field)]
+	public sealed class NativeDisableContainerSafetyRestrictionAttribute : Attribute
+	{
+	}
+
+	/// <summary>
+	/// Managed stand-in for Unity's unmanaged NativeArray. It keeps the same
+	/// value-type semantics and indexing surface while backing storage with a
+	/// regular array so converted scripts can run without native interop.
+	/// </summary>
+	public struct NativeArray<T> : IDisposable, IEnumerable<T>, IEquatable<NativeArray<T>> where T : struct
+	{
+		private T[]? _data;
+
+		public NativeArray(int length, Allocator allocator, NativeArrayOptions options = NativeArrayOptions.ClearMemory)
+		{
+			_data = new T[Math.Max(0, length)];
+		}
+
+		public NativeArray(T[] array, Allocator allocator)
+		{
+			_data = array ?? Array.Empty<T>();
+		}
+
+		public NativeArray(NativeArray<T> array, Allocator allocator)
+		{
+			_data = array._data == null ? Array.Empty<T>() : (T[])array._data.Clone();
+		}
+
+		public int Length => _data?.Length ?? 0;
+
+		public bool IsCreated => _data != null;
+
+		public ref T this[int index]
+		{
+			get
+			{
+				if (_data == null)
+				{
+					throw new ObjectDisposedException(nameof(NativeArray<T>));
+				}
+				return ref _data[index];
+			}
+		}
+
+		public void Dispose()
+		{
+			_data = null;
+		}
+
+		public T[] ToArray()
+		{
+			if (_data == null)
+			{
+				return Array.Empty<T>();
+			}
+			T[] copy = new T[_data.Length];
+			Array.Copy(_data, copy, _data.Length);
+			return copy;
+		}
+
+		public void CopyFrom(T[] array)
+		{
+			if (_data == null || array == null)
+			{
+				return;
+			}
+			Array.Copy(array, _data, Math.Min(array.Length, _data.Length));
+		}
+
+		public void CopyFrom(NativeArray<T> array)
+		{
+			if (_data == null || array._data == null)
+			{
+				return;
+			}
+			Array.Copy(array._data, _data, Math.Min(array._data.Length, _data.Length));
+		}
+
+		public void CopyTo(T[] array)
+		{
+			if (_data == null || array == null)
+			{
+				return;
+			}
+			Array.Copy(_data, array, Math.Min(array.Length, _data.Length));
+		}
+
+		public void CopyTo(NativeArray<T> array)
+		{
+			array.CopyFrom(this);
+		}
+
+		public NativeArray<T> GetSubArray(int start, int length)
+		{
+			if (_data == null)
+			{
+				return default;
+			}
+			T[] sub = new T[Math.Max(0, length)];
+			Array.Copy(_data, start, sub, 0, Math.Min(sub.Length, Math.Max(0, _data.Length - start)));
+			return new NativeArray<T>(sub, Allocator.None);
+		}
+
+		public NativeArray<U> Reinterpret<U>() where U : struct
+		{
+			int count = Length * System.Runtime.InteropServices.Marshal.SizeOf<T>() / Math.Max(1, System.Runtime.InteropServices.Marshal.SizeOf<U>());
+			return new NativeArray<U>(new U[count], Allocator.None);
+		}
+
+		public NativeArray<T> AsReadOnly() => this;
+
+		public IEnumerator<T> GetEnumerator()
+		{
+			if (_data == null)
+			{
+				yield break;
+			}
+			for (int i = 0; i < _data.Length; i++)
+			{
+				yield return _data[i];
+			}
+		}
+
+		IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+		public bool Equals(NativeArray<T> other) => ReferenceEquals(_data, other._data);
+
+		public override bool Equals(object? obj) => obj is NativeArray<T> other && Equals(other);
+
+		public override int GetHashCode() => _data?.GetHashCode() ?? 0;
+
+		public static bool operator ==(NativeArray<T> left, NativeArray<T> right) => left.Equals(right);
+
+		public static bool operator !=(NativeArray<T> left, NativeArray<T> right) => !left.Equals(right);
+
+		public static implicit operator NativeArray<T>(T[] array) => new NativeArray<T>(array, Allocator.None);
+	}
+
+	public struct NativeSlice<T> where T : struct
+	{
+		private T[]? _data;
+		private int _start;
+		private int _length;
+
+		public NativeSlice(NativeArray<T> array, int start, int length)
+		{
+			_data = array.ToArray();
+			_start = start;
+			_length = length;
+		}
+
+		public int Length => _length;
+		public T this[int index] => _data![_start + index];
+	}
+
+	public static class NativeArrayExtensions
+	{
+		public static bool IsCreated<T>(this NativeArray<T> array) where T : struct => array.IsCreated;
+	}
+
+	public static class NativeSortExtension
+	{
+		public static void Sort<T>(this NativeArray<T> array) where T : struct, IComparable<T>
+		{
+			T[] values = array.ToArray();
+			Array.Sort(values);
+			array.CopyFrom(values);
+		}
+	}
+}
+
+namespace Unity.Collections.LowLevel.Unsafe
+{
+	[AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter)]
+	public sealed class NativeDisableUnsafePtrRestrictionAttribute : Attribute
+	{
+	}
+
+	[AttributeUsage(AttributeTargets.Struct)]
+	public sealed class NativeContainerAttribute : Attribute
+	{
+	}
+
+	[AttributeUsage(AttributeTargets.Struct)]
+	public sealed class NativeContainerIsReadOnlyAttribute : Attribute
+	{
+	}
+
+	public static class NativeArrayUnsafeUtility
+	{
+		public static unsafe NativeArray<T> ConvertExistingDataToNativeArray<T>(void* dataPointer, int length, Unity.Collections.Allocator allocator) where T : struct
+		{
+			return new NativeArray<T>(length, allocator);
+		}
+
+		public static unsafe void* GetUnsafePtr<T>(this Unity.Collections.NativeArray<T> array) where T : struct
+		{
+			return null;
+		}
+
+		public static unsafe void* GetUnsafeReadOnlyPtr<T>(this Unity.Collections.NativeArray<T> array) where T : struct
+		{
+			return null;
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.AI/AI.cs)UNITYPATH", R"UNITYSRC(using System;
+using Godot;
+
+namespace UnityEngine.AI
+{
+	public enum ObstacleAvoidanceType
+	{
+		NoObstacleAvoidance = 0,
+		LowQualityObstacleAvoidance = 1,
+		MedQualityObstacleAvoidance = 2,
+		GoodQualityObstacleAvoidance = 3,
+		HighQualityObstacleAvoidance = 4
+	}
+
+	public enum NavMeshPathStatus
+	{
+		PathComplete = 0,
+		PathPartial = 1,
+		PathInvalid = 2
+	}
+
+	public enum NavMeshBuildSettings
+	{
+		None = 0
+	}
+
+	public struct NavMeshHit
+	{
+		public Vector3 position;
+		public Vector3 normal;
+		public float distance;
+		public int mask;
+		public bool hit;
+	}
+
+	public class NavMeshPath
+	{
+		public Vector3[] corners = Array.Empty<Vector3>();
+		public NavMeshPathStatus status = NavMeshPathStatus.PathInvalid;
+
+		public void ClearCorners()
+		{
+			corners = Array.Empty<Vector3>();
+			status = NavMeshPathStatus.PathInvalid;
+		}
+	}
+
+	public class NavMeshData : Object
+	{
+		public Bounds sourceBounds { get; set; }
+		public Vector3 position { get; set; }
+		public Quaternion rotation { get; set; } = Quaternion.identity;
+	}
+
+	public static class NavMesh
+	{
+		public const int AllAreas = -1;
+		public const int WalkableAreaModifier = 0;
+
+		public static bool SamplePosition(Vector3 sourcePosition, out NavMeshHit hit, float maxDistance, int areaMask)
+		{
+			hit = new NavMeshHit
+			{
+				position = sourcePosition,
+				normal = Vector3.up,
+				distance = 0f,
+				mask = areaMask,
+				hit = true
+			};
+			return true;
+		}
+
+		public static bool CalculatePath(Vector3 sourcePosition, Vector3 targetPosition, int areaMask, NavMeshPath path)
+		{
+			if (path == null)
+			{
+				return false;
+			}
+			path.corners = new[] { sourcePosition, targetPosition };
+			path.status = NavMeshPathStatus.PathComplete;
+			return true;
+		}
+
+		public static bool Raycast(Vector3 sourcePosition, Vector3 targetPosition, out NavMeshHit hit, int areaMask)
+		{
+			hit = new NavMeshHit
+			{
+				position = targetPosition,
+				normal = Vector3.up,
+				distance = Vector3.Distance(sourcePosition, targetPosition),
+				mask = areaMask,
+				hit = true
+			};
+			return true;
+		}
+
+		public static bool FindClosestEdge(Vector3 sourcePosition, out NavMeshHit hit, int areaMask)
+		{
+			hit = new NavMeshHit
+			{
+				position = sourcePosition,
+				normal = Vector3.up,
+				distance = float.MaxValue,
+				mask = areaMask,
+				hit = false
+			};
+			return false;
+		}
+
+		public static void AddNavMeshData(NavMeshData data) { }
+		public static void AddNavMeshData(NavMeshData data, Vector3 position, Quaternion rotation) { }
+		public static void RemoveNavMeshData(NavMeshData data) { }
+		public static void RemoveAllNavMeshData() { }
+		public static int GetAreaFromName(string areaName) => 0;
+		public static float GetAreaCost(int areaIndex) => 1f;
+		public static void SetAreaCost(int areaIndex, float cost) { }
+	}
+
+	public class NavMeshAgent : ComponentBase
+	{
+		private bool _onNavMesh = true;
+		private Vector3 _destination;
+		private bool _hasPath;
+
+		public float speed { get; set; } = 3.5f;
+		public float angularSpeed { get; set; } = 120f;
+		public float acceleration { get; set; } = 8f;
+		public float stoppingDistance { get; set; } = 0f;
+		public bool updatePosition { get; set; } = true;
+		public bool updateRotation { get; set; } = true;
+		public bool updateUpAxis { get; set; } = true;
+		public float radius { get; set; } = 0.5f;
+		public float height { get; set; } = 2f;
+		public float baseOffset { get; set; } = 0f;
+		public bool autoTraverseOffMeshLink { get; set; } = true;
+		public bool autoBraking { get; set; } = true;
+		public bool autoRepath { get; set; } = true;
+		public ObstacleAvoidanceType obstacleAvoidanceType { get; set; } = ObstacleAvoidanceType.HighQualityObstacleAvoidance;
+		public int avoidancePriority { get; set; } = 50;
+		public bool isStopped { get; set; }
+		public bool pathPending { get; set; }
+		public bool hasPath { get => _hasPath; set => _hasPath = value; }
+		public bool isOnNavMesh => enabled && _onNavMesh;
+		public Vector3 velocity { get; set; }
+		public Vector3 desiredVelocity { get; set; }
+		public Vector3 steeringTarget { get; set; }
+		public Vector3 destination { get => _destination; set => _destination = value; }
+		public Vector3 nextPosition
+		{
+			get => transform.position;
+			set => transform.position = value;
+		}
+		public Vector3 nextPositionRaw => transform.position;
+		public NavMeshPath path { get; } = new NavMeshPath();
+		public int areaMask { get; set; } = NavMesh.AllAreas;
+		public int agentTypeID { get; set; }
+		public float remainingDistance
+		{
+			get
+			{
+				if (!_hasPath)
+				{
+					return 0f;
+				}
+				return Vector3.Distance(transform.position, _destination);
+			}
+		}
+		public float baseOffsetValue => baseOffset;
+		public bool isPathStale => false;
+
+		public void SetDestination(Vector3 target)
+		{
+			_destination = target;
+			_hasPath = true;
+			pathPending = false;
+			path.corners = new[] { transform.position, target };
+			path.status = NavMeshPathStatus.PathComplete;
+			steeringTarget = target;
+		}
+
+		public bool CalculatePath(Vector3 targetPosition, NavMeshPath path)
+		{
+			if (path == null)
+			{
+				return false;
+			}
+			path.corners = new[] { transform.position, targetPosition };
+			path.status = NavMeshPathStatus.PathComplete;
+			return true;
+		}
+
+		public void ResetPath()
+		{
+			_hasPath = false;
+			pathPending = false;
+			velocity = Vector3.zero;
+			desiredVelocity = Vector3.zero;
+		}
+
+		public void Stop()
+		{
+			isStopped = true;
+			velocity = Vector3.zero;
+			desiredVelocity = Vector3.zero;
+		}
+
+		public void Resume()
+		{
+			isStopped = false;
+		}
+
+		public bool Warp(Vector3 newPosition)
+		{
+			transform.position = newPosition;
+			_onNavMesh = true;
+			return true;
+		}
+
+		public void Move(Vector3 offset)
+		{
+			transform.position += offset;
+		}
+
+		public void SetAreaCost(int areaIndex, float areaCost) { }
+		public float GetAreaCost(int areaIndex) => 1f;
+		public void SetPath(NavMeshPath path) { }
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(UnityEngine.Networking/DownloadHandler.cs)UNITYPATH", R"UNITYSRC(using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -13939,10 +18756,23 @@ namespace UnityEngine.Networking
 			}
 		}
 
-		public extern bool isDone {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
+		internal bool _isDone;
+		public bool isDone => _isDone;
+
+		internal void MarkDone()
+		{
+			_isDone = true;
+		}
+
+		protected byte[]? _data;
+		internal void SetData(byte[]? data)
+		{
+			_data = data;
+		}
+
+		internal byte[] GetDataInternal()
+		{
+			return GetData();
 		}
 
 		public string text {
@@ -13980,9 +18810,7 @@ namespace UnityEngine.Networking
 			return (T)((object)www.downloadHandler);
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private static extern void INTERNAL_CALL_InternalCreateAssetBundleCached (DownloadHandler self, string url, string name, ref Hash128 hash, uint crc);
+
 
 		//
 		// Methods
@@ -13998,13 +18826,11 @@ namespace UnityEngine.Networking
 			GC.SuppressFinalize (this);
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern string GetContentType ();
+		private string GetContentType () => "";
 
 		protected virtual byte[] GetData ()
 		{
-			return null;
+			return _data!;
 		}
 
 		[UsedByNativeCode]
@@ -14055,27 +18881,15 @@ namespace UnityEngine.Networking
 			return result;
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalCreateAssetBundle (string url, uint crc);
+		internal void InternalCreateAssetBundle (string url, uint crc) { }
 
-		internal void InternalCreateAssetBundleCached (string url, string name, Hash128 hash, uint crc)
-		{
-			DownloadHandler.INTERNAL_CALL_InternalCreateAssetBundleCached (this, url, name, ref hash, crc);
-		}
+		internal void InternalCreateAssetBundleCached (string url, string name, Hash128 hash, uint crc) { }
 
-		internal void InternalCreateBuffer ()
-		{
-			Debug.Log("Implement 'InternalCreateBuffer'");
-		}
+		internal void InternalCreateBuffer () { }
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalCreateScript ();
+		internal void InternalCreateScript () { }
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern void InternalDestroy ();
+		private void InternalDestroy () { }
 
 		[UsedByNativeCode]
 		protected virtual void ReceiveContentLength (int contentLength)
@@ -14155,6 +18969,83 @@ namespace UnityEngine.Networking
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.Networking/DownloadHandlerAudioClip.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.IO;
+using UnityEngine;
+
+namespace UnityEngine.Networking
+{
+	public sealed class DownloadHandlerAudioClip : DownloadHandler
+	{
+		private AudioClip? _audioClip;
+		private readonly string _url;
+		private readonly AudioType _audioType;
+
+		public DownloadHandlerAudioClip(string url, AudioType audioType)
+		{
+			_url = url ?? "";
+			_audioType = audioType;
+		}
+
+		public AudioClip? audioClip => _audioClip;
+
+		public static AudioClip GetContent(UnityWebRequest www)
+		{
+			return GetCheckedDownloader<DownloadHandlerAudioClip>(www).audioClip!;
+		}
+
+		internal void LoadAudio(string localPath)
+		{
+			Godot.AudioStream? stream = null;
+			try
+			{
+				if (localPath.StartsWith("res://", StringComparison.OrdinalIgnoreCase))
+				{
+					stream = Godot.GD.Load<Godot.AudioStream>(localPath);
+				}
+				else
+				{
+					string extension = Path.GetExtension(localPath).ToLowerInvariant();
+					if (_audioType == AudioType.OGGVORBIS || extension == ".ogg")
+					{
+						stream = Godot.AudioStreamOggVorbis.LoadFromFile(localPath);
+					}
+					else if (_audioType == AudioType.MPEG || extension == ".mp3")
+					{
+						stream = Godot.AudioStreamMP3.LoadFromFile(localPath);
+					}
+					else
+					{
+						try
+						{
+							stream = Godot.GD.Load<Godot.AudioStream>(localPath);
+						}
+						catch
+						{
+							stream = null;
+						}
+					}
+				}
+			}
+			catch
+			{
+				stream = null;
+			}
+			_audioClip = new AudioClip
+			{
+				name = Path.GetFileNameWithoutExtension(localPath),
+				godotStream = stream,
+				length = stream != null ? (float)stream.GetLength() : 0f
+			};
+		}
+
+		protected override byte[] GetData()
+		{
+			return _data ?? Array.Empty<byte>();
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(UnityEngine.Networking/DownloadHandlerBuffer.cs)UNITYPATH", R"UNITYSRC(using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -14184,14 +19075,15 @@ namespace UnityEngine.Networking
 		//
 		// Methods
 		//
-		protected override byte[] GetData ()
+		internal void SetBufferData(byte[]? data)
 		{
-			return this.InternalGetData ();
+			this.SetData(data);
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern byte[] InternalGetData ();
+		protected override byte[] GetData ()
+		{
+			return base.GetData ();
+		}
 	}
 }
 )UNITYSRC" },
@@ -14232,7 +19124,7 @@ using UnityEngine.Scripting;
 namespace UnityEngine.Networking
 {
 	[StructLayout (LayoutKind.Sequential)]
-	public sealed class UnityWebRequest : IDisposable
+	public sealed partial class UnityWebRequest : IDisposable
 	{
 		//
 		// Static Fields
@@ -14260,14 +19152,7 @@ namespace UnityEngine.Networking
 		//
 		// Properties
 		//
-		public extern bool chunkedTransfer {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public bool chunkedTransfer { get; set; }
 
 		public bool disposeDownloadHandlerOnDispose {
 			get;
@@ -14279,38 +19164,16 @@ namespace UnityEngine.Networking
 			set;
 		}
 
-		public extern ulong downloadedBytes {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public ulong downloadedBytes { get; internal set; }
 
-		public extern DownloadHandler downloadHandler {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public DownloadHandler? downloadHandler { get; set; }
 
-		public extern float downloadProgress {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public float downloadProgress { get; internal set; }
 
-		public extern string error {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		internal string _error = "";
+		public string error => _error;
 
-		public extern bool isDone {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public bool isDone { get; internal set; }
 
 		[Obsolete ("UnityWebRequest.isError has been renamed to isNetworkError for clarity. (UnityUpgradable) -> isNetworkError", false)]
 		public bool isError {
@@ -14319,23 +19182,11 @@ namespace UnityEngine.Networking
 			}
 		}
 
-		public extern bool isHttpError {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public bool isHttpError { get; internal set; }
 
-		public extern bool isModifiable {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public bool isModifiable { get; internal set; } = true;
 
-		public extern bool isNetworkError {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public bool isNetworkError { get; internal set; }
 
 		private UnityWebRequestMethod _method = UnityWebRequestMethod.Get;
 		public string method {
@@ -14387,50 +19238,17 @@ namespace UnityEngine.Networking
 			}
 		}
 
-		public extern int redirectLimit {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public int redirectLimit { get; set; } = 32;
 
-		public extern long responseCode {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public long responseCode { get; internal set; } = 0;
 
-		public extern int timeout {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public int timeout { get; set; } = 0;
 
-		public extern ulong uploadedBytes {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public ulong uploadedBytes { get; internal set; }
 
-		public extern UploadHandler uploadHandler {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public UploadHandler? uploadHandler { get; set; }
 
-		public extern float uploadProgress {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public float uploadProgress { get; internal set; }
 
 		private string _url = "";
 		public string url {
@@ -14444,14 +19262,7 @@ namespace UnityEngine.Networking
 			}
 		}
 
-		public extern bool useHttpContinue {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public bool useHttpContinue { get; set; } = true;
 
 		//
 		// Constructors
@@ -14489,8 +19300,8 @@ namespace UnityEngine.Networking
 			this.InternalSetDefaults ();
 			this.url = url;
 			this.method = method;
-			/*this.downloadHandler = downloadHandler;
-			this.uploadHandler = uploadHandler;*/
+			this.downloadHandler = downloadHandler;
+			this.uploadHandler = uploadHandler;
 		}
 
 		//
@@ -14553,8 +19364,7 @@ namespace UnityEngine.Networking
 			return null;
 		}
 
-		private static s)UNITYSRC"
-R"UNITYSRC(tring GetErrorDescription (UnityWebRequestError errorCode)
+		private static string GetErrorDescription (UnityWebRequestError errorCode)
 		{
 			string result;
 			switch (errorCode) {
@@ -14600,7 +19410,8 @@ R"UNITYSRC(tring GetErrorDescription (UnityWebRequestError errorCode)
 				case UnityWebRequestError.HTTPPostError:
 					result = "Error while transmitting HTTP POST body data";
 					return result;
-				case UnityWebRequestError.SSLCannotConnect:
+				case UnityWebRequestError.S)UNITYSRC"
+R"UNITYSRC(SLCannotConnect:
 					result = "Unable to connect to SSL server at remote host";
 					return result;
 				case UnityWebRequestError.Aborted:
@@ -14749,8 +19560,7 @@ R"UNITYSRC(tring GetErrorDescription (UnityWebRequestError errorCode)
 				num += 64 + current.sectionData.Length;
 			}
 			List<byte> list = new List<byte> (num);
-			foreach (IMultip)UNITYSRC"
-R"UNITYSRC(artFormSection current2 in multipartFormSections) {
+			foreach (IMultipartFormSection current2 in multipartFormSections) {
 				string str = "form-data";
 				string sectionName = current2.sectionName;
 				string fileName = current2.fileName;
@@ -14803,11 +19613,9 @@ R"UNITYSRC(artFormSection current2 in multipartFormSections) {
 
 		public void Dispose ()
 		{
-			if (this.m_Ptr != IntPtr.Zero) {
-				this.DisposeHandlers ();
-				this.InternalDestroy ();
-				GC.SuppressFinalize (this);
-			}
+			this.DisposeHandlers ();
+			this.InternalDestroy ();
+			GC.SuppressFinalize (this);
 		}
 
 		private void DisposeHandlers ()
@@ -14820,67 +19628,49 @@ R"UNITYSRC(artFormSection current2 in multipartFormSections) {
 			}
 			if (this.disposeUploadHandlerOnDispose) {
 				UploadHandler uploadHandler = this.GetUploadHandler ();
-				if (uploadHandler != null) {
+				if (uploadHandler !)UNITYSRC"
+R"UNITYSRC(= null) {
 					uploadHandler.Dispose ();
 				}
 			}
 		}
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern DownloadHandler GetDownloadHandler ();
+		private DownloadHandler? GetDownloadHandler () => downloadHandler;
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		public extern string GetRequestHeader (string name);
+		public string? GetRequestHeader (string name) => headers.TryGetValue (name, out string? value) ? value : null;
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		public extern string GetResponseHeader (string name);
+		public string? GetResponseHeader (string name) => headers.TryGetValue (name, out string? value) ? value : null;
 
 		public Dictionary<string, string> GetResponseHeaders ()
 		{
 			return headers;
 		}
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern UploadHandler GetUploadHandler ();
+		private UploadHandler? GetUploadHandler () => uploadHandler;
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalAbort ();
+		internal void InternalAbort () { }
 
 		internal void InternalCreate ()
 		{
-			Debug.Log("Implement 'InternalCreate'");
 		}
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalDestroy ();
+		internal void InternalDestroy () { }
 
-		internal string InternalGetCustomMethod ()
+
+
+		internal int InternalGetError () => 0;
+
+		internal int InternalGetMethod () => (int)_method;
+
+		private string InternalGetUrl () => _url;
+
+		internal string? _customMethod;
+		internal string InternalGetCustomMethod () => _customMethod ?? "";
+
+		internal void InternalSetCustomMethod (string customMethodName)
 		{
-			Debug.Log("InternalGetCustomMethod");
-			return "";
+			_customMethod = customMethodName;
 		}
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern int InternalGetError ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern int InternalGetMethod ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern string InternalGetUrl ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalSetCustomMethod (string customMethodName);
 
 		private void InternalSetDefaults ()
 		{
@@ -14893,9 +19683,10 @@ R"UNITYSRC(artFormSection current2 in multipartFormSections) {
 			_method = methodType;
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalSetRequestHeader (string name, string value);
+		internal void InternalSetRequestHeader (string name, string value)
+		{
+			headers[name] = value;
+		}
 
 		public AsyncOperation Send ()
 		{
@@ -15004,6 +19795,225 @@ R"UNITYSRC(artFormSection current2 in multipartFormSections) {
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.Networking/UnityWebRequestExtras.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.IO;
+using System.Net.Http;
+using System.Text;
+
+namespace UnityEngine.Networking
+{
+	public partial class UnityWebRequest
+	{
+		public enum Result
+		{
+			InProgress = 0,
+			Success = 1,
+			ConnectionError = 2,
+			ProtocolError = 3,
+			DataProcessingError = 4
+		}
+
+		public Result result { get; internal set; } = Result.InProgress;
+
+		public bool isCompleted => isDone;
+
+		public AsyncOperation SendWebRequest()
+		{
+			InternalSend();
+			AsyncOperation asyncOp = new AsyncOperation
+			{
+				isDone = true
+			};
+			return asyncOp;
+		}
+
+		private static string? ResolveLocalPath(string url)
+		{
+			if (string.IsNullOrEmpty(url))
+			{
+				return null;
+			}
+			if (url.StartsWith("res://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("user://", StringComparison.OrdinalIgnoreCase))
+			{
+				return url;
+			}
+			if (Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+			{
+				if (uri.IsFile)
+				{
+					return uri.LocalPath;
+				}
+				return null;
+			}
+			if (File.Exists(url))
+			{
+				return url;
+			}
+			return null;
+		}
+
+		private void InternalSend()
+		{
+			result = Result.InProgress;
+			isDone = false;
+			isNetworkError = false;
+			isHttpError = false;
+			_error = "";
+			responseCode = 0;
+			try
+			{
+				string? localPath = ResolveLocalPath(url);
+				if (localPath != null)
+				{
+					byte[] bytes;
+					if (localPath.StartsWith("res://", StringComparison.OrdinalIgnoreCase) || localPath.StartsWith("user://", StringComparison.OrdinalIgnoreCase))
+					{
+						using Godot.FileAccess? file = Godot.FileAccess.Open(localPath, Godot.FileAccess.ModeFlags.Read);
+						if (file == null)
+						{
+							throw new IOException("File not found: " + localPath);
+						}
+						bytes = file.GetBuffer((long)file.GetLength());
+					}
+					else
+					{
+						if (!File.Exists(localPath))
+						{
+							throw new FileNotFoundException("File not found: " + localPath, localPath);
+						}
+						bytes = File.ReadAllBytes(localPath);
+					}
+					if (downloadHandler is DownloadHandlerAudioClip audioHandler)
+					{
+						audioHandler.LoadAudio(localPath);
+					}
+					else if (downloadHandler is DownloadHandlerBuffer bufferHandler)
+					{
+						bufferHandler.SetBufferData(bytes);
+					}
+					else if (downloadHandler != null)
+					{
+						downloadHandler.SetData(bytes);
+					}
+					responseCode = 200;
+					downloadedBytes = (ulong)bytes.Length;
+					downloadProgress = 1f;
+					result = Result.Success;
+				}
+				else
+				{
+					InternalSendHttp();
+				}
+			}
+			catch (Exception e)
+			{
+				isNetworkError = true;
+				_error = e.Message;
+				result = Result.ConnectionError;
+				downloadHandler?.MarkDone();
+				isDone = true;
+				return;
+			}
+			downloadHandler?.MarkDone();
+			downloadProgress = 1f;
+			isDone = true;
+		}
+
+		private void InternalSendHttp()
+		{
+			using HttpClient client = new HttpClient();
+			if (timeout > 0)
+			{
+				client.Timeout = TimeSpan.FromMilliseconds(timeout);
+			}
+			HttpMethod httpMethod = HttpMethod.Get;
+			if (_method == UnityWebRequestMethod.Post) httpMethod = HttpMethod.Post;
+			else if (_method == UnityWebRequestMethod.Put) httpMethod = HttpMethod.Put;
+			else if (_method == UnityWebRequestMethod.Head) httpMethod = HttpMethod.Head;
+			else if (_method == UnityWebRequestMethod.Delete) httpMethod = HttpMethod.Delete;
+			using HttpRequestMessage request = new HttpRequestMessage(httpMethod, url);
+			foreach (var pair in headers)
+			{
+				if (string.Equals(pair.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))
+				{
+					continue;
+				}
+				request.Headers.TryAddWithoutValidation(pair.Key, pair.Value);
+			}
+			if (uploadHandler != null)
+			{
+				byte[]? body = uploadHandler.GetData();
+				if (body != null)
+				{
+					request.Content = new ByteArrayContent(body);
+					if (!string.IsNullOrEmpty(uploadHandler.contentType))
+					{
+						request.Content.Headers.TryAddWithoutValidation("Content-Type", uploadHandler.contentType);
+					}
+				}
+			}
+			using HttpResponseMessage response = client.Send(request);
+			byte[] content = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+			responseCode = (long)response.StatusCode;
+			downloadedBytes = (ulong)content.Length;
+			foreach (var header in response.Headers)
+			{
+				headers[header.Key] = string.Join(",", header.Value);
+			}
+			foreach (var header in response.Content.Headers)
+			{
+				headers[header.Key] = string.Join(",", header.Value);
+			}
+			if (downloadHandler is DownloadHandlerAudioClip audioHandler)
+			{
+				string tempPath = Path.Combine(Path.GetTempPath(), "redot_unity_webrequest_" + Guid.NewGuid().ToString("N") + GetAudioExtension(audioHandler));
+				File.WriteAllBytes(tempPath, content);
+				audioHandler.LoadAudio(tempPath);
+				try { File.Delete(tempPath); } catch { }
+			}
+			else if (downloadHandler is DownloadHandlerBuffer bufferHandler)
+			{
+				bufferHandler.SetBufferData(content);
+			}
+			else if (downloadHandler != null)
+			{
+				downloadHandler.SetData(content);
+			}
+			if ((int)response.StatusCode >= 400)
+			{
+				isHttpError = true;
+				_error = "HTTP/1.1 " + (int)response.StatusCode + " " + response.ReasonPhrase;
+				result = Result.ProtocolError;
+			}
+			else
+			{
+				result = Result.Success;
+			}
+		}
+
+		private static string GetAudioExtension(DownloadHandler handler)
+		{
+			return ".ogg";
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.Networking/UnityWebRequestMultimedia.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.Networking
+{
+	public static class UnityWebRequestMultimedia
+	{
+		public static UnityWebRequest GetAudioClip(string uri, AudioType audioType)
+		{
+			return new UnityWebRequest(uri, "GET", new DownloadHandlerAudioClip(uri, audioType), null);
+		}
+
+		public static UnityWebRequest GetMovieTexture(string uri)
+		{
+			return new UnityWebRequest(uri, "GET", new DownloadHandlerBuffer(), null);
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(UnityEngine.Networking/UploadHandler.cs)UNITYPATH", R"UNITYSRC(using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -15080,13 +20090,14 @@ namespace UnityEngine.Networking
 			return 0.5f;
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalCreateRaw (byte[] data);
+		protected byte[]? _rawData;
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern void InternalDestroy ();
+		internal void InternalCreateRaw (byte[] data)
+		{
+			_rawData = data;
+		}
+
+		private void InternalDestroy () { }
 
 		internal virtual void SetContentType (string newContentType)
 		{
@@ -15114,40 +20125,26 @@ namespace UnityEngine.Networking
 		//
 		// Methods
 		//
+		private string _contentType = "application/octet-stream";
+
 		internal override string GetContentType ()
 		{
-			return this.InternalGetContentType ();
+			return _contentType;
 		}
 
 		internal override byte[] GetData ()
 		{
-			return this.InternalGetData ();
+			return _rawData ?? System.Array.Empty<byte> ();
 		}
 
 		internal override float GetProgress ()
 		{
-			return this.InternalGetProgress ();
+			return 1f;
 		}
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern string InternalGetContentType ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern byte[] InternalGetData ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern float InternalGetProgress ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern void InternalSetContentType (string newContentType);
 
 		internal override void SetContentType (string newContentType)
 		{
-			this.InternalSetContentType (newContentType);
+			_contentType = newContentType;
 		}
 	}
 }
@@ -15169,6 +20166,804 @@ namespace UnityEngine.Networking
 		[GeneratedByOldBindingsGenerator]
 		[MethodImpl (MethodImplOptions.InternalCall)]
 		internal static extern MovieTexture InternalCreateMovieTextureUsingDH (DownloadHandler dh);
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.Playables/Playables.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Exposed reference used by Timeline/Playables assets to reference scene
+	/// objects without a hard serialized dependency.
+	/// </summary>
+	public interface IExposedPropertyTable
+	{
+		void SetReferenceValue(PropertyName id, Object value);
+		Object GetReferenceValue(PropertyName id, out bool idValid);
+		void ClearReferenceValue(PropertyName id);
+	}
+
+	public struct ExposedReference<T> where T : class
+	{
+		public PropertyName exposedName;
+		public Object? defaultValue;
+
+		public T? Resolve(IExposedPropertyTable? resolver)
+		{
+			if (resolver != null)
+			{
+				Object? resolved = resolver.GetReferenceValue(exposedName, out bool valid);
+				if (valid)
+				{
+					if (resolved is T typed)
+					{
+						return typed;
+					}
+				}
+			}
+			return defaultValue as T;
+		}
+
+		public T? Resolve(UnityEngine.Playables.PlayableGraph graph)
+		{
+			return Resolve(graph.GetResolver());
+		}
+	}
+
+	public struct PropertyName : IEquatable<PropertyName>
+	{
+		private string? _name;
+
+		public PropertyName(string name)
+		{
+			_name = name;
+		}
+
+		public PropertyName(int id)
+		{
+			_name = id.ToString();
+		}
+
+		public string? String => _name;
+
+		public static implicit operator PropertyName(string name) => new PropertyName(name);
+		public static implicit operator PropertyName(int id) => new PropertyName(id);
+		public static bool operator ==(PropertyName a, PropertyName b) => string.Equals(a._name, b._name, StringComparison.Ordinal);
+		public static bool operator !=(PropertyName a, PropertyName b) => !(a == b);
+		public bool Equals(PropertyName other) => _name == other._name;
+		public override bool Equals(object? obj) => obj is PropertyName other && Equals(other);
+		public override int GetHashCode() => _name != null ? _name.GetHashCode() : 0;
+		public override string ToString() => _name ?? "";
+	}
+}
+
+namespace UnityEngine.Playables
+{
+	public enum PlayState
+	{
+		Paused = 0,
+		Playing = 1
+	}
+
+	public enum DirectorUpdateMode
+	{
+		DSPClock = 0,
+		GameTime = 1,
+		UnscaledGameTime = 2,
+		Manual = 3
+	}
+
+	[Flags]
+	public enum DirectorWrapMode
+	{
+		Hold = 0,
+		Loop = 1,
+		None = 2
+	}
+
+	public struct FrameData
+	{
+		[Flags]
+		public enum EvaluationType
+		{
+			Evaluate = 1,
+			Playback = 2,
+			Dirty = 4,
+			Delayed = 8
+		}
+
+		internal ulong m_FrameID;
+		internal double m_DeltaTime;
+		internal float m_Weight;
+		internal float m_EffectiveWeight;
+		internal double m_EffectiveParentDelay;
+		internal float m_EffectiveParentSpeed;
+		internal float m_EffectiveSpeed;
+		internal EvaluationType m_EvaluationType;
+		internal PlayState m_PlayState;
+		internal int m_Output;
+		internal bool m_SeekOccurred;
+		internal bool m_TimeLooped;
+		internal bool m_TimeHeld;
+
+		public ulong frameId => m_FrameID;
+		public float deltaTime => (float)m_DeltaTime;
+		public float weight => m_Weight;
+		public float effectiveWeight => m_EffectiveWeight;
+		public float effectiveSpeed => m_EffectiveSpeed;
+		public EvaluationType evaluationType
+		{
+			get => m_EvaluationType;
+			set => m_EvaluationType = value;
+		}
+		public int output => m_Output;
+		public bool seekOccurred => m_SeekOccurred;
+		public bool timeLooped => m_TimeLooped;
+		public bool timeHeld => m_TimeHeld;
+		public PlayState playState => m_PlayState;
+		public double effectiveParentDelay => m_EffectiveParentDelay;
+		public float effectiveParentSpeed => m_EffectiveParentSpeed;
+	}
+
+	public struct PlayableGraph
+	{
+		private object? _resolver;
+
+		public static PlayableGraph Create()
+		{
+			return new PlayableGraph();
+		}
+
+		public bool IsValid() => true;
+		public void Destroy() { }
+		public void Play() { }
+		public void Stop() { }
+		public void Evaluate() { }
+		public void Evaluate(double deltaTime) { }
+		public IExposedPropertyTable? GetResolver() => _resolver as IExposedPropertyTable;
+		public void SetResolver(IExposedPropertyTable? resolver) => _resolver = resolver;
+		public Playable GetRootPlayable(int index) => default;
+		public int GetRootPlayableCount() => 0;
+		public Playable Output;
+	}
+
+	public struct Playable
+	{
+		private object? _handle;
+		private object? _behaviour;
+
+		internal Playable(object? handle, object? behaviour = null)
+		{
+			_handle = handle;
+			_behaviour = behaviour;
+		}
+
+		internal object? Behaviour => _behaviour;
+
+		public static Playable Null => default;
+
+		public bool IsValid() => _handle != null || _behaviour != null;
+		public void Destroy() { }
+		public void Play() { }
+		public void Pause() { }
+		public void SetSpeed(double speed) { }
+		public double GetSpeed() => 1.0;
+		public void SetTime(double time) { }
+		public double GetTime() => 0.0;
+		public void SetDuration(double duration) { }
+		public double GetDuration() => 0.0;
+		public bool IsDone() => false;
+
+		public int GetInputCount()
+		{
+			return _handle is PlayableInputList list ? list.Inputs.Count : 0;
+		}
+
+		public Playable GetInput(int inputPort)
+		{
+			if (_handle is PlayableInputList list && inputPort >= 0 && inputPort < list.Inputs.Count)
+			{
+				return list.Inputs[inputPort];
+			}
+			return default;
+		}
+
+		public void SetInputCount(int inputCount)
+		{
+			if (_handle is PlayableInputList list)
+			{
+				while (list.Inputs.Count < inputCount)
+				{
+					list.Inputs.Add(default);
+					list.Weights.Add(0f);
+				}
+				while (list.Inputs.Count > inputCount)
+				{
+					list.Inputs.RemoveAt(list.Inputs.Count - 1);
+					list.Weights.RemoveAt(list.Weights.Count - 1);
+				}
+			}
+			else if (inputCount > 0)
+			{
+				var newList = new PlayableInputList();
+				for (int i = 0; i < inputCount; i++)
+				{
+					newList.Inputs.Add(default);
+					newList.Weights.Add(1f);
+				}
+				_handle = newList;
+			}
+		}
+
+		public void SetInputWeight(int inputIndex, float weight)
+		{
+			if (_handle is PlayableInputList list && inputIndex >= 0 && inputIndex < list.Weights.Count)
+			{
+				list.Weights[inputIndex] = weight;
+			}
+		}
+
+		public void SetInputWeight(Playable input, float weight)
+		{
+			if (_handle is PlayableInputList list)
+			{
+				for (int i = 0; i < list.Inputs.Count; i++)
+				{
+					if (list.Inputs[i].Equals(input))
+					{
+						list.Weights[i] = weight;
+						return;
+					}
+				}
+			}
+		}
+
+		public float GetInputWeight(int inputIndex)
+		{
+			if (_handle is PlayableInputList list && inputIndex >= 0 && inputIndex < list.Weights.Count)
+			{
+				return list.Weights[inputIndex];
+			}
+			return 0f;
+		}
+
+		public PlayState GetPlayState()
+		{
+			return _handle is PlayableInputList list ? list.PlayState : PlayState.Paused;
+		}
+
+		public void SetPlayState(PlayState state)
+		{
+			if (_handle is PlayableInputList list)
+			{
+				list.PlayState = state;
+			}
+		}
+
+		public void SetPropagateSetTime(bool value) { }
+		public void SetTraversalMode(object mode) { }
+
+		public PlayableGraph GetGraph() => PlayableGraph.Create();
+	}
+
+	internal sealed class PlayableInputList
+	{
+		public readonly List<Playable> Inputs = new List<Playable>();
+		public readonly List<float> Weights = new List<float>();
+		public PlayState PlayState = PlayState.Paused;
+	}
+
+	public struct ScriptPlayable<T> where T : PlayableBehaviour, new()
+	{
+		private Playable _playable;
+
+		public static ScriptPlayable<T> Create(PlayableGraph graph, int inputCount = 0)
+		{
+			var list = new PlayableInputList();
+			for (int i = 0; i < inputCount; i++)
+			{
+				list.Inputs.Add(default);
+				list.Weights.Add(0f);
+			}
+			var behaviour = new T();
+			var scriptPlayable = new ScriptPlayable<T>
+			{
+				_playable = new Playable(list, behaviour)
+			};
+			return scriptPlayable;
+		}
+
+		public T GetBehaviour()
+		{
+			return _playable.Behaviour is T behaviour ? behaviour : new T();
+		}
+
+		public void SetInputCount(int inputCount) => _playable.SetInputCount(inputCount);
+		public int GetInputCount() => _playable.GetInputCount();
+		public Playable GetInput(int inputPort) => _playable.GetInput(inputPort);
+		public void SetInputWeight(int inputIndex, float weight) => _playable.SetInputWeight(inputIndex, weight);
+		public float GetInputWeight(int inputIndex) => _playable.)UNITYSRC"
+R"UNITYSRC(GetInputWeight(inputIndex);
+		public PlayState GetPlayState() => _playable.GetPlayState();
+		public bool IsValid() => _playable.IsValid();
+
+		public static implicit operator Playable(ScriptPlayable<T> scriptPlayable) => scriptPlayable._playable;
+		public static explicit operator ScriptPlayable<T>(Playable playable) => new ScriptPlayable<T> { _playable = playable };
+	}
+
+	public abstract class PlayableBehaviour
+	{
+		public virtual void OnGraphStart(Playable playable) { }
+		public virtual void OnGraphStop(Playable playable) { }
+		public virtual void OnBehaviourPlay(Playable playable, FrameData info) { }
+		public virtual void OnBehaviourPause(Playable playable, FrameData info) { }
+		public virtual void PrepareFrame(Playable playable, FrameData info) { }
+		public virtual void ProcessFrame(Playable playable, FrameData info, object? playerData) { }
+		public virtual void OnPlayableCreate(Playable playable) { }
+		public virtual void OnPlayableDestroy(Playable playable) { }
+	}
+
+	public abstract partial class PlayableAsset : ScriptableObject
+	{
+		public virtual double duration => 0.0;
+		public virtual Playable CreatePlayable(PlayableGraph graph, GameObject? owner) => default;
+	}
+
+	public class PlayableDirector : ComponentBase
+	{
+		public PlayState state { get; set; } = PlayState.Paused;
+		public DirectorUpdateMode timeUpdateMode { get; set; } = DirectorUpdateMode.GameTime;
+		public double time { get; set; }
+		public double initialTime { get; set; }
+		public double duration => 0.0;
+		public bool playOnAwake { get; set; } = true;
+		public PlayableAsset? playableAsset { get; set; }
+		public PlayableGraph playableGraph => PlayableGraph.Create();
+
+		public void Play() { state = PlayState.Playing; }
+		public void Stop() { state = PlayState.Paused; }
+		public void Pause() { state = PlayState.Paused; }
+		public void Resume() { state = PlayState.Playing; }
+		public void Evaluate() { }
+		public void RebuildGraph() { }
+		public void DeferredEvaluate() { }
+		public void ClearGenericBinding(Object key) { }
+		public void SetGenericBinding(Object key, Object? value) { }
+		public Object? GetGenericBinding(Object key) => null;
+	}
+
+	public interface IPropertyCollector
+	{
+		void AddFromName<T>(string name) where T : ComponentBase;
+		void AddFromName(Object? obj, string name);
+		void AddObjectProperties(Object? obj, AnimationClip? clip);
+		void AddClip(AnimationClip? clip, string binding);
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.Rendering/DynamicResolution.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine.Rendering
+{
+	public enum DynamicResScalePolicyType
+	{
+		ReturnsPercentage = 0,
+		ReturnsMinMaxScalar = 1
+	}
+
+	public enum LightUnit
+	{
+		Lumen = 0,
+		Lux = 1,
+		Candela = 2,
+		Nits = 3,
+		Ev100 = 4
+	}
+
+	public static class DynamicResolutionHandler
+	{
+		private static Func<float>? _scaler;
+		private static DynamicResScalePolicyType _policy = DynamicResScalePolicyType.ReturnsPercentage;
+		public static float currentScale { get; set; } = 1f;
+
+		public static void SetDynamicResScaler(Func<float>? scaler, DynamicResScalePolicyType policy = DynamicResScalePolicyType.ReturnsPercentage)
+		{
+			_scaler = scaler;
+			_policy = policy;
+		}
+
+		public static void SetDynamicResScaler(Func<float>? scaler)
+		{
+			SetDynamicResScaler(scaler, DynamicResScalePolicyType.ReturnsPercentage);
+		}
+
+		public static float GetDynamicResScaler()
+		{
+			if (_scaler == null)
+			{
+				return 1f;
+			}
+			float value = _scaler();
+			return _policy == DynamicResScalePolicyType.ReturnsPercentage ? value / 100f : value;
+		}
+
+		public static void ResetDynamicResScaler()
+		{
+			_scaler = null;
+			currentScale = 1f;
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.Rendering/Volume.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace UnityEngine.Rendering
+{
+	public class VolumeParameter<T>
+	{
+		private T _value;
+
+		public virtual T value
+		{
+			get => _value;
+			set => _value = value;
+		}
+
+		public bool overrideState { get; set; }
+
+		public VolumeParameter()
+		{
+			_value = default!;
+		}
+
+		public VolumeParameter(T value, bool overrideState = false)
+		{
+			_value = value;
+			this.overrideState = overrideState;
+		}
+
+		public virtual void Override(T x)
+		{
+			value = x;
+			overrideState = true;
+		}
+
+		public virtual void SetValue(T x)
+		{
+			value = x;
+		}
+
+		public static implicit operator T(VolumeParameter<T> parameter) => parameter == null ? default! : parameter.value;
+		public static implicit operator VolumeParameter<T>(T value) => new VolumeParameter<T>(value);
+	}
+
+	public class VolumeParameter
+	{
+		public static VolumeParameter<T> Create<T>(T value, bool overrideState = false) => new VolumeParameter<T>(value, overrideState);
+	}
+
+	public partial class VolumeComponent : ScriptableObject
+	{
+		public bool active { get; set; } = true;
+		public int parameters { get; set; }
+
+		public virtual void SetAllOverridesTo(bool state) { }
+		public virtual bool IsActive() => active;
+	}
+
+	public partial class VolumeProfile : ScriptableObject
+	{
+		private readonly Dictionary<Type, VolumeComponent> _components = new Dictionary<Type, VolumeComponent>();
+
+		public List<VolumeComponent> components => new List<VolumeComponent>(_components.Values);
+		public bool isDirty { get; set; }
+
+		public T Add<T>(bool overrides = false) where T : VolumeComponent, new()
+		{
+			var component = new T();
+			_components[typeof(T)] = component;
+			return component;
+		}
+
+		public void Add(VolumeComponent component, bool overrides = false)
+		{
+			if (component != null)
+			{
+				_components[component.GetType()] = component;
+			}
+		}
+
+		public bool TryGet<T>(out T component) where T : VolumeComponent
+		{
+			if (_components.TryGetValue(typeof(T), out VolumeComponent? found) && found is T typed)
+			{
+				component = typed;
+				return true;
+			}
+			component = null!;
+			return false;
+		}
+
+		public bool Has<T>() where T : VolumeComponent
+		{
+			return _components.ContainsKey(typeof(T));
+		}
+
+		public bool TryGetSubclassOf<T>(Type type, out T component) where T : VolumeComponent
+		{
+			foreach (VolumeComponent value in _components.Values)
+			{
+				if (type.IsInstanceOfType(value) && value is T typed)
+				{
+					component = typed;
+					return true;
+				}
+			}
+			component = null!;
+			return false;
+		}
+
+		public bool Remove<T>() where T : VolumeComponent
+		{
+			return _components.Remove(typeof(T));
+		}
+	}
+
+	public partial class Volume : MonoBehaviour
+	{
+		public bool isGlobal { get; set; } = true;
+		public float priority { get; set; } = 0f;
+		public float weight { get; set; } = 1f;
+		public float blendDistance { get; set; } = 0f;
+		public LayerMask layerMask { get; set; } = ~0;
+		public VolumeProfile? profile { get; set; }
+		public VolumeProfile? sharedProfile
+		{
+			get => profile;
+			set => profile = value;
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.Rendering.HighDefinition/HDRP.cs)UNITYPATH", R"UNITYSRC(using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace UnityEngine.Rendering.HighDefinition
+{
+	public enum SkyType
+	{
+		Gradient = 0,
+		HDRI = 1,
+		PhysicallyBased = 2,
+		Skybox = 3
+	}
+
+	public enum SkyAmbientMode
+	{
+		Static = 0,
+		Dynamic = 1
+	}
+
+	public enum SkyIntensityMode
+	{
+		Exposure = 0,
+		Multiplier = 1
+	}
+
+	public enum ExposureMode
+	{
+		Automatic = 0,
+		Fixed = 1,
+		Curve = 2,
+		UsePhysicalCamera = 3
+	}
+
+	public enum FilmGrainLookup
+	{
+		Thin1 = 0,
+		Thin2 = 1,
+		Medium1 = 2,
+		Medium2 = 3,
+		Medium3 = 4,
+		Medium4 = 5,
+		Medium5 = 6,
+		Medium6 = 7,
+		Large01 = 8,
+		Large02 = 9,
+		Custom = 10
+	}
+
+	public enum FogColorMode
+	{
+		SkyColor = 0,
+		ConstantColor = 1
+	}
+
+	public enum FogControlMode
+	{
+		Manual = 0,
+		Automatic = 1
+	}
+
+	public partial class VisualEnvironment : VolumeComponent
+	{
+		public VolumeParameter<int> skyType = new VolumeParameter<int>();
+		public VolumeParameter<int> skyAmbientMode = new VolumeParameter<int>();
+		public VolumeParameter<float> windOrientation = new VolumeParameter<float>();
+		public VolumeParameter<float> windSpeed = new VolumeParameter<float>();
+	}
+
+	public partial class GradientSky : VolumeComponent
+	{
+		public VolumeParameter<Color> top = new VolumeParameter<Color>(Color.gray);
+		public VolumeParameter<Color> middle = new VolumeParameter<Color>(Color.gray);
+		public VolumeParameter<Color> bottom = new VolumeParameter<Color>(Color.gray);
+		public VolumeParameter<float> gradientDiffusion = new VolumeParameter<float>(1f);
+		public VolumeParameter<SkyIntensityMode> skyIntensityMode = new VolumeParameter<SkyIntensityMode>(SkyIntensityMode.Exposure);
+		public VolumeParameter<float> exposure = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> multiplier = new VolumeParameter<float>(1f);
+		public VolumeParameter<float> rotation = new VolumeParameter<float>(0f);
+		public VolumeParameter<bool> updateMode = new VolumeParameter<bool>(true);
+	}
+
+	public partial class Exposure : VolumeComponent
+	{
+		public VolumeParameter<ExposureMode> mode = new VolumeParameter<ExposureMode>(ExposureMode.Automatic);
+		public VolumeParameter<float> fixedExposure = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> compensation = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> limitMin = new VolumeParameter<float>(-10f);
+		public VolumeParameter<float> limitMax = new VolumeParameter<float>(20f);
+		public VolumeParameter<float> adaptationSpeedDarkToLight = new VolumeParameter<float>(3f);
+		public VolumeParameter<float> adaptationSpeedLightToDark = new VolumeParameter<float>(1f);
+		public VolumeParameter<float> curveRemap = new VolumeParameter<float>(0f);
+	}
+
+	public partial class ColorAdjustments : VolumeComponent
+	{
+		public VolumeParameter<float> postExposure = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> contrast = new VolumeParameter<float>(0f);
+		public VolumeParameter<Color> colorFilter = new VolumeParameter<Color>(Color.white);
+		public VolumeParameter<float> hueShift = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> saturation = new VolumeParameter<float>(0f);
+	}
+
+	public partial class LensDistortion : VolumeComponent
+	{
+		public VolumeParameter<float> intensity = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> xMultiplier = new VolumeParameter<float>(1f);
+		public VolumeParameter<float> yMultiplier = new VolumeParameter<float>(1f);
+		public VolumeParameter<Vector2> center = new VolumeParameter<Vector2>(new Vector2(0.5f, 0.5f));
+		public VolumeParameter<float> scale = new VolumeParameter<float>(1f);
+	}
+
+	public partial class FilmGrain : VolumeComponent
+	{
+		public VolumeParameter<FilmGrainLookup> type = new VolumeParameter<FilmGrainLookup>(FilmGrainLookup.Thin1);
+		public VolumeParameter<float> intensity = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> response = new VolumeParameter<float>(0.8f);
+		public VolumeParameter<Texture?> texture = new VolumeParameter<Texture?>(null);
+	}
+
+	public partial class ChromaticAberration : VolumeComponent
+	{
+		public VolumeParameter<float> intensity = new VolumeParameter<float>(0f);
+		public VolumeParameter<int> quality = new VolumeParameter<int>(1);
+	}
+
+	public partial class Vignette : VolumeComponent
+	{
+		public VolumeParameter<Color> color = new VolumeParameter<Color>(Color.black);
+		public VolumeParameter<Vector2> center = new VolumeParameter<Vector2>(new Vector2(0.5f, 0.5f));
+		public VolumeParameter<float> intensity = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> smoothness = new VolumeParameter<float>(0.2f);
+		public VolumeParameter<bool> rounded = new VolumeParameter<bool>(false);
+	}
+
+	public partial class Fog : VolumeComponent
+	{
+		public VolumeParameter<bool> enabled = new VolumeParameter<bool>(true);
+		public VolumeParameter<FogColorMode> colorMode = new VolumeParameter<FogColorMode>(FogColorMode.SkyColor);
+		public VolumeParameter<Color> color = new VolumeParameter<Color>(Color.gray);
+		public VolumeParameter<Color> tint = new VolumeParameter<Color>(Color.white);
+		public VolumeParameter<float> density = new VolumeParameter<float>(0.02f);
+		public VolumeParameter<float> meanFreePath = new VolumeParameter<float>(400f);
+		public VolumeParameter<float> baseHeight = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> maximumHeight = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> maxFogDistance = new VolumeParameter<float>(5000f);
+		public VolumeParameter<bool> enableVolumetricFog = new VolumeParameter<bool>(false);
+		public VolumeParameter<int> quality = new VolumeParameter<int>(1);
+		public VolumeParameter<Color> albedo = new VolumeParameter<Color>(Color.white);
+		public VolumeParameter<float> anisotropy = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> depthExtent = new VolumeParameter<float>(64f);
+		public VolumeParameter<float> globalLightProbeDimmer = new VolumeParameter<float>(1f);
+	}
+
+	public partial class Bloom : VolumeComponent
+	{
+		public VolumeParameter<float> intensity = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> threshold = new VolumeParameter<float>(0f);
+		public VolumeParameter<float> scatter = new VolumeParameter<float>(0.7f);
+		public VolumeParameter<Color> tint = new VolumeParameter<Color>(Color.white);
+		public VolumeParameter<Texture?> dirtTexture = new VolumeParameter<Texture?>(null);
+		public VolumeParameter<float> dirtIntensity = new VolumeParameter<float>(0f);
+		public VolumeParameter<int> quality = new VolumeParameter<int>(1);
+		public VolumeParameter<bool> anamorphic = new VolumeParameter<bool>(false);
+	}
+
+	public partial class HDAdditionalCameraData : MonoBehaviour
+	{
+		public Color backgroundColorHDR { get; set; } = Color.black;
+		public LayerMask volumeLayerMask { get; set; } = ~0;
+		public bool allowDynamicResolution { get; set; }
+		public bool dithering { get; set; } = true;
+		public bool stopNaNs { get; set; }
+		public bool allowDeepLearningSuperSampling { get; set; }
+		public bool allowTemporalAntialiasing { get; set; }
+		public bool volumetricFrameSettings { get; set; } = true;
+		public int antialiasing { get; set; }
+		public int clearColorMode { get; set; }
+		public int volumeAnchorOverride { get; set; }
+		public int probeLayerMask { get; set; }
+	}
+
+	public partial class HDAdditionalLightData : MonoBehaviour
+	{
+		public float lightDimmer { get; set; } = 1f;
+		public float volumetricDimmer { get; set; } = 1f;
+		public float shadowDimmer { get; set; } = 1f;
+		public bool affectsVolumetric { get; set; } = true;
+		public bool useContactShadow { get; set; }
+		public float fadeDistance { get; set; }
+		public float range { get; set; }
+		public float shapeRadius { get; set; }
+	}
+
+	public partial class LocalVolumetricFog : MonoBehaviour
+	{
+		public struct Parameters
+		{
+			public Color albedo;
+			public Color tint;
+			public Vector3 size;
+			public float meanFreePath;
+			public Texture? volumeMask;
+			public float positiveFade;
+			public float negativeFade;
+			pub)UNITYSRC"
+R"UNITYSRC(lic float textureScrollingSpeed;
+			public Vector3 textureTiling;
+			public int seed;
+			public float anisotropy;
+
+			public static Parameters @default => new Parameters
+			{
+				albedo = Color.white,
+				tint = Color.white,
+				size = Vector3.one,
+				meanFreePath = 100f,
+				volumeMask = null,
+				positiveFade = 0.5f,
+				negativeFade = 0.5f,
+				textureScrollingSpeed = 0f,
+				textureTiling = Vector3.one,
+				seed = 0,
+				anisotropy = 0f
+			};
+		}
+
+		public Parameters parameters = Parameters.@default;
+		public Color albedo { get; set; } = Color.white;
+		public Color tint { get; set; } = Color.white;
+		public float density { get; set; } = 1f;
+		public float maxFogDistance { get; set; } = 5000f;
+		public float distanceFadeStart { get; set; }
+		public float distanceFadeEnd { get; set; } = 5000f;
+		public LayerMask volumeLayerMask { get; set; } = ~0;
 	}
 }
 )UNITYSRC" },
@@ -15253,6 +21048,129 @@ namespace UnityEngine.Scripting
 		}
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(UnityEngine.Timeline/Timeline.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Playables;
+
+namespace UnityEngine.Timeline
+{
+	public class TimelineClip
+	{
+		public object? asset { get; set; }
+		public string displayName { get; set; } = "";
+		public double start { get; set; }
+		public double duration { get; set; }
+		public double end => start + duration;
+		public double clipIn { get; set; }
+		public double timeScale { get; set; } = 1.0;
+		public AnimationCurve? curves { get; set; }
+		public TimelineAsset? parentTrack { get; set; }
+		public int displayIndex { get; set; }
+	}
+
+	public partial class TimelineAsset : ScriptableObject
+	{
+		public enum MediaType
+		{
+			Animation = 0,
+			Audio = 1,
+			Texture = 2,
+			Script = 3,
+			Hybrid = 4,
+			Group = 5,
+			Activation = 6,
+			Control = 7
+		}
+
+		public double duration => 0.0;
+		public double fixedDuration => 0.0;
+		public double editorSettings => 0.0;
+
+		public IEnumerable<TrackAsset> GetOutputTracks() => Array.Empty<TrackAsset>();
+		public IEnumerable<TrackAsset> GetRootTracks() => Array.Empty<TrackAsset>();
+		public void CreateTrack(Type type, TrackAsset? parent = null) { }
+		public void DeleteClip(TimelineClip clip) { }
+		public TrackAsset? CreateTrack<T>(TrackAsset? parent = null) where T : TrackAsset => null;
+	}
+
+	public abstract partial class TrackAsset : PlayableAsset
+	{
+		public string name { get; set; } = "";
+		public bool locked { get; set; }
+		public bool muted { get; set; }
+		public TimelineAsset? parent { get; set; }
+
+		public virtual Playable CreateTrackMixer(PlayableGraph graph, GameObject go, int inputCount) => default;
+		public virtual Playable CreateMixer(PlayableGraph graph, GameObject go, int inputCount) => CreateTrackMixer(graph, go, inputCount);
+		public IEnumerable<TimelineClip> GetClips() => Array.Empty<TimelineClip>();
+		public TimelineClip CreateClip<T>() where T : PlayableAsset, new() => new TimelineClip { asset = new T() };
+		public TimelineClip CreateDefaultClip() => new TimelineClip();
+		public IEnumerable<TrackAsset> GetChildTracks() => Array.Empty<TrackAsset>();
+		public void AddClip(TimelineClip clip, double start, double duration) { }
+	}
+
+	public interface IPropertyPreview
+	{
+		void GatherProperties(PlayableDirector director, IPropertyCollector driver);
+	}
+
+	public interface ITimeControl
+	{
+		void SetTime(double time);
+		void OnControlTimeStart();
+		void OnControlTimeStop();
+	}
+
+	[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+	public sealed class TrackClipTypeAttribute : Attribute
+	{
+		public readonly Type inspectedType;
+		public readonly bool allowAutoCreate;
+
+		public TrackClipTypeAttribute(Type clipClass, bool allowAutoCreate = false)
+		{
+			inspectedType = clipClass;
+			this.allowAutoCreate = allowAutoCreate;
+		}
+	}
+
+	[AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
+	public sealed class TrackMediaTypeAttribute : Attribute
+	{
+		public readonly TimelineAsset.MediaType mediaType;
+
+		public TrackMediaTypeAttribute(TimelineAsset.MediaType mode)
+		{
+			mediaType = mode;
+		}
+	}
+
+	[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+	public sealed class TrackBindingTypeAttribute : Attribute
+	{
+		public readonly Type type;
+		public readonly bool allowMultiple;
+
+		public TrackBindingTypeAttribute(Type type, bool allowMultiple = false)
+		{
+			this.type = type;
+			this.allowMultiple = allowMultiple;
+		}
+	}
+
+	[AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
+	public sealed class TrackColorAttribute : Attribute
+	{
+		public readonly Color color;
+
+		public TrackColorAttribute(float r, float g, float b)
+		{
+			color = new Color(r, g, b, 1f);
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(UnityEngine.UI/Button.cs)UNITYPATH", R"UNITYSRC(using UnityEngine.Events;
 
 namespace UnityEngine.UI
@@ -15271,7 +21189,7 @@ namespace UnityEngine.UI
 )UNITYSRC" },
 	{ R"UNITYPATH(UnityEngine.UI/CanvasScaler.cs)UNITYPATH", R"UNITYSRC(namespace UnityEngine.UI
 {
-	public partial class CanvasScaler : Component
+	public partial class CanvasScaler : ComponentBase
 	{
 		public ScaleMode uiScaleMode { get; set; } = ScaleMode.ConstantPixelSize;
 		public float referencePixelsPerUnit { get; set; } = 100f;
@@ -15308,7 +21226,7 @@ namespace UnityEngine.UI
 		}
 	}
 
-	public partial class GraphicRaycaster : Component
+	public partial class GraphicRaycaster : ComponentBase
 	{
 		public bool ignoreReversedGraphics { get; set; } = true;
 		public BlockingObjects blockingObjects { get; set; } = BlockingObjects.None;
@@ -15436,7 +21354,7 @@ using UnityEngine.Events;
 
 namespace UnityEngine.UI
 {
-	public partial class Graphic : Component
+	public partial class Graphic : ComponentBase
 	{
 		private Color _color = Color.white;
 		private bool _raycastTarget = true;
@@ -15709,7 +21627,7 @@ namespace UnityEngine.UI
 		public int layoutPriority => 0;
 	}
 
-	public partial class Selectable : Component
+	public partial class Selectable : ComponentBase
 	{
 		private bool _interactable = true;
 
@@ -15780,8 +21698,8 @@ namespace UnityEngine.UI
 	public struct SpriteState
 	{
 		public Sprite? highlightedSprite;
-		public S)UNITYSRC"
-R"UNITYSRC(prite? pressedSprite;
+		)UNITYSRC"
+R"UNITYSRC(public Sprite? pressedSprite;
 		public Sprite? selectedSprite;
 		public Sprite? disabledSprite;
 	}
@@ -16041,7 +21959,7 @@ namespace UnityEngine.UI
 		public float value;
 	}
 
-	public partial class LayoutElement : Component, ILayoutElement, ILayoutIgnorer
+	public partial class LayoutElement : ComponentBase, ILayoutElement, ILayoutIgnorer
 	{
 		public bool ignoreLayout { get; set; }
 		public float minWidth { get; set; } = -1f;
@@ -16056,7 +21974,7 @@ namespace UnityEngine.UI
 		public void CalculateLayoutInputVertical() { }
 	}
 
-	public abstract partial class LayoutGroup : Component, ILayoutElement, ILayoutGroup
+	public abstract partial class LayoutGroup : ComponentBase, ILayoutElement, ILayoutGroup
 	{
 		public RectOffset padding { get; set; } = new RectOffset();
 		public TextAnchor childAlignment { get; set; } = TextAnchor.UpperLeft;
@@ -16103,7 +22021,7 @@ namespace UnityEngine.UI
 		public enum Constraint { Flexible = 0, FixedColumnCount = 1, FixedRowCount = 2 }
 	}
 
-	public partial class ContentSizeFitter : Component, ILayoutSelfController
+	public partial class ContentSizeFitter : ComponentBase, ILayoutSelfController
 	{
 		public FitMode horizontalFit { get; set; } = FitMode.Unconstrained;
 		public FitMode verticalFit { get; set; } = FitMode.Unconstrained;
@@ -16119,7 +22037,7 @@ namespace UnityEngine.UI
 		public void SetLayoutVertical() { }
 	}
 
-	public partial class AspectRatioFitter : Component, ILayoutSelfController
+	public partial class AspectRatioFitter : ComponentBase, ILayoutSelfController
 	{
 		public AspectMode aspectMode { get; set; } = AspectMode.None;
 		public float aspectRatio { get; set; } = 1f;
@@ -16137,19 +22055,19 @@ namespace UnityEngine.UI
 		public void SetLayoutVertical() { }
 	}
 
-	public partial class Mask : Component
+	public partial class Mask : ComponentBase
 	{
 		public bool showMaskGraphic { get; set; } = true;
 		public Graphic? graphic { get; set; }
 	}
 
-	public partial class RectMask2D : Component
+	public partial class RectMask2D : ComponentBase
 	{
 		public Vector4 padding { get; set; } = Vector4.zero;
 		public Vector2Int softness { get; set; } = Vector2Int.zero;
 	}
 
-	public abstract partial class BaseMeshEffect : Component
+	public abstract partial class BaseMeshEffect : ComponentBase
 	{
 		public virtual void ModifyMesh(VertexHelper vh) { }
 	}
@@ -16184,8 +22102,8 @@ namespace UnityEngine.UI
 
 	public static class CanvasUpdateRegistry
 	{
-		public static void RegisterCanvasElement)UNITYSRC"
-R"UNITYSRC(ForLayoutRebuild(ICanvasElement element) { }
+		public stati)UNITYSRC"
+R"UNITYSRC(c void RegisterCanvasElementForLayoutRebuild(ICanvasElement element) { }
 		public static void RegisterCanvasElementForGraphicRebuild(ICanvasElement element) { }
 		public static void UnRegisterCanvasElementForRebuild(ICanvasElement element) { }
 		public static bool IsRebuildingLayout() => false;
@@ -16208,7 +22126,7 @@ R"UNITYSRC(ForLayoutRebuild(ICanvasElement element) { }
 
 namespace UnityEngine.UI
 {
-	public partial class ScrollRect : Component
+	public partial class ScrollRect : ComponentBase
 	{
 		public RectTransform? content { get; set; }
 		public RectTransform? viewport { get; set; }
@@ -16469,7 +22387,7 @@ namespace UnityEngine.UI
 		}
 	}
 
-	public partial class ToggleGroup : Component
+	public partial class ToggleGroup : ComponentBase
 	{
 		public bool allowSwitchOff { get; set; } = false;
 		public void RegisterToggle(Toggle toggle) { }
@@ -16520,6 +22438,853 @@ namespace UnityEngine.UI
 				return _defaultValue.Value;
 			}
 		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityJobs/Jobs.cs)UNITYPATH", R"UNITYSRC(using System;
+using Unity.Collections;
+
+namespace Unity.Jobs
+{
+	public interface IJob
+	{
+		void Execute();
+	}
+
+	public interface IJobParallelFor
+	{
+		void Execute(int index);
+	}
+
+	public interface IJobParallelForTransform
+	{
+		void Execute(int index, TransformAccess transform);
+	}
+
+	public struct TransformAccess
+	{
+		public UnityEngine.Vector3 position { get; set; }
+		public UnityEngine.Quaternion rotation { get; set; }
+		public UnityEngine.Vector3 localPosition { get; set; }
+		public UnityEngine.Quaternion localRotation { get; set; }
+	}
+
+	public struct JobHandle : IEquatable<JobHandle>
+	{
+		public bool IsCompleted => true;
+
+		public void Complete() { }
+
+		public static void ScheduleBatchedJobs() { }
+
+		public bool Equals(JobHandle other) => true;
+		public override bool Equals(object? obj) => obj is JobHandle;
+		public override int GetHashCode() => 0;
+	}
+
+	public static class IJobExtensions
+	{
+		public static JobHandle Schedule<T>(this T jobData, JobHandle dependsOn = default) where T : struct, IJob
+		{
+			jobData.Execute();
+			return default;
+		}
+
+		public static void Run<T>(this T jobData) where T : struct, IJob
+		{
+			jobData.Execute();
+		}
+	}
+
+	public static class IJobParallelForExtensions
+	{
+		public static JobHandle Schedule<T>(this T jobData, int arrayLength, int innerloopBatchCount, JobHandle dependsOn = default) where T : struct, IJobParallelFor
+		{
+			for (int i = 0; i < arrayLength; i++)
+			{
+				jobData.Execute(i);
+			}
+			return default;
+		}
+
+		public static void Run<T>(this T jobData, int arrayLength) where T : struct, IJobParallelFor
+		{
+			for (int i = 0; i < arrayLength; i++)
+			{
+				jobData.Execute(i);
+			}
+		}
+	}
+}
+
+namespace Unity.Burst
+{
+	public enum FloatPrecision
+	{
+		Standard = 0,
+		High = 1,
+		Medium = 2,
+		Low = 3
+	}
+
+	public enum FloatMode
+	{
+		Default = 0,
+		Strict = 1,
+		Deterministic = 2,
+		Fast = 3
+	}
+
+	[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Assembly, AllowMultiple = false)]
+	public sealed class BurstCompileAttribute : Attribute
+	{
+		public FloatPrecision FloatPrecision { get; set; } = FloatPrecision.Standard;
+		public FloatMode FloatMode { get; set; } = FloatMode.Default;
+		public bool CompileSynchronously { get; set; }
+
+		public BurstCompileAttribute() { }
+		public BurstCompileAttribute(FloatPrecision floatPrecision, FloatMode floatMode)
+		{
+			FloatPrecision = floatPrecision;
+			FloatMode = floatMode;
+		}
+	}
+
+	[AttributeUsage(AttributeTargets.Method)]
+	public sealed class BurstDiscardAttribute : Attribute
+	{
+	}
+
+	public static class BurstCompiler
+	{
+		public static bool IsEnabled => false;
+		public static bool CompileSynchronously { get; set; }
+		public static void Compile<T>(T jobData) where T : struct { }
+		public static void CompileFunctionPointer<T>(T fnPtr) where T : Delegate { }
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityMathematics/Mathematics.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace Unity.Mathematics
+{
+	public struct half
+	{
+		public float value;
+		public half(float value) { this.value = value; }
+		public static implicit operator float(half h) => h.value;
+		public static implicit operator half(float f) => new half(f);
+		public override string ToString() => value.ToString();
+	}
+
+	public struct bool2
+	{
+		public bool x, y;
+		public bool2(bool x, bool y) { this.x = x; this.y = y; }
+		public static bool2 operator &(bool2 a, bool2 b) => new bool2(a.x & b.x, a.y & b.y);
+		public static bool2 operator |(bool2 a, bool2 b) => new bool2(a.x | b.x, a.y | b.y);
+		public static implicit operator bool2(bool b) => new bool2(b, b);
+	}
+
+	public struct bool3
+	{
+		public bool x, y, z;
+		public bool3(bool x, bool y, bool z) { this.x = x; this.y = y; this.z = z; }
+		public static bool3 operator &(bool3 a, bool3 b) => new bool3(a.x & b.x, a.y & b.y, a.z & b.z);
+		public static bool3 operator |(bool3 a, bool3 b) => new bool3(a.x | b.x, a.y | b.y, a.z | b.z);
+	}
+
+	public struct bool4
+	{
+		public bool x, y, z, w;
+		public bool4(bool x, bool y, bool z, bool w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+		public static bool4 operator &(bool4 a, bool4 b) => new bool4(a.x & b.x, a.y & b.y, a.z & b.z, a.w & b.w);
+		public static bool4 operator |(bool4 a, bool4 b) => new bool4(a.x | b.x, a.y | b.y, a.z | b.z, a.w | b.w);
+	}
+
+	public struct float2
+	{
+		public float x, y;
+		public float2(float x, float y) { this.x = x; this.y = y; }
+		public float2(float v) { x = v; y = v; }
+		public static readonly float2 zero = new float2(0f, 0f);
+		public static readonly float2 one = new float2(1f, 1f);
+		public static readonly float2 up = new float2(0f, 1f);
+		public static readonly float2 down = new float2(0f, -1f);
+		public static readonly float2 left = new float2(-1f, 0f);
+		public static readonly float2 right = new float2(1f, 0f);
+		public static float2 operator +(float2 a, float2 b) => new float2(a.x + b.x, a.y + b.y);
+		public static float2 operator -(float2 a, float2 b) => new float2(a.x - b.x, a.y - b.y);
+		public static float2 operator -(float2 a) => new float2(-a.x, -a.y);
+		public static float2 operator *(float2 a, float b) => new float2(a.x * b, a.y * b);
+		public static float2 operator *(float a, float2 b) => new float2(a * b.x, a * b.y);
+		public static float2 operator *(float2 a, float2 b) => new float2(a.x * b.x, a.y * b.y);
+		public static float2 operator /(float2 a, float b) => new float2(a.x / b, a.y / b);
+		public static float2 operator /(float2 a, float2 b) => new float2(a.x / b.x, a.y / b.y);
+		public static implicit operator float2(UnityEngine.Vector2 v) => new float2(v.x, v.y);
+		public static implicit operator UnityEngine.Vector2(float2 v) => new UnityEngine.Vector2(v.x, v.y);
+		public static implicit operator float2(float v) => new float2(v, v);
+		public override string ToString() => $"float2({x}, {y})";
+	}
+
+	public struct float3
+	{
+		public float x, y, z;
+		public float3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+		public float3(float v) { x = v; y = v; z = v; }
+		public float3(float2 xy, float z) { x = xy.x; y = xy.y; this.z = z; }
+		public static readonly float3 zero = new float3(0f, 0f, 0f);
+		public static readonly float3 one = new float3(1f, 1f, 1f);
+		public static readonly float3 up = new float3(0f, 1f, 0f);
+		public static readonly float3 down = new float3(0f, -1f, 0f);
+		public static readonly float3 forward = new float3(0f, 0f, 1f);
+		public static readonly float3 back = new float3(0f, 0f, -1f);
+		public static readonly float3 left = new float3(-1f, 0f, 0f);
+		public static readonly float3 right = new float3(1f, 0f, 0f);
+		public static float3 operator +(float3 a, float3 b) => new float3(a.x + b.x, a.y + b.y, a.z + b.z);
+		public static float3 operator -(float3 a, float3 b) => new float3(a.x - b.x, a.y - b.y, a.z - b.z);
+		public static float3 operator -(float3 a) => new float3(-a.x, -a.y, -a.z);
+		public static float3 operator *(float3 a, float b) => new float3(a.x * b, a.y * b, a.z * b);
+		public static float3 operator *(float a, float3 b) => new float3(a * b.x, a * b.y, a * b.z);
+		public static float3 operator *(float3 a, float3 b) => new float3(a.x * b.x, a.y * b.y, a.z * b.z);
+		public static float3 operator /(float3 a, float b) => new float3(a.x / b, a.y / b, a.z / b);
+		public static float3 operator /(float3 a, float3 b) => new float3(a.x / b.x, a.y / b.y, a.z / b.z);
+		public static implicit operator float3(UnityEngine.Vector3 v) => new float3(v.x, v.y, v.z);
+		public static implicit operator UnityEngine.Vector3(float3 v) => new UnityEngine.Vector3(v.x, v.y, v.z);
+		public static implicit operator float3(float v) => new float3(v, v, v);
+		public override string ToString() => $"float3({x}, {y}, {z})";
+	}
+
+	public struct float4
+	{
+		public float x, y, z, w;
+		public float4(float x, float y, float z, float w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+		public float4(float v) { x = v; y = v; z = v; w = v; }
+		public float4(float3 xyz, float w) { x = xyz.x; y = xyz.y; z = xyz.z; this.w = w; }
+		public float4(float2 xy, float2 zw) { x = xy.x; y = xy.y; z = zw.x; w = zw.y; }
+		public static readonly float4 zero = new float4(0f);
+		public static readonly float4 one = new float4(1f);
+		public static float4 operator +(float4 a, float4 b) => new float4(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w);
+		public static float4 operator -(float4 a, float4 b) => new float4(a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w);
+		public static float4 operator -(float4 a) => new float4(-a.x, -a.y, -a.z, -a.w);
+		public static float4 operator *(float4 a, float b) => new float4(a.x * b, a.y * b, a.z * b, a.w * b);
+		public static float4 operator *(float a, float4 b) => new float4(a * b.x, a * b.y, a * b.z, a * b.w);
+		public static float4 operator *(float4 a, float4 b) => new float4(a.x * b.x, a.y * b.y, a.z * b.z, a.w * b.w);
+		public static float4 operator /(float4 a, float b) => new float4(a.x / b, a.y / b, a.z / b, a.w / b);
+		public static float4 operator /(float4 a, float4 b) => new float4(a.x / b.x, a.y / b.y, a.z / b.z, a.w / b.w);
+		public static implicit operator float4(UnityEngine.Vector4 v) => new float4(v.x, v.y, v.z, v.w);
+		public static implicit operator UnityEngine.Vector4(float4 v) => new UnityEngine.Vector4(v.x, v.y, v.z, v.w);
+		public static implicit operator float4(float v) => new float4(v);
+		public static implicit operator float4(UnityEngine.Color c) => new float4(c.r, c.g, c.b, c.a);
+		public static implicit operator UnityEngine.Color(float4 v) => new UnityEngine.Color(v.x, v.y, v.z, v.w);
+		public override string ToString() => $"float4({x}, {y}, {z}, {w})";
+	}
+
+	public struct double2
+	{
+		public double x, y;
+		public double2(double x, double y) { this.x = x; this.y = y; }
+		public static implicit operator double2(UnityEngine.Vector2 v) => new double2(v.x, v.y);
+	}
+
+	public struct double3
+	{
+		public double x, y, z;
+		public double3(double x, double y, double z) { this.x = x; this.y = y; this.z = z; }
+		public static implicit operator double3(UnityEngine.Vector3 v) => new double3(v.x, v.y, v.z);
+	}
+
+	public struct double4
+	{
+		public double x, y, z, w;
+		public double4(double x, double y, double z, double w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+	}
+
+	public struct int2
+	{
+		public int x, y;
+		public int2(int x, int y) { this.x = x; this.y = y; }
+		public int2(int v) { x = v; y = v; }
+		public static readonly int2 zero = new int2(0);
+		public static int2 operator +(int2 a, int2 b) => new int2(a.x + b.x, a.y + b.y);
+		public static int2 operator -(int2 a, int2 b) => new int2(a.x - b.x, a.y - b.y);
+		public static int2 operator *(int2 a, int b) => new int2(a.x * b, a.y * b);
+		public static implicit operator int2(UnityEngine.Vector2Int v) => new int2(v.x, v.y);
+		public static implicit operator UnityEngine.Vector2Int(int2 v) => new UnityEngine.Vector2Int(v.x, v.y);
+		public override string ToString() => $"int2({x}, {y})";
+	}
+
+	public struct int3
+	{
+		public i)UNITYSRC"
+R"UNITYSRC(nt x, y, z;
+		public int3(int x, int y, int z) { this.x = x; this.y = y; this.z = z; }
+		public int3(int v) { x = v; y = v; z = v; }
+		public static readonly int3 zero = new int3(0);
+		public static int3 operator +(int3 a, int3 b) => new int3(a.x + b.x, a.y + b.y, a.z + b.z);
+		public static int3 operator -(int3 a, int3 b) => new int3(a.x - b.x, a.y - b.y, a.z - b.z);
+		public static int3 operator *(int3 a, int b) => new int3(a.x * b, a.y * b, a.z * b);
+		public static implicit operator int3(UnityEngine.Vector3Int v) => new int3(v.x, v.y, v.z);
+		public static implicit operator UnityEngine.Vector3Int(int3 v) => new UnityEngine.Vector3Int(v.x, v.y, v.z);
+		public override string ToString() => $"int3({x}, {y}, {z})";
+	}
+
+	public struct int4
+	{
+		public int x, y, z, w;
+		public int4(int x, int y, int z, int w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+		public int4(int v) { x = v; y = v; z = v; w = v; }
+		public static readonly int4 zero = new int4(0);
+		public static int4 operator +(int4 a, int4 b) => new int4(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w);
+		public static int4 operator -(int4 a, int4 b) => new int4(a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w);
+	}
+
+	public struct uint2
+	{
+		public uint x, y;
+		public uint2(uint x, uint y) { this.x = x; this.y = y; }
+		public uint2(uint v) { x = v; y = v; }
+	}
+
+	public struct uint3
+	{
+		public uint x, y, z;
+		public uint3(uint x, uint y, uint z) { this.x = x; this.y = y; this.z = z; }
+		public uint3(uint v) { x = v; y = v; z = v; }
+	}
+
+	public struct uint4
+	{
+		public uint x, y, z, w;
+		public uint4(uint x, uint y, uint z, uint w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+		public uint4(uint v) { x = v; y = v; z = v; w = v; }
+	}
+
+	public struct quaternion
+	{
+		public float x, y, z, w;
+		public quaternion(float x, float y, float z, float w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+		public static readonly quaternion identity = new quaternion(0f, 0f, 0f, 1f);
+		public static quaternion operator *(quaternion a, quaternion b)
+		{
+			return new quaternion(
+					a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+					a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+					a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+					a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z);
+		}
+		public static quaternion operator *(quaternion q, float s) => new quaternion(q.x * s, q.y * s, q.z * s, q.w * s);
+		public static float3 operator *(quaternion q, float3 v)
+		{
+			float x2 = q.x * 2f, y2 = q.y * 2f, z2 = q.z * 2f;
+			float xx = q.x * x2, yy = q.y * y2, zz = q.z * z2;
+			float xy = q.x * y2, xz = q.x * z2, yz = q.y * z2;
+			float wx = q.w * x2, wy = q.w * y2, wz = q.w * z2;
+			return new float3(
+					(1f - (yy + zz)) * v.x + (xy - wz) * v.y + (xz + wy) * v.z,
+					(xy + wz) * v.x + (1f - (xx + zz)) * v.y + (yz - wx) * v.z,
+					(xz - wy) * v.x + (yz + wx) * v.y + (1f - (xx + yy)) * v.z);
+		}
+		public static implicit operator quaternion(UnityEngine.Quaternion q) => new quaternion(q.x, q.y, q.z, q.w);
+		public static implicit operator UnityEngine.Quaternion(quaternion q) => new UnityEngine.Quaternion(q.x, q.y, q.z, q.w);
+		public override string ToString() => $"quaternion({x}, {y}, {z}, {w})";
+	}
+
+	public struct float2x2
+	{
+		public float c0x, c0y, c1x, c1y;
+		public float2x2(float m00, float m01, float m10, float m11) { c0x = m00; c0y = m10; c1x = m01; c1y = m11; }
+		public static readonly float2x2 identity = new float2x2(1f, 0f, 0f, 1f);
+	}
+
+	public struct float3x3
+	{
+		public float3 c0, c1, c2;
+		public float3x3(float3 c0, float3 c1, float3 c2) { this.c0 = c0; this.c1 = c1; this.c2 = c2; }
+		public float3x3(float m00, float m01, float m02, float m10, float m11, float m12, float m20, float m21, float m22)
+		{
+			c0 = new float3(m00, m10, m20);
+			c1 = new float3(m01, m11, m21);
+			c2 = new float3(m02, m12, m22);
+		}
+		public static readonly float3x3 identity = new float3x3(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f);
+		public static float3 operator *(float3x3 m, float3 v) => m.c0 * v.x + m.c1 * v.y + m.c2 * v.z;
+	}
+
+	public struct float4x4
+	{
+		public float4 c0, c1, c2, c3;
+		public float4x4(float4 c0, float4 c1, float4 c2, float4 c3) { this.c0 = c0; this.c1 = c1; this.c2 = c2; this.c3 = c3; }
+		public static readonly float4x4 identity = new float4x4(new float4(1f, 0f, 0f, 0f), new float4(0f, 1f, 0f, 0f), new float4(0f, 0f, 1f, 0f), new float4(0f, 0f, 0f, 1f));
+	}
+
+	public static class math
+	{
+		public const float PI = 3.14159265358979f;
+		public const float TAU = 6.28318530717959f;
+		public const float Infinity = float.PositiveInfinity;
+		public const float NegativeInfinity = float.NegativeInfinity;
+		public const float NaN = float.NaN;
+		public const float Deg2Rad = PI / 180f;
+		public const float Rad2Deg = 180f / PI;
+
+		public static float clamp(float x, float a, float b) => x < a ? a : (x > b ? b : x);
+		public static int clamp(int x, int a, int b) => x < a ? a : (x > b ? b : x);
+		public static double clamp(double x, double a, double b) => x < a ? a : (x > b ? b : x);
+		public static float2 clamp(float2 x, float2 a, float2 b) => new float2(clamp(x.x, a.x, b.x), clamp(x.y, a.y, b.y));
+		public static float3 clamp(float3 x, float3 a, float3 b) => new float3(clamp(x.x, a.x, b.x), clamp(x.y, a.y, b.y), clamp(x.z, a.z, b.z));
+		public static float4 clamp(float4 x, float4 a, float4 b) => new float4(clamp(x.x, a.x, b.x), clamp(x.y, a.y, b.y), clamp(x.z, a.z, b.z), clamp(x.w, a.w, b.w));
+		public static float clamp01(float x) => clamp(x, 0f, 1f);
+
+		public static float lerp(float a, float b, float t) => a + (b - a) * clamp01(t);
+		public static float2 lerp(float2 a, float2 b, float t) => a + (b - a) * clamp01(t);
+		public static float3 lerp(float3 a, float3 b, float t) => a + (b - a) * clamp01(t);
+		public static float4 lerp(float4 a, float4 b, float t) => a + (b - a) * clamp01(t);
+		public static float unlerp(float a, float b, float x) => Math.Abs(b - a) > 1e-12f ? (x - a) / (b - a) : 0f;
+		public static float remap(float x, float a, float b, float c, float d) => lerp(c, d, unlerp(a, b, x));
+
+		public static float min(float a, float b) => a < b ? a : b;
+		public static float max(float a, float b) => a > b ? a : b;
+		public static int min(int a, int b) => a < b ? a : b;
+		public static int max(int a, int b) => a > b ? a : b;
+		public static float2 min(float2 a, float2 b) => new float2(min(a.x, b.x), min(a.y, b.y));
+		public static float3 min(float3 a, float3 b) => new float3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z));
+		public static float4 min(float4 a, float4 b) => new float4(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z), min(a.w, b.w));
+		public static float2 max(float2 a, float2 b) => new float2(max(a.x, b.x), max(a.y, b.y));
+		public static float3 max(float3 a, float3 b) => new float3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z));
+		public static float4 max(float4 a, float4 b) => new float4(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z), max(a.w, b.w));
+
+		public static float abs(float x) => Math.Abs(x);
+		public static int abs(int x) => Math.Abs(x);
+		public static float2 abs(float2 x) => new float2(abs(x.x), abs(x.y));
+		public static float3 abs(float3 x) => new float3(abs(x.x), abs(x.y), abs(x.z));
+		public static float4 abs(float4 x) => new float4(abs(x.x), abs(x.y), abs(x.z), abs(x.w));
+		public static float sign(float x) => x > 0f ? 1f : (x < 0f ? -1f : 0f);
+		public static float sin(float x) => (float)Math.Sin(x);
+		public static float cos(float x) => (float)Math.Cos(x);
+		public static float tan(float x) => (float)Math.Tan(x);
+		public static float asin(float x) => (float)Math.Asin(x);
+		public static float acos(float x) => (float)Math.Acos(x);
+		public static float atan(float x) => (float)Math.Atan(x);
+		public static float atan2(float y, float x) => (float)Math.Atan2(y, x);
+		public static float sqrt(float x) => (float)Math.Sqrt(x);
+		public static float rsqrt(float x) => 1f / (float)Math.Sqrt(x);
+		public static float pow(float x, float y) => (float)Math.Pow(x, y);
+		public static float exp(float x) =)UNITYSRC"
+R"UNITYSRC(> (float)Math.Exp(x);
+		public static float log(float x) => (float)Math.Log(x);
+		public static float log2(float x) => (float)Math.Log(x, 2);
+		public static float log10(float x) => (float)Math.Log10(x);
+		public static float floor(float x) => (float)Math.Floor(x);
+		public static float ceil(float x) => (float)Math.Ceiling(x);
+		public static float round(float x) => (float)Math.Round(x);
+		public static float trunc(float x) => (float)Math.Truncate(x);
+		public static float frac(float x) => x - floor(x);
+		public static float fmod(float x, float y) => x % y;
+		public static float saturate(float x) => clamp01(x);
+		public static float radians(float x) => x * Deg2Rad;
+		public static float degrees(float x) => x * Rad2Deg;
+		public static float step(float y, float x) => x >= y ? 1f : 0f;
+		public static float smoothstep(float a, float b, float x)
+		{
+			float t = clamp01((x - a) / (b - a));
+			return t * t * (3f - 2f * t);
+		}
+		public static bool isfinite(float x) => !float.IsNaN(x) && !float.IsInfinity(x);
+		public static bool isinf(float x) => float.IsInfinity(x);
+		public static bool isnan(float x) => float.IsNaN(x);
+		public static float dot(float2 a, float2 b) => a.x * b.x + a.y * b.y;
+		public static float dot(float3 a, float3 b) => a.x * b.x + a.y * b.y + a.z * b.z;
+		public static float dot(float4 a, float4 b) => a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+		public static float3 cross(float3 a, float3 b) => new float3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+		public static float length(float2 v) => sqrt(dot(v, v));
+		public static float length(float3 v) => sqrt(dot(v, v));
+		public static float length(float4 v) => sqrt(dot(v, v));
+		public static float length(float v) => abs(v);
+		public static float lengthsq(float2 v) => dot(v, v);
+		public static float lengthsq(float3 v) => dot(v, v);
+		public static float lengthsq(float4 v) => dot(v, v);
+		public static float distance(float2 a, float2 b) => length(a - b);
+		public static float distance(float3 a, float3 b) => length(a - b);
+		public static float distance(float4 a, float4 b) => length(a - b);
+		public static float2 normalize(float2 v) { float l = length(v); return l > 1e-12f ? v / l : float2.zero; }
+		public static float3 normalize(float3 v) { float l = length(v); return l > 1e-12f ? v / l : float3.zero; }
+		public static float4 normalize(float4 v) { float l = length(v); return l > 1e-12f ? v / l : float4.zero; }
+		public static float3 mul(float3x3 m, float3 v) => m * v;
+		public static float4 mul(float4x4 m, float4 v) => m.c0 * v.x + m.c1 * v.y + m.c2 * v.z + m.c3 * v.w;
+		public static float3 mul(quaternion q, float3 v) => q * v;
+		public static bool any(bool2 v) => v.x || v.y;
+		public static bool any(bool3 v) => v.x || v.y || v.z;
+		public static bool any(bool4 v) => v.x || v.y || v.z || v.w;
+		public static bool all(bool2 v) => v.x && v.y;
+		public static bool all(bool3 v) => v.x && v.y && v.z;
+		public static bool all(bool4 v) => v.x && v.y && v.z && v.w;
+		public static float3 forward(float3 v) => normalize(v);
+		public static float select(float a, float b, bool c) => c ? b : a;
+		public static float3 select(float3 a, float3 b, bool3 c) => new float3(c.x ? b.x : a.x, c.y ? b.y : a.y, c.z ? b.z : a.z);
+		public static float3 project(float3 a, float3 b)
+		{
+			float denom = dot(b, b);
+			return denom > 1e-12f ? b * (dot(a, b) / denom) : float3.zero;
+		}
+		public static float3 reflect(float3 i, float3 n) => i - 2f * dot(n, i) * n;
+		public static float3 rotate(float3 v, quaternion q) => q * v;
+		public static quaternion normalize(quaternion q)
+		{
+			float l = sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+			return l > 1e-12f ? new quaternion(q.x / l, q.y / l, q.z / l, q.w / l) : quaternion.identity;
+		}
+	}
+
+	public struct Random
+	{
+		private uint _state;
+
+		public Random(uint seed) { _state = seed == 0 ? 1u : seed; }
+
+		private uint NextUInt()
+		{
+			_state = _state * 747796405u + 2891336453u;
+			uint result = ((_state >> ((int)((_state >> 28) + 4u))) ^ _state) * 277803737u;
+			return (result >> 22) ^ result;
+		}
+
+		public float NextFloat() => (NextUInt() & 0x00FFFFFFu) / 16777216f;
+		public float NextFloat(float min, float max) => min + NextFloat() * (max - min);
+		public int NextInt() => (int)(NextUInt() & 0x7FFFFFFFu);
+		public int NextInt(int min, int max) => min + (int)(NextUInt() % (uint)Math.Max(1, max - min));
+		public float2 NextFloat2() => new float2(NextFloat(), NextFloat());
+		public float3 NextFloat3() => new float3(NextFloat(), NextFloat(), NextFloat());
+		public float4 NextFloat4() => new float4(NextFloat(), NextFloat(), NextFloat(), NextFloat());
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(UnityPackages/PackageStubs.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace UnityEngine.UIElements
+{
+	public class VisualElement
+	{
+		public string name { get; set; } = "";
+		public bool visible { get; set; } = true;
+		public bool enabledSelf { get; set; } = true;
+		public VisualElement? parent { get; set; }
+		public void Add(VisualElement child) { }
+		public void Remove(VisualElement child) { }
+		public void Clear() { }
+		public T? Q<T>() where T : VisualElement => null;
+	}
+
+	public partial class PanelSettings : ScriptableObject
+	{
+		public float scale { get; set; } = 1f;
+	}
+
+	public partial class UIDocument : MonoBehaviour
+	{
+		public VisualElement rootVisualElement { get; set; } = new VisualElement();
+		public PanelSettings? panelSettings { get; set; }
+	}
+
+	public class UQueryExtensions
+	{
+	}
+}
+
+namespace Unity.VisualScripting
+{
+	public class FlowGraph { }
+	public partial class ScriptGraphAsset : ScriptableObject { }
+	public class StateGraph { }
+	public class Variables
+	{
+		public object? this[string name]
+		{
+			get => null;
+			set { }
+		}
+	}
+
+	public static class VariablesExtensions
+	{
+	}
+
+	[AttributeUsage(AttributeTargets.All)]
+	public sealed class InspectableAttribute : Attribute { }
+}
+
+namespace Steamworks
+{
+	public struct SteamId : IEquatable<SteamId>
+	{
+		public ulong Value { get; set; }
+
+		public SteamId(ulong value)
+		{
+			Value = value;
+		}
+
+		public bool IsValid => Value != 0;
+		public override string ToString() => Value.ToString();
+		public bool Equals(SteamId other) => Value == other.Value;
+		public override bool Equals(object? obj) => obj is SteamId other && Equals(other);
+		public override int GetHashCode() => Value.GetHashCode();
+		public static implicit operator ulong(SteamId id) => id.Value;
+		public static implicit operator SteamId(ulong id) => new SteamId(id);
+		public static bool operator ==(SteamId a, SteamId b) => a.Value == b.Value;
+		public static bool operator !=(SteamId a, SteamId b) => a.Value != b.Value;
+	}
+
+	public enum P2PSend
+	{
+		Unreliable = 0,
+		UnreliableNoDelay = 1,
+		Reliable = 2,
+		ReliableWithBuffering = 3
+	}
+
+	public struct P2Packet
+	{
+		public SteamId SteamId { get; set; }
+		public byte[] Data { get; set; }
+	}
+
+	public struct Friend
+	{
+		public SteamId Id { get; set; }
+		public string Name { get; set; }
+		public bool IsOnline { get; set; }
+		public bool IsPlayingThisGame { get; set; }
+
+		public Friend(ulong id)
+		{
+			Id = new SteamId(id);
+			Name = "";
+			IsOnline = false;
+			IsPlayingThisGame = false;
+		}
+
+		public bool InviteToGame(string connectString) => false;
+	}
+
+	public static class SteamClient
+	{
+		public static bool IsValid => false;
+		public static bool IsLoggedOn => false;
+		public static string Name => "Player";
+		public static SteamId SteamId => default;
+		public static bool Init(uint appid, bool asyncCallbacks = true) => false;
+		public static void Shutdown() { }
+		public static void RunCallbacks() { }
+	}
+
+	public static class SteamFriends
+	{
+		public delegate void GameRichPresenceJoinRequested(Friend friend, string connect);
+
+		public static event GameRichPresenceJoinRequested? OnGameRichPresenceJoinRequested;
+
+		public static string GetPersonaName() => "";
+		public static void SetRichPresence(string key, string value) { }
+		public static void ClearRichPresence() { }
+		public static IEnumerable<Friend> GetFriends() => Array.Empty<Friend>();
+	}
+
+	public static class SteamNetworking
+	{
+		public static event Action<SteamId>? OnP2PSessionRequest;
+
+		public static bool AcceptP2PSessionWithUser(SteamId user) => false;
+		public static bool CloseP2PSessionWithUser(SteamId user) => false;
+		public static bool SendP2PPacket(SteamId steamId, byte[] data, int length, int channel, P2PSend sendType) => false;
+		public static bool SendP2PPacket(SteamId steamId, byte[] data, int length, P2PSend sendType) => false;
+		public static bool IsP2PPacketAvailable(int channel) => false;
+		public static P2Packet? ReadP2PPacket(int channel) => null;
+		public static bool ReadP2PPacket(byte[] buffer, out int length, out SteamId steamId, int channel)
+		{
+			length = 0;
+			steamId = default;
+			return false;
+		}
+	}
+
+	public static class SteamMatchmaking
+	{
+		public static Task<Steamworks.Data.Lobby?> CreateLobbyAsync(int maxMembers = 100) => Task.FromResult<Steamworks.Data.Lobby?>(null);
+		public static Task<Steamworks.Data.Lobby?> JoinLobbyAsync(SteamId lobbyId) => Task.FromResult<Steamworks.Data.Lobby?>(null);
+		public static Task<Steamworks.Data.Lobby?> JoinLobbyAsync(ulong lobbyId) => Task.FromResult<Steamworks.Data.Lobby?>(null);
+		public static Task<Steamworks.Data.Lobby[]> GetLobbiesAsync() => Task.FromResult(Array.Empty<Steamworks.Data.Lobby>());
+	}
+}
+
+namespace Steamworks.Data
+{
+	public struct Lobby
+	{
+		public Steamworks.SteamId Id { get; set; }
+		public Steamworks.SteamId Owner { get; set; }
+		public string Name { get; set; }
+		public int MaxMembers { get; set; }
+		public int MemberCount { get; set; }
+
+		public Lobby()
+		{
+			Id = default;
+			Owner = default;
+			Name = "";
+			MaxMembers = 4;
+			MemberCount = 0;
+		}
+
+		public void Leave() { }
+		public void Join() { }
+		public void Open() { }
+		public void SetFriendsOnly() { }
+		public void SetPublic() { }
+		public void SetPrivate() { }
+		public void SetJoinable(bool joinable) { }
+		public void SetData(string key, string value) { }
+		public void SetData(string key, string value, int maxBytes) { }
+		public string GetData(string key) => "";
+		public bool GetData(string key, out string value)
+		{
+			value = "";
+			return false;
+		}
+		public void Refresh() { }
+	}
+
+	public struct SteamIdData
+	{
+	}
+}
+
+namespace NAudio.Wave
+{
+	public enum PlaybackState
+	{
+		Stopped = 0,
+		Playing = 1,
+		Paused = 2
+	}
+
+	public interface IWaveProvider
+	{
+		WaveFormat WaveFormat { get; }
+	}
+
+	public interface IWavePlayer : IDisposable
+	{
+		PlaybackState PlaybackState { get; }
+		void Init(IWaveProvider waveProvider);
+		void Play();
+		void Pause();
+		void Stop();
+	}
+
+	public class WaveFormat
+	{
+		public int SampleRate { get; set; } = 44100;
+		public int Channels { get; set; } = 2;
+		public int BitsPerSample { get; set; } = 32;
+		public int AverageBytesPerSecond => SampleRate * Channels * (BitsPerSample / 8);
+		public int BlockAlign => Channels * (BitsPerSample / 8);
+
+		public static WaveFormat CreateIeeeFloatWaveFormat(int sampleRate, int channels)
+		{
+			return new WaveFormat { SampleRate = sampleRate, Channels = channels, BitsPerSample = 32 };
+		}
+	}
+
+	public class WaveOutEvent : IWavePlayer
+	{
+		public int DesiredLatency { get; set; } = 100;
+		public int NumberOfBuffers { get; set; } = 2;
+		public WaveFormat? OutputWaveFormat { get; private set; }
+		public PlaybackState PlaybackState { get; private set; } = PlaybackState.Stopped;
+
+		public void Init(IWaveProvider waveProvider)
+		{
+			OutputWaveFormat = waveProvider?.WaveFormat;
+		}
+
+		public void Play()
+		{
+			PlaybackState = PlaybackState.Playing;
+		}
+
+		public void Pause()
+		{
+			PlaybackState = PlaybackState.Paused;
+		}
+
+		public void Stop()
+		{
+			PlaybackState = PlaybackState.Stopped;
+		}
+
+		public void Dispose()
+		{
+			Stop();
+		}
+	}
+
+	public class BufferedWaveProvider : IWaveProvider
+	{
+		private readonly List<byte> _buffer = new List<byte>();
+
+		public WaveFormat WaveFormat { get; }
+		public bool DiscardOnBufferOverflow { get; set; }
+		public int BufferLength { get; set; } = 65536;
+		public int BufferedBytes => _buffer.Count;
+		public int BufferDuration => 0;
+
+		public BufferedWaveProvider(WaveFormat waveFormat)
+		{
+			WaveFormat = waveFormat ?? new WaveFormat();
+		}
+
+		public void AddSamples(byte[] buffer, int offset, int count)
+		{
+			if (buffer == null || count <= 0)
+			{
+				return;
+			}
+			int available = Math.Max(0, BufferLength - _buffer.Count);
+			int toCopy = Math.Min(available, count);
+			for (int i = 0; i < toCopy; i++)
+			{
+				_buffer.Add(buffer[offset + i]);
+			}
+		}
+
+		public int Read(byte[] buffer, int offset, int count)
+		{
+			if (buffer == null || count <= 0 || _buffer.Count == )UNITYSRC"
+R"UNITYSRC(0)
+			{
+				return 0;
+			}
+			int toRead = Math.Min(count, _buffer.Count);
+			_buffer.CopyTo(0, buffer, offset, toRead);
+			_buffer.RemoveRange(0, toRead);
+			return toRead;
+		}
+
+		public void ClearBuffer()
+		{
+			_buffer.Clear();
+		}
+	}
+
+	public class WaveFileReader : IDisposable
+	{
+		public WaveFormat WaveFormat { get; } = new WaveFormat();
+		public long Length => 0;
+		public void Dispose() { }
 	}
 }
 )UNITYSRC" },
@@ -16641,6 +23406,16 @@ namespace UnityEngine
 			get => (string)ProjectSettings.GetSetting("application/config/name");
 		}
 
+		public static bool runInBackground { get; set; } = true;
+		public static bool isBatchMode { get; set; } = false;
+		public static bool isFocusedWindow => true;
+		public static event Action? quitting;
+
+		internal static void NotifyQuitting()
+		{
+			quitting?.Invoke();
+		}
+
 		public static string companyName { get; set; } = "";
 		public static string version { get; set; } = "1.0";
 		public static string unityVersion => "2021.3.0f1"; // compat stub
@@ -16678,6 +23453,125 @@ namespace UnityEngine
 		Switch
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Utilities/AudioSettings.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	public enum AudioSpeakerMode
+	{
+		Raw = 0,
+		Mono = 1,
+		Stereo = 2,
+		Quad = 3,
+		Surround = 4,
+		Mode5point1 = 5,
+		Mode7point1 = 6,
+		Prologic = 7
+	}
+
+	public struct AudioConfiguration
+	{
+		public AudioSpeakerMode speakerMode;
+		public int dspBufferSize;
+		public int sampleRate;
+		public int numRealVoices;
+		public int numVirtualVoices;
+	}
+
+	public static class AudioSettings
+	{
+		public static int outputSampleRate { get; set; } = 44100;
+		public static AudioSpeakerMode speakerMode { get; set; } = AudioSpeakerMode.Stereo;
+		public static double dspTime => Time.unscaledTimeAsDouble;
+
+		public static AudioConfiguration GetConfiguration()
+		{
+			return new AudioConfiguration
+			{
+				speakerMode = speakerMode,
+				dspBufferSize = 1024,
+				sampleRate = outputSampleRate,
+				numRealVoices = 32,
+				numVirtualVoices = 512
+			};
+		}
+
+		public static bool Reset(AudioConfiguration config)
+		{
+			if (config.sampleRate > 0)
+			{
+				outputSampleRate = config.sampleRate;
+			}
+			speakerMode = config.speakerMode;
+			return true;
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Utilities/ColorUtility.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Globalization;
+
+namespace UnityEngine
+{
+	public static class ColorUtility
+	{
+		public static bool TryParseHtmlString(string htmlString, out Color color)
+		{
+			color = Color.white;
+			if (string.IsNullOrEmpty(htmlString))
+			{
+				return false;
+			}
+			string value = htmlString.Trim();
+			if (value.StartsWith("#"))
+			{
+				value = value.Substring(1);
+			}
+			if (value.Length == 3)
+			{
+				value = new string(new[] { value[0], value[0], value[1], value[1], value[2], value[2] });
+			}
+			else if (value.Length == 4)
+			{
+				value = new string(new[] { value[0], value[0], value[1], value[1], value[2], value[2], value[3], value[3] });
+			}
+			if (value.Length != 6 && value.Length != 8)
+			{
+				return false;
+			}
+			if (!byte.TryParse(value.Substring(0, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte r)
+				|| !byte.TryParse(value.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte g)
+				|| !byte.TryParse(value.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
+			{
+				return false;
+			}
+			byte a = 255;
+			if (value.Length == 8
+				&& !byte.TryParse(value.Substring(6, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out a))
+			{
+				return false;
+			}
+			color = new Color(r / 255f, g / 255f, b / 255f, a / 255f);
+			return true;
+		}
+
+		public static string ToHtmlStringRGB(Color color)
+		{
+			return $"{ToByte(color.r):X2}{ToByte(color.g):X2}{ToByte(color.b):X2}";
+		}
+
+		public static string ToHtmlStringRGBA(Color color)
+		{
+			return $"{ToByte(color.r):X2}{ToByte(color.g):X2}{ToByte(color.b):X2}{ToByte(color.a):X2}";
+		}
+
+		private static byte ToByte(float value)
+		{
+			return (byte)Math.Clamp((int)Math.Round(value * 255f), 0, 255);
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Utilities/Cursor.cs)UNITYPATH", R"UNITYSRC(using Godot;
 
 namespace UnityEngine
@@ -16754,6 +23648,170 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Utilities/Display.cs)UNITYPATH", R"UNITYSRC(using System.Collections.Generic;
+using Godot;
+
+namespace UnityEngine
+{
+	public class Display
+	{
+		private static readonly List<Display> _displays = new List<Display>();
+
+		public static Display main
+		{
+			get
+			{
+				if (_displays.Count == 0)
+				{
+					_displays.Add(new Display(0));
+				}
+				return _displays[0];
+			}
+		}
+
+		public static Display[] displays => new[] { main };
+
+		public int displayIndex { get; }
+
+		public Display() : this(0) { }
+
+		internal Display(int index)
+		{
+			displayIndex = index;
+		}
+
+		public int systemWidth
+		{
+			get
+			{
+				Godot.Vector2I size = DisplayServer.ScreenGetSize(displayIndex);
+				return size.X > 0 ? size.X : GetViewportWidth();
+			}
+		}
+
+		public int systemHeight
+		{
+			get
+			{
+				Godot.Vector2I size = DisplayServer.ScreenGetSize(displayIndex);
+				return size.Y > 0 ? size.Y : GetViewportHeight();
+			}
+		}
+
+		public int renderingWidth => GetViewportWidth();
+		public int renderingHeight => GetViewportHeight();
+
+		public RectInt systemExtents => new RectInt(0, 0, systemWidth, systemHeight);
+		public bool active => displayIndex == 0;
+
+		public void Activate() { }
+		public void SetRenderingResolution(int w, int h) { }
+		public void SetParams(int width, int height, int x, int y) { }
+
+		private static int GetViewportWidth()
+		{
+			return UnityEngineAutoLoad.Instance?.GetViewport()?.GetVisibleRect().Size.X is float w && w > 0 ? (int)w : 1280;
+		}
+
+		private static int GetViewportHeight()
+		{
+			return UnityEngineAutoLoad.Instance?.GetViewport()?.GetVisibleRect().Size.Y is float h && h > 0 ? (int)h : 720;
+		}
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Utilities/Event.cs)UNITYPATH", R"UNITYSRC(using Godot;
+
+namespace UnityEngine
+{
+	[System.Flags]
+	public enum EventModifiers
+	{
+		None = 0,
+		Shift = 1,
+		Control = 2,
+		Alt = 4,
+		Command = 8,
+		Numeric = 16,
+		CapsLock = 32,
+		FunctionKey = 64
+	}
+
+	/// <summary>
+	/// Lightweight immediate-mode GUI event for IMGUI scripts. Reads the
+	/// current Godot input state lazily so patterns such as
+	/// GameInput checking Event.current.type/button work at runtime.
+	/// </summary>
+	public class Event
+	{
+		private static Event? _current;
+
+		public static Event current => _current ??= new Event();
+
+		public EventType type { get; set; } = EventType.Layout;
+		public Vector2 mousePosition { get; set; } = Vector2.zero;
+		public Vector2 delta { get; set; } = Vector2.zero;
+		public int button { get; set; }
+		public int clickCount { get; set; }
+		public KeyCode keyCode { get; set; } = KeyCode.None;
+		public char character { get; set; }
+		public string? commandName { get; set; }
+		public EventModifiers modifiers { get; set; }
+		public bool shift => (modifiers & EventModifiers.Shift) != 0;
+		public bool control => (modifiers & EventModifiers.Control) != 0;
+		public bool alt => (modifiers & EventModifiers.Alt) != 0;
+		public bool command => (modifiers & EventModifiers.Command) != 0;
+		public bool isKey => type == EventType.KeyDown || type == EventType.KeyUp;
+		public bool isMouse => type == EventType.MouseDown || type == EventType.MouseUp
+			|| type == EventType.MouseMove || type == EventType.MouseDrag;
+		public bool isScrollWheel => type == EventType.ScrollWheel;
+		public bool used { get; private set; }
+
+		public void Use()
+		{
+			used = true;
+			type = EventType.Used;
+		}
+
+		public static Event KeyboardEvent(string key) => new Event { type = EventType.KeyDown };
+		public static bool PopEvent(Event outEvent) => false;
+		public static bool KeyboardEvent(KeyCode key) => false;
+
+		public static void RefreshInput()
+		{
+			Event e = current;
+			e.used = false;
+			Vector2 mouse = (Vector2)(Input.mousePosition);
+			e.mousePosition = new Vector2(mouse.x, Screen.height - mouse.y);
+			if (Input.GetMouseButtonDown(0))
+			{
+				e.type = EventType.MouseDown;
+				e.button = 0;
+			}
+			else if (Input.GetMouseButtonUp(0))
+			{
+				e.type = EventType.MouseUp;
+				e.button = 0;
+			}
+			else if (Input.GetMouseButtonDown(1))
+			{
+				e.type = EventType.MouseDown;
+				e.button = 1;
+			}
+			else if (Input.GetMouseButtonUp(1))
+			{
+				e.type = EventType.MouseUp;
+				e.button = 1;
+			}
+			else
+			{
+				e.type = EventType.Layout;
+				e.button = 0;
+			}
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Utilities/GUI.cs)UNITYPATH", R"UNITYSRC(using System;
 
 namespace UnityEngine
@@ -16816,6 +23874,15 @@ namespace UnityEngine
 		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect, Color color, float borderWidth, float borderRadius) { }
 		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect, Color color, Vector4 borderWidths, Vector4 borderRadiuses) { }
 		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect, Color color, Vector4 borderWidths, Vector4 borderRadiuses, bool drawSmoothCorners) { }
+		public static void DrawTextureWithTexCoords(Rect position, Texture image, Rect texCoords) { }
+		public static void DrawTextureWithTexCoords(Rect position, Texture image, Rect texCoords, bool alphaBlend) { }
+
+		public static Vector2 BeginScrollView(Rect position, Vector2 scrollPosition, Rect viewRect) => scrollPosition;
+		public static Vector2 BeginScrollView(Rect position, Vector2 scrollPosition, Rect viewRect, bool alwaysShowHorizontal, bool alwaysShowVertical) => scrollPosition;
+		public static Vector2 BeginScrollView(Rect position, Vector2 scrollPosition, Rect viewRect, GUIStyle? horizontalScrollbar, GUIStyle? verticalScrollbar) => scrollPosition;
+		public static Vector2 BeginScrollView(Rect position, Vector2 scrollPosition, Rect viewRect, bool alwaysShowHorizontal, bool alwaysShowVertical, GUIStyle? horizontalScrollbar, GUIStyle? verticalScrollbar) => scrollPosition;
+		public static void EndScrollView() { }
+		public static void EndScrollView(bool handleScrollWheel) { }
 
 		public static string TextField(Rect rect, string text) => text;
 		public static string TextField(Rect rect, string text, GUIStyle style) => text;
@@ -16840,6 +23907,95 @@ namespace UnityEngine
 		public static void SetNextControlName(string name) { }
 		public static string GetNameOfFocusedControl() => "";
 		public static void Unfocus() { }
+	}
+}
+)UNITYSRC" },
+	{ R"UNITYPATH(Utilities/GUILayout.cs)UNITYPATH", R"UNITYSRC(using System;
+
+namespace UnityEngine
+{
+	/// <summary>Layout option passed to GUILayout controls (stub).</summary>
+	public class GUILayoutOption
+	{
+		internal GUILayoutOption() { }
+	}
+
+	public static class GUILayout
+	{
+		public static GUILayoutOption Width(float width) => new GUILayoutOption();
+		public static GUILayoutOption Height(float height) => new GUILayoutOption();
+		public static GUILayoutOption MinWidth(float minWidth) => new GUILayoutOption();
+		public static GUILayoutOption MaxWidth(float maxWidth) => new GUILayoutOption();
+		public static GUILayoutOption MinHeight(float minHeight) => new GUILayoutOption();
+		public static GUILayoutOption MaxHeight(float maxHeight) => new GUILayoutOption();
+		public static GUILayoutOption ExpandWidth(bool expand) => new GUILayoutOption();
+		public static GUILayoutOption ExpandHeight(bool expand) => new GUILayoutOption();
+
+		public static void BeginArea(Rect screenRect) { }
+		public static void BeginArea(Rect screenRect, string? text) { }
+		public static void BeginArea(Rect screenRect, Texture? image) { }
+		public static void BeginArea(Rect screenRect, GUIStyle? style) { }
+		public static void BeginArea(Rect screenRect, GUIContent? content, GUIStyle? style) { }
+		public static void EndArea() { }
+
+		public static void BeginHorizontal(params GUILayoutOption[] options) { }
+		public static void BeginHorizontal(GUIStyle? style, params GUILayoutOption[] options) { }
+		public static void BeginHorizontal(GUIContent? content, GUIStyle? style, params GUILayoutOption[] options) { }
+		public static void EndHorizontal() { }
+
+		public static void BeginVertical(params GUILayoutOption[] options) { }
+		public static void BeginVertical(GUIStyle? style, params GUILayoutOption[] options) { }
+		public static void EndVertical() { }
+
+		public static void BeginScrollView(Vector2 scrollPosition, params GUILayoutOption[] options) { }
+		public static Vector2 BeginScrollView(Vector2 scrollPosition, bool alwaysShowHorizontal, bool alwaysShowVertical, params GUILayoutOption[] options) => scrollPosition;
+		public static void EndScrollView() { }
+
+		public static void Label(string text, params GUILayoutOption[] options) { }
+		public static void Label(string text, GUIStyle? style, params GUILayoutOption[] options) { }
+		public static void Label(Texture? image, params GUILayoutOption[] options) { }
+		public static void Label(GUIContent? content, params GUILayoutOption[] options) { }
+		public static void Label(GUIContent? content, GUIStyle? style, params GUILayoutOption[] options) { }
+
+		public static void Box(string text, params GUILayoutOption[] options) { }
+		public static void Box(string text, GUIStyle? style, params GUILayoutOption[] options) { }
+		public static void Box(Texture? image, params GUILayoutOption[] options) { }
+		public static void Box(GUIContent? content, params GUILayoutOption[] options) { }
+		public static void Box(GUIContent? content, GUIStyle? style, params GUILayoutOption[] options) { }
+
+		public static bool Button(string text, params GUILayoutOption[] options) => false;
+		public static bool Button(string text, GUIStyle? style, params GUILayoutOption[] options) => false;
+		public static bool Button(Texture? image, params GUILayoutOption[] options) => false;
+		public static bool Button(GUIContent? content, params GUILayoutOption[] options) => false;
+		public static bool Button(GUIContent? content, GUIStyle? style, params GUILayoutOption[] options) => false;
+
+		public static bool Toggle(bool value, string text, params GUILayoutOption[] options) => value;
+		public static bool Toggle(bool value, string text, GUIStyle? style, params GUILayoutOption[] options) => value;
+		public static bool Toggle(bool value, GUIContent? content, params GUILayoutOption[] options) => value;
+
+		public static void Space(float pixels) { }
+		public static void FlexibleSpace() { }
+
+		public static float HorizontalSlider(float value, float leftValue, float rightValue, params GUILayoutOption[] options) => value;
+		public static float HorizontalSlider(float value, float leftValue, float rightValue, GUIStyle? style, params GUILayoutOption[] options) => value;
+		public static float VerticalSlider(float value, float topValue, float bottomValue, params GUILayoutOption[] options) => value;
+		public static float VerticalSlider(float value, float topValue, float bottomValue, GUIStyle? style, params GUILayoutOption[] options) => value;
+
+		public static float HorizontalScrollbar(float value, float size, float leftValue, float rightValue, params GUILayoutOption[] options) => value;
+		public static float VerticalScrollbar(float value, float size, float topValue, float bottomValue, params GUILayoutOption[] options) => value;
+
+		public static string TextField(string text, params GUILayoutOption[] options) => text;
+		public static string TextField(string text, GUIStyle? style, params GUILayoutOption[] options) => text;
+		public static string TextArea(string text, params GUILayoutOption[] options) => text;
+		public static string TextArea(string text, GUIStyle? style, params GUILayoutOption[] options) => text;
+		public static string PasswordField(string password, params GUILayoutOption[] options) => password;
+
+		public static void BeginToolbar(params GUILayoutOption[] options) { }
+		public static void EndToolbar() { }
+		public static bool Toolbar(int selected, string[] texts, params GUILayoutOption[] options) => selected != 0;
+		public static int Toolbar(int selected, GUIContent[] contents, params GUILayoutOption[] options) => selected;
+
+		public static void BeginScrollView(Rect position, Vector2 scrollPosition, Rect viewRect) { }
 	}
 }
 )UNITYSRC" },
@@ -17018,6 +24174,133 @@ namespace UnityEngine
 		}
 	}
 })UNITYSRC" },
+	{ R"UNITYPATH(Utilities/JsonUtility.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace UnityEngine
+{
+	/// <summary>
+	/// Managed implementation of Unity's JsonUtility backed by
+	/// System.Text.Json. Public fields are included to match Unity's
+	/// serialization model.
+	/// </summary>
+	public static class JsonUtility
+	{
+		private static readonly JsonSerializerOptions _options = new JsonSerializerOptions
+		{
+			IncludeFields = true,
+			PropertyNameCaseInsensitive = true,
+			NumberHandling = JsonNumberHandling.AllowReadingFromString,
+			ReadCommentHandling = JsonCommentHandling.Skip,
+			AllowTrailingCommas = true
+		};
+
+		public static string ToJson(object obj)
+		{
+			return ToJson(obj, false);
+		}
+
+		public static string ToJson(object obj, bool prettyPrint)
+		{
+			if (obj == null)
+			{
+				return "{}";
+			}
+			if (!prettyPrint)
+			{
+				return JsonSerializer.Serialize(obj, obj.GetType(), _options);
+			}
+			JsonSerializerOptions prettyOptions = new JsonSerializerOptions(_options)
+			{
+				WriteIndented = true
+			};
+			return JsonSerializer.Serialize(obj, obj.GetType(), prettyOptions);
+		}
+
+		public static T FromJson<T>(string json)
+		{
+			if (string.IsNullOrWhiteSpace(json))
+			{
+				return CreateDefault<T>();
+			}
+			try
+			{
+				T? result = JsonSerializer.Deserialize<T>(json, _options);
+				return result != null ? result : CreateDefault<T>();
+			}
+			catch (Exception e)
+			{
+				Debug.LogError("JsonUtility.FromJson failed: " + e.Message);
+				return CreateDefault<T>();
+			}
+		}
+
+		public static object? FromJson(string json, Type type)
+		{
+			if (string.IsNullOrWhiteSpace(json) || type == null)
+			{
+				return null;
+			}
+			try
+			{
+				return JsonSerializer.Deserialize(json, type, _options);
+			}
+			catch (Exception e)
+			{
+				Debug.LogError("JsonUtility.FromJson failed: " + e.Message);
+				return null;
+			}
+		}
+
+		public static void FromJsonOverwrite(string json, object objectToOverwrite)
+		{
+			if (objectToOverwrite == null || string.IsNullOrWhiteSpace(json))
+			{
+				return;
+			}
+			try
+			{
+				Type type = objectToOverwrite.GetType();
+				object? parsed = JsonSerializer.Deserialize(json, type, _options);
+				if (parsed == null)
+				{
+					return;
+				}
+				for (Type? current = type; current != null && current != typeof(object); current = current.BaseType)
+				{
+					FieldInfo[] fields = current.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+					foreach (FieldInfo field in fields)
+					{
+						if (field.IsInitOnly || field.IsLiteral)
+						{
+							continue;
+						}
+						field.SetValue(objectToOverwrite, field.GetValue(parsed));
+					}
+				}
+			}
+			catch (Exception e)
+			{
+				Debug.LogError("JsonUtility.FromJsonOverwrite failed: " + e.Message);
+			}
+		}
+
+		private static T CreateDefault<T>()
+		{
+			try
+			{
+				return Activator.CreateInstance<T>();
+			}
+			catch (Exception)
+			{
+				return default!;
+			}
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Utilities/Mathf.cs)UNITYPATH", R"UNITYSRC(using System;
 using UnityEngine.Internal;
 using UnityEngine.Scripting;
@@ -17611,6 +24894,9 @@ namespace UnityEngineInternal
 	}
 })UNITYSRC" },
 	{ R"UNITYPATH(Utilities/Physics.cs)UNITYPATH", R"UNITYSRC(using System;
+using System.Collections.Generic;
+using Godot;
+
 namespace UnityEngine
 {
 	public enum QueryTriggerInteraction
@@ -17624,11 +24910,102 @@ namespace UnityEngine
 	{
 		public const int DefaultRaycastLayers = ~(1 << 5);
 		public const int AllLayers = ~0;
+		public static Vector3 gravity { get; set; } = new Vector3(0f, -9.81f, 0f);
+		public static bool queriesHitTriggers { get; set; } = true;
+		public static bool queriesHitBackfaces { get; set; } = false;
+
+		private static Godot.World3D? GetWorld3D()
+		{
+			SceneTree? tree = Engine.GetMainLoop() as SceneTree;
+			Window? root = tree?.Root;
+			return root?.FindWorld3D();
+		}
+
+		internal static bool ShouldCollideTriggers(QueryTriggerInteraction queryTriggerInteraction)
+		{
+			if (queryTriggerInteraction == QueryTriggerInteraction.Ignore)
+			{
+				return false;
+			}
+			if (queryTriggerInteraction == QueryTriggerInteraction.Collide)
+			{
+				return true;
+			}
+			return queriesHitTriggers;
+		}
+
+		private static bool MatchesLayerMask(Node node, int layerMask)
+		{
+			if (layerMask == ~0 || layerMask == AllLayers)
+			{
+				return true;
+			}
+			if (node is CollisionObject3D collisionObject)
+			{
+				ulong layers = collisionObject.CollisionLayer;
+				if (layers == 0)
+				{
+					return true;
+				}
+				for (int i = 0; i < 32; i++)
+				{
+					if ((layerMask & (1 << i)) != 0 && (layers & (1UL << i)) != 0)
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+			return true;
+		}
+
+		private static bool TryRaycastInternal(Ray ray, out RaycastHit hitInfo, float maxDistance, bool collideTriggers, int layerMask, HashSet<Godot.Rid>? exclude)
+		{
+			hitInfo = default;
+			Godot.World3D? world = GetWorld3D();
+			if (world == null)
+			{
+				return false;
+			}
+			Vector3 direction = ray.direction.sqrMagnitude > 0.000001f ? ray.direction.normalized : Vector3.forward;
+			float distance = float.IsInfinity(maxDistance) || maxDistance <= 0f ? 10000f : maxDistance;
+			Godot.Vector3 from = Transform.ToGodotPosition(ray.origin);
+			Godot.Vector3 to = Transform.ToGodotPosition(ray.origin + direction * distance);
+			Godot.PhysicsRayQueryParameters3D query = Godot.PhysicsRayQueryParameters3D.Create(from, to);
+			query.CollideWithAreas = collideTriggers;
+			query.CollideWithBodies = true;
+			query.CollisionMask = (uint)layerMask;
+			if (exclude != null && exclude.Count > 0)
+			{
+				query.Exclude = new Godot.Collections.Array<Godot.Rid>(exclude);
+			}
+			Godot.Collections.Dictionary result = world.DirectSpaceState.IntersectRay(query);
+			if (result.Count == 0)
+			{
+				return false;
+			}
+			Godot.Vector3 hitPosition = result["position"].AsVector3();
+			Godot.Vector3 hitNormal = result.Count > 0 && result.ContainsKey("normal") ? result["normal"].AsVector3() : Godot.Vector3.Up;
+			GodotObject? colliderObject = result.ContainsKey("collider") ? result["collider"].AsGodotObject() : null;
+			Vector3 unityPoint = Transform.FromGodotPosition(hitPosition);
+			hitInfo = new RaycastHit
+			{
+				point = unityPoint,
+				normal = Transform.FromGodotDirection(hitNormal),
+				distance = (unityPoint - ray.origin).magnitude,
+				collider = colliderObject is Node colliderNode ? GameObject.ForNode(colliderNode)?.GetComponent<Collider>() : null
+			};
+			return true;
+		}
+
+		private static bool TryRaycast(Ray ray, out RaycastHit hitInfo, float maxDistance, bool ignoreTriggers)
+		{
+			return TryRaycastInternal(ray, out hitInfo, maxDistance, !ignoreTriggers, DefaultRaycastLayers, null);
+		}
 
 		public static bool Raycast(Ray ray, out RaycastHit hitInfo, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
 		{
-			hitInfo = default;
-			return false;
+			return TryRaycastInternal(ray, out hitInfo, maxDistance, ShouldCollideTriggers(queryTriggerInteraction), layerMask, null);
 		}
 
 		public static bool Raycast(Vector3 origin, Vector3 direction, out RaycastHit hitInfo, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
@@ -17648,28 +25025,394 @@ namespace UnityEngine
 
 		public static RaycastHit[] RaycastAll(Ray ray)
 		{
-			return Array.Empty<RaycastHit>();
+			return RaycastAll(ray, float.PositiveInfinity, DefaultRaycastLayers, QueryTriggerInteraction.UseGlobal);
 		}
 
 		public static RaycastHit[] RaycastAll(Ray ray, float distance)
 		{
-			return Array.Empty<RaycastHit>();
+			return RaycastAll(ray, distance, DefaultRaycastLayers, QueryTriggerInteraction.UseGlobal);
 		}
 
 		public static RaycastHit[] RaycastAll(Ray ray, float distance, int layerMask)
 		{
-			return Array.Empty<RaycastHit>();
+			return RaycastAll(ray, distance, layerMask, QueryTriggerInteraction.UseGlobal);
+		}
+
+		public static RaycastHit[] RaycastAll(Ray ray, float distance, int layerMask, QueryTriggerInteraction queryTriggerInteraction)
+		{
+			List<RaycastHit> hits = new List<RaycastHit>();
+			HashSet<Godot.Rid> exclude = new HashSet<Godot.Rid>();
+			Godot.World3D? world = GetWorld3D();
+			if (world == null)
+			{
+				return Array.Empty<RaycastHit>();
+			}
+			Vector3 direction = ray.direction.sqrMagnitude > 0.000001f ? ray.direction.normalized : Vector3.forward;
+			float remaining = float.IsInfinity(distance) || distance <= 0f ? 10000f : distance;
+			bool collideTriggers = ShouldCollideTriggers(queryTriggerInteraction);
+			for (int guard = 0; guard < 256; guard++)
+			{
+				if (!TryRaycastInternal(ray, out RaycastHit hit, remaining, collideTriggers, layerMask, exclude))
+				{
+					break;
+				}
+				hits.Add(hit);
+				GodotObject? colliderObject = hit.collider?.gameObject?.godot;
+				if (colliderObject is CollisionObject3D collisionObject)
+				{
+					exclude.Add(collisionObject.GetRid());
+				}
+				else
+				{
+					break;
+				}
+				float advance = hit.distance + 0.001f;
+				if (advance > remaining)
+				{
+					break;
+				}
+				ray = new Ray(ray.origin + direction * advance, direction);
+				remaining -= advance;
+			}
+			hits.Sort((a, b) => a.distance.CompareTo(b.distance));
+			return hits.ToArray();
+		}
+
+		public static RaycastHit[] RaycastAll(Vector3 origin, Vector3 direction, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return RaycastAll(new Ray(origin, direction), maxDistance, layerMask, queryTriggerInteraction);
+		}
+
+		private static bool CheckColliderOverlap(Vector3 center, Vector3 halfExtents, int layerMask, QueryTriggerInteraction queryTriggerInteraction)
+		{
+			bool collideTriggers = ShouldCollideTriggers(queryTriggerInteraction);
+			foreach (Collider collider in CollectColliders())
+			{
+				if (collider == null)
+				{
+					continue;
+				}
+				if (!collideTriggers && collider.isTrigger)
+				{
+					continue;
+				}
+				if (collider.gameObject?.godot is Node node && !MatchesLayerMask(node, layerMask))
+				{
+					continue;
+				}
+				Vector3 delta = collider.transform.position - center;
+				float radius = EstimateColliderRadius(collider);
+				Vector3 extents = halfExtents + new Vector3(radius, radius, radius);
+				if (Mathf.Abs(delta.x) <= extents.x && Mathf.Abs(delta.y) <= extents.y && Mathf.Abs(delta.z) <= extents.z)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		public static bool CheckBox(Vector3 center, Vector3 halfExtents, Quaternion orientation, int )UNITYSRC"
+R"UNITYSRC(layerMask = AllLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return CheckColliderOverlap(center, halfExtents, layerMask, queryTriggerInteraction);
+		}
+
+		public static bool CheckBox(Vector3 center, Vector3 halfExtents, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return CheckColliderOverlap(center, halfExtents, layerMask, queryTriggerInteraction);
+		}
+
+		public static bool CheckSphere(Vector3 position, float radius, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return CheckColliderOverlap(position, new Vector3(radius, radius, radius), layerMask, queryTriggerInteraction);
+		}
+
+		public static bool SphereCast(Ray ray, float radius, out RaycastHit hitInfo, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			hitInfo = default;
+			float remaining = float.IsInfinity(maxDistance) || maxDistance <= 0f ? 10000f : maxDistance;
+			Vector3 direction = ray.direction.sqrMagnitude > 0.000001f ? ray.direction.normalized : Vector3.forward;
+			List<RaycastHit> hits = new List<RaycastHit>(RaycastAll(new Ray(ray.origin - direction * radius, direction), remaining, layerMask, queryTriggerInteraction));
+			hits.Sort((a, b) => a.distance.CompareTo(b.distance));
+			if (hits.Count > 0)
+			{
+				hitInfo = hits[0];
+				hitInfo.distance = Mathf.Max(0f, hitInfo.distance - radius);
+				hitInfo.point = ray.origin + direction * hitInfo.distance;
+				return true;
+			}
+			bool collideTriggers = ShouldCollideTriggers(queryTriggerInteraction);
+			foreach (Collider collider in CollectColliders())
+			{
+				if (collider == null || (!collideTriggers && collider.isTrigger))
+				{
+					continue;
+				}
+				if (collider.gameObject?.godot is Node node && !MatchesLayerMask(node, layerMask))
+				{
+					continue;
+				}
+				Vector3 center = collider.transform.position;
+				Vector3 relative = center - ray.origin;
+				float projected = Vector3.Dot(relative, direction);
+				if (projected < 0f || projected > remaining)
+				{
+					continue;
+				}
+				float combined = radius + EstimateColliderRadius(collider);
+				Vector3 closest = ray.origin + direction * projected;
+				if ((center - closest).sqrMagnitude > combined * combined)
+				{
+					continue;
+				}
+				hitInfo = new RaycastHit
+				{
+					collider = collider,
+					point = closest,
+					normal = (closest - center).sqrMagnitude > 0.000001f ? (closest - center).normalized : -direction,
+					distance = projected
+				};
+				return true;
+			}
+			return false;
+		}
+
+		public static bool SphereCast(Ray ray, float radius, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return SphereCast(ray, radius, out _, maxDistance, layerMask, queryTriggerInteraction);
+		}
+
+		public static bool SphereCast(Vector3 origin, float radius, Vector3 direction, out RaycastHit hitInfo, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return SphereCast(new Ray(origin, direction), radius, out hitInfo, maxDistance, layerMask, queryTriggerInteraction);
+		}
+
+		public static bool SphereCast(Vector3 origin, float radius, Vector3 direction, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			return SphereCast(new Ray(origin, direction), radius, out _, maxDistance, layerMask, queryTriggerInteraction);
+		}
+
+		public static int SphereCastNonAlloc(Ray ray, float radius, RaycastHit[] results, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			if (results == null)
+			{
+				return 0;
+			}
+			List<RaycastHit> hits = new List<RaycastHit>();
+			Vector3 direction = ray.direction.sqrMagnitude > 0.000001f ? ray.direction.normalized : Vector3.forward;
+			float remaining = float.IsInfinity(maxDistance) || maxDistance <= 0f ? 10000f : maxDistance;
+			bool collideTriggers = ShouldCollideTriggers(queryTriggerInteraction);
+			foreach (Collider collider in CollectColliders())
+			{
+				if (collider == null || (!collideTriggers && collider.isTrigger))
+				{
+					continue;
+				}
+				if (collider.gameObject?.godot is Node node && !MatchesLayerMask(node, layerMask))
+				{
+					continue;
+				}
+				Vector3 center = collider.transform.position;
+				Vector3 relative = center - ray.origin;
+				float projected = Vector3.Dot(relative, direction);
+				if (projected < 0f || projected > remaining)
+				{
+					continue;
+				}
+				float combined = radius + EstimateColliderRadius(collider);
+				Vector3 closest = ray.origin + direction * projected;
+				if ((center - closest).sqrMagnitude > combined * combined)
+				{
+					continue;
+				}
+				hits.Add(new RaycastHit
+				{
+					collider = collider,
+					point = closest,
+					normal = (closest - center).sqrMagnitude > 0.000001f ? (closest - center).normalized : -direction,
+					distance = projected
+				});
+			}
+			hits.Sort((a, b) => a.distance.CompareTo(b.distance));
+			int count = Math.Min(hits.Count, results.Length);
+			for (int i = 0; i < count; i++)
+			{
+				results[i] = hits[i];
+			}
+			return count;
+		}
+
+		public static bool ComputePenetration(Collider colliderA, Vector3 positionA, Quaternion rotationA, Collider colliderB, Vector3 positionB, Quaternion rotationB, out Vector3 direction, out float distance)
+		{
+			direction = Vector3.zero;
+			distance = 0f;
+			if (colliderA == null || colliderB == null)
+			{
+				return false;
+			}
+			Vector3 delta = positionB - positionA;
+			float threshold = EstimateColliderRadius(colliderA) + EstimateColliderRadius(colliderB);
+			float separation = delta.magnitude;
+			if (separation >= threshold || separation <= 0.000001f)
+			{
+				return false;
+			}
+			direction = -delta / separation;
+			distance = threshold - separation;
+			return true;
 		}
 
 		public static bool Linecast(Vector3 start, Vector3 end, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
 		{
-			return false;
+			return Linecast(start, end, out _, layerMask, queryTriggerInteraction);
 		}
 
 		public static bool Linecast(Vector3 start, Vector3 end, out RaycastHit hitInfo, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
 		{
-			hitInfo = default;
-			return false;
+			Vector3 delta = end - start;
+			float distance = delta.magnitude;
+			if (distance <= 0.000001f)
+			{
+				hitInfo = default;
+				return false;
+			}
+			return Raycast(start, delta / distance, out hitInfo, distance, layerMask, queryTriggerInteraction);
+		}
+
+		private static float EstimateColliderRadius(Collider collider)
+		{
+			switch (collider)
+			{
+				case SphereCollider sphere:
+					return Mathf.Max(0.01f, sphere.radius);
+				case CapsuleCollider capsule:
+					return Mathf.Max(0.01f, capsule.radius);
+				case BoxCollider box:
+					Vector3 size = box.size;
+					return Mathf.Max(0.01f, Mathf.Max(size.x, Mathf.Max(size.y, size.z)) * 0.5f);
+				default:
+					return 0.5f;
+			}
+		}
+
+		private static void CollectCollidersRecursive(Node node, List<Collider> results, HashSet<Collider> seen)
+		{
+			bool hasShape = false;
+			foreach (Node child in node.GetChildren())
+			{
+				if (child is CollisionShape3D || child is CollisionPolygon3D)
+				{
+					hasShape = true;
+					break;
+				}
+			}
+			if (hasShape || node is CollisionObject3D)
+			{
+				Collider? collider = GameObject.ForNode(node)?.GetComponent<Collider>();
+				if (collider != null && seen.Add(collider))
+				{
+					results.Add(collider);
+				}
+			}
+			foreach (Nod)UNITYSRC"
+R"UNITYSRC(e child in node.GetChildren())
+			{
+				CollectCollidersRecursive(child, results, seen);
+			}
+		}
+
+		private static List<Collider> CollectColliders()
+		{
+			List<Collider> results = new List<Collider>();
+			SceneTree? tree = Engine.GetMainLoop() as SceneTree;
+			Node? root = tree?.Root;
+			if (root != null)
+			{
+				CollectCollidersRecursive(root, results, new HashSet<Collider>());
+			}
+			return results;
+		}
+
+		public static Collider[] OverlapSphere(Vector3 position, float radius, int layerMask = AllLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			List<Collider> hits = new List<Collider>();
+			if (radius <= 0f)
+			{
+				return hits.ToArray();
+			}
+			foreach (Collider collider in CollectCollidersInternal())
+			{
+				Vector3 delta = collider.transform.position - position;
+				float effectiveRadius = radius + EstimateColliderRadius(collider);
+				if (delta.sqrMagnitude <= effectiveRadius * effectiveRadius)
+				{
+					hits.Add(collider);
+				}
+			}
+			return hits.ToArray();
+		}
+
+		private static List<Collider> CollectCollidersInternal() => CollectColliders();
+
+		public static int OverlapSphereNonAlloc(Vector3 position, float radius, Collider[] results, int layerMask = AllLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			if (results == null)
+			{
+				return 0;
+			}
+			Collider[] hits = OverlapSphere(position, radius, layerMask, queryTriggerInteraction);
+			int count = Math.Min(hits.Length, results.Length);
+			for (int i = 0; i < count; i++)
+			{
+				results[i] = hits[i];
+			}
+			return count;
+		}
+
+		public static int SphereCastNonAlloc(Vector3 origin, float radius, Vector3 direction, RaycastHit[] results, float maxDistance = float.PositiveInfinity, int layerMask = DefaultRaycastLayers, QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+		{
+			if (results == null || direction.sqrMagnitude <= 0.000001f)
+			{
+				return 0;
+			}
+			Vector3 dir = direction.normalized;
+			float maxDist = float.IsInfinity(maxDistance) || maxDistance <= 0f ? 10000f : maxDistance;
+			List<RaycastHit> hits = new List<RaycastHit>();
+			foreach (Collider collider in CollectColliders())
+			{
+				Vector3 center = collider.transform.position;
+				Vector3 relative = center - origin;
+				float projected = Vector3.Dot(relative, dir);
+				if (projected < 0f || projected > maxDist)
+				{
+					continue;
+				}
+				float combined = radius + EstimateColliderRadius(collider);
+				Vector3 closest = origin + dir * projected;
+				if ((center - closest).sqrMagnitude > combined * combined)
+				{
+					continue;
+				}
+				hits.Add(new RaycastHit
+				{
+					collider = collider,
+					point = closest,
+					normal = (origin - closest).sqrMagnitude > 0.000001f ? (closest - origin).normalized : -dir,
+					distance = projected
+				});
+			}
+			hits.Sort((a, b) => a.distance.CompareTo(b.distance));
+			int count = Math.Min(hits.Count, results.Length);
+			for (int i = 0; i < count; i++)
+			{
+				results[i] = hits[i];
+			}
+			return count;
+		}
+
+		public static int OverlapSphereNonAlloc(Vector3 position, float radius, Collider[] results, int layerMask, QueryTriggerInteraction queryTriggerInteraction, bool unused)
+		{
+			return OverlapSphereNonAlloc(position, radius, results, layerMask, queryTriggerInteraction);
 		}
 	}
 }
@@ -17940,11 +25683,31 @@ namespace UnityEngine
 		VeryHigh = 3
 	}
 
+	public enum ColorSpace
+	{
+		Uninitialized = -1,
+		Gamma = 0,
+		Linear = 1
+	}
+
+	public enum SkinWeights
+	{
+		None = 0,
+		OneBone = 1,
+		TwoBones = 2,
+		FourBones = 4,
+		Unlimited = 5
+	}
+
 	public static class QualitySettings
 	{
 		public static int vSyncCount { get; set; } = 1;
 		public static int antiAliasing { get; set; } = 0;
+		public static ColorSpace activeColorSpace { get; set; } = ColorSpace.Linear;
+		public static SkinWeights skinWeights { get; set; } = SkinWeights.FourBones;
+		public static float meshLodThreshold { get; set; } = 1f;
 		public static int masterTextureLimit { get; set; } = 0;
+		public static int globalTextureMipmapLimit { get; set; } = 0;
 		public static int pixelLightCount { get; set; } = 4;
 		public static float shadowDistance { get; set; } = 150f;
 		public static float lodBias { get; set; } = 1f;
@@ -18185,15 +25948,131 @@ namespace UnityEngine
 	}
 }
 )UNITYSRC" },
+	{ R"UNITYPATH(Utilities/ScreenCapture.cs)UNITYPATH", R"UNITYSRC(using System;
+using Godot;
+
+namespace UnityEngine
+{
+	public static class ScreenCapture
+	{
+		public static void CaptureScreenshot(string filename)
+		{
+			CaptureScreenshot(filename, 1);
+		}
+
+		public static void CaptureScreenshot(string filename, int superSize)
+		{
+			try
+			{
+				Texture2D? tex = CaptureScreenshotAsTexture(superSize);
+				if (tex == null)
+				{
+					return;
+				}
+				string path = filename.StartsWith("res://") || filename.StartsWith("user://")
+					? ProjectSettings.GlobalizePath(filename)
+					: filename;
+				string? directory = System.IO.Path.GetDirectoryName(path);
+				if (!string.IsNullOrEmpty(directory))
+				{
+					System.IO.Directory.CreateDirectory(directory);
+				}
+				Image? image = tex.godotTex?.GetImage();
+				if (image != null)
+				{
+					image.SavePng(path);
+				}
+			}
+			catch (Exception e)
+			{
+				Debug.LogWarning($"ScreenCapture.CaptureScreenshot failed: {e.Message}");
+			}
+		}
+
+		public static Texture2D CaptureScreenshotAsTexture()
+		{
+			return CaptureScreenshotAsTexture(1);
+		}
+
+		public static Texture2D CaptureScreenshotAsTexture(int superSize)
+		{
+			try
+			{
+				Viewport? viewport = UnityEngineAutoLoad.Instance?.GetViewport();
+				Godot.Texture2D? viewportTexture = viewport?.GetTexture();
+				if (viewportTexture != null)
+				{
+					Image? image = viewportTexture.GetImage();
+					if (image != null)
+					{
+						if (superSize > 1)
+						{
+							image.Resize(image.GetWidth() * superSize, image.GetHeight() * superSize, Image.Interpolation.Bilinear);
+						}
+						return new Texture2D(ImageTexture.CreateFromImage(image));
+					}
+				}
+			}
+			catch (Exception e)
+			{
+				Debug.LogWarning($"ScreenCapture.CaptureScreenshotAsTexture failed: {e.Message}");
+			}
+			int size = Math.Max(1, superSize);
+			return new Texture2D(size, size);
+		}
+
+		public static void CaptureScreenshotIntoRenderTexture(RenderTexture renderTexture)
+		{
+			CaptureScreenshotIntoRenderTexture(renderTexture, 1);
+		}
+
+		public static void CaptureScreenshotIntoRenderTexture(RenderTexture renderTexture, int superSize)
+		{
+			if (renderTexture == null)
+			{
+				return;
+			}
+			try
+			{
+				Viewport? viewport = UnityEngineAutoLoad.Instance?.GetViewport();
+				Godot.Texture2D? viewportTexture = viewport?.GetTexture();
+				if (viewportTexture != null)
+				{
+					renderTexture.SetSourceTexture(viewportTexture);
+				}
+			}
+			catch (Exception e)
+			{
+				Debug.LogWarning($"ScreenCapture.CaptureScreenshotIntoRenderTexture failed: {e.Message}");
+			}
+		}
+	}
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Utilities/SystemInfo.cs)UNITYPATH", R"UNITYSRC(using System;
+using UnityEngine.Rendering;
 
 namespace UnityEngine
 {
 	public static class SystemInfo
 	{
 		public static int processorCount => Environment.ProcessorCount;
+		public static string processorType => Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER") ?? "Unknown";
+		public static string graphicsDeviceName => "Redot Renderer";
+		public static int graphicsMemorySize => 0;
+		public static GraphicsDeviceType graphicsDeviceType => GraphicsDeviceType.Vulkan;
+		public static bool graphicsUVStartsAtTop => true;
+		public static string operatingSystem => Environment.OSVersion.ToString();
+		public static string deviceModel => "PC";
+		public static string deviceName => Environment.MachineName;
+		public static int systemMemorySize => 0;
+		public static int graphicsShaderLevel => 50;
+		public static bool supportsComputeShaders => true;
+		public static bool supportsInstancing => true;
+		public static int maxTextureSize => 4096;
 	}
-})UNITYSRC" },
+}
+)UNITYSRC" },
 	{ R"UNITYPATH(Utilities/Time.cs)UNITYPATH", R"UNITYSRC(using Godot;
 
 
@@ -18202,9 +26081,24 @@ namespace UnityEngine
 	public static class Time
 	{
 		public static float time { get; internal set; }
+		public static double timeAsDouble => time;
 		public static float unscaledTime { get; internal set; }
+		public static double unscaledTimeAsDouble => unscaledTime;
 		public static float unscaledDeltaTime = 0.0f;
 		public static float realtimeSinceStartup { get { return Godot.Time.GetTicksMsec() / 1000.0f; } }
+		public static double realtimeSinceStartupAsDouble => Godot.Time.GetTicksMsec() / 1000.0;
+		public static int captureFramerate { get; set; } = 0;
+		public static float smoothDeltaTime => deltaTime;
+		public static float maximumDeltaTime { get; set; } = 0.3333333f;
+		public static float captureDeltaTime { get; set; } = 1f;
+		public static float timeSinceLevelLoad => time;
+		public static float fixedTime => time;
+		public static int sleepTimeout { get; set; } = -1;
+		public static int targetFrameRate { get; set; } = -1;
+		public static int renderedFrameCount => frameCount;
+		public static float fixedUnscaledDeltaTime => fixedDeltaTime;
+		public static float fixedUnscaledTime => time;
+		public static double fixedTimeAsDouble => fixedDeltaTime;
 		public static float timeScale { get { return (float)Engine.TimeScale; } set { Engine.TimeScale = value; } }
 		public static int frameCount { get { return Engine.GetFramesDrawn(); } }
 		public static float deltaTime = 0.0f;
@@ -19109,7 +27003,7 @@ namespace UnityEngine
 }
 )UNITYSRC" },
 };
-static const int kFileCount = 180;
+static const int kFileCount = 217;
 
 static const char *const kLicense = R"UNITYLIC(MIT License
 

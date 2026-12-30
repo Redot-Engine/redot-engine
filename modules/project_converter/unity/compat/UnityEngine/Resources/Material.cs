@@ -1,13 +1,25 @@
+using System.Collections.Generic;
 using Godot;
 
 namespace UnityEngine
 {
+	[System.Flags]
+	public enum MaterialGlobalIlluminationFlags
+	{
+		None = 0,
+		RealtimeEmissive = 1,
+		BakedEmissive = 2,
+		EmissiveIsBlack = 4,
+		AnyEmissive = RealtimeEmissive | BakedEmissive
+	}
+
 	public class Material : Object
 	{
 		public Godot.ShaderMaterial? godot;
 		private Shader? _shader;
 		private Color _color = Color.white;
 		private Texture2D? _mainTexture;
+		private readonly Dictionary<string, Texture?> _textures = new Dictionary<string, Texture?>();
 
 		// ---- Constructors ----
 		public Material()
@@ -61,6 +73,7 @@ namespace UnityEngine
 			set
 			{
 				_mainTexture = value;
+				_textures["_MainTex"] = value;
 				if (value != null)
 					godot?.SetShaderParameter("_MainTex", value.godotTex);
 			}
@@ -70,11 +83,52 @@ namespace UnityEngine
 		public Vector2 mainTextureScale  { get; set; } = Vector2.one;
 
 		// ---- Shader parameters ----
+		private static string ResolveName(int nameID) => Shader.NameFromID(nameID) ?? nameID.ToString();
+
 		public void SetTexture(string name, Texture? tex)
 		{
+			if (string.IsNullOrEmpty(name))
+			{
+				return;
+			}
+			_textures[name] = tex;
+			if (name == "_MainTex" && tex is Texture2D texture2D)
+			{
+				_mainTexture = texture2D;
+			}
 			if (tex != null)
 				godot?.SetShaderParameter(name, tex.godotTex);
 		}
+
+		public void SetTexture(int nameID, Texture? tex) => SetTexture(ResolveName(nameID), tex);
+
+		public Texture? GetTexture(string name)
+		{
+			if (string.IsNullOrEmpty(name))
+			{
+				return null;
+			}
+			if (_textures.TryGetValue(name, out Texture? texture))
+			{
+				return texture;
+			}
+			if (name == "_MainTex")
+			{
+				return _mainTexture;
+			}
+			Godot.Variant value = godot?.GetShaderParameter(name) ?? default;
+			if (value.VariantType == Variant.Type.Object)
+			{
+				GodotObject? resource = value.AsGodotObject();
+				if (resource is Godot.Texture2D godotTexture)
+				{
+					return new Texture2D(godotTexture);
+				}
+			}
+			return null;
+		}
+
+		public Texture? GetTexture(int nameID) => GetTexture(ResolveName(nameID));
 
 		public void SetTextureOffset(string name, Vector2 offset)
 		{
@@ -151,29 +205,32 @@ namespace UnityEngine
 		public string[] shaderKeywords { get; set; } = new string[0];
 		public bool doubleSidedGI { get; set; }
 		public bool enableInstancing { get; set; }
+		public MaterialGlobalIlluminationFlags globalIlluminationFlags { get; set; } = MaterialGlobalIlluminationFlags.None;
 
 		public void SetFloat(string name, float value)
 			=> godot?.SetShaderParameter(name, value);
 
-		public void SetFloat(int nameID, float value) => SetFloat(nameID.ToString(), value);
+		public void SetFloat(int nameID, float value) => SetFloat(ResolveName(nameID), value);
 
 		public void SetInt(string name, int value)
 			=> godot?.SetShaderParameter(name, value);
 
-		public void SetInt(int nameID, int value) => SetInt(nameID.ToString(), value);
+		public void SetInt(int nameID, int value) => SetInt(ResolveName(nameID), value);
+		public void SetInteger(string name, int value) => SetInt(name, value);
+		public void SetInteger(int nameID, int value) => SetInt(ResolveName(nameID), value);
 
 		public void SetColor(string name, Color value)
 			=> godot?.SetShaderParameter(name, value.toGodot());
 
-		public void SetColor(int nameID, Color value) => SetColor(nameID.ToString(), value);
+		public void SetColor(int nameID, Color value) => SetColor(ResolveName(nameID), value);
 
 		public void SetVector(string name, Vector4 value)
 			=> godot?.SetShaderParameter(name, value.toGodot());
 
-		public void SetVector(int nameID, Vector4 value) => SetVector(nameID.ToString(), value);
+		public void SetVector(int nameID, Vector4 value) => SetVector(ResolveName(nameID), value);
 		public void SetVector(string name, Vector3 value)
 			=> godot?.SetShaderParameter(name, (Godot.Vector3)value);
-		public void SetVector(int nameID, Vector3 value) => SetVector(nameID.ToString(), value);
+		public void SetVector(int nameID, Vector3 value) => SetVector(ResolveName(nameID), value);
 
 		public void SetMatrix(string name, Matrix4x4 value)
 		{
@@ -187,6 +244,12 @@ namespace UnityEngine
 			return v.HasValue && v.Value.VariantType == Variant.Type.Float ? v.Value.AsSingle() : 0f;
 		}
 
+		public float GetFloat(int nameID) => GetFloat(ResolveName(nameID));
+		public int GetInt(string name) => Mathf.RoundToInt(GetFloat(name));
+		public int GetInt(int nameID) => Mathf.RoundToInt(GetFloat(nameID));
+		public int GetInteger(string name) => GetInt(name);
+		public int GetInteger(int nameID) => GetInt(nameID);
+
 		public Color GetColor(string name)
 		{
 			var v = godot?.GetShaderParameter(name);
@@ -195,10 +258,17 @@ namespace UnityEngine
 				var c = v.Value.AsColor();
 				return new Color(c.R, c.G, c.B, c.A);
 			}
+			if (_color != null && (name == "_Color" || name == "_BaseColor"))
+			{
+				return _color;
+			}
 			return Color.black;
 		}
 
+		public Color GetColor(int nameID) => GetColor(ResolveName(nameID));
+
 		public bool HasProperty(string name) => true; // Can't easily query Godot shader params
+		public bool HasProperty(int nameID) => HasProperty(ResolveName(nameID));
 
 		public void EnableKeyword(string keyword) { }
 		public void DisableKeyword(string keyword) { }

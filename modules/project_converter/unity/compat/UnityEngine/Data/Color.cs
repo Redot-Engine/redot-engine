@@ -328,7 +328,7 @@ namespace UnityEngine
 
 		public override int GetHashCode ()
 		{
-			return this.GetHashCode ();
+			return this.r.GetHashCode () ^ (this.g.GetHashCode () << 2) ^ (this.b.GetHashCode () >> 2) ^ (this.a.GetHashCode () >> 1);
 		}
 
 		internal Color RGBMultiplied (Color multiplier)
@@ -376,7 +376,7 @@ namespace UnityEngine
 
 		public static bool operator == (Color lhs, Color rhs)
 		{
-			return lhs == rhs;
+			return lhs.r == rhs.r && lhs.g == rhs.g && lhs.b == rhs.b && lhs.a == rhs.a;
 		}
 
 		public static implicit operator Vector4 (Color c)

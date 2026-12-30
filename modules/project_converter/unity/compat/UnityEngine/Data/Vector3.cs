@@ -316,19 +316,41 @@ namespace UnityEngine
 		}
 
 
-		/*public static Vector3 Slerp (Vector3 a, Vector3 b, float t)
+		public static Vector3 Slerp (Vector3 a, Vector3 b, float t)
 		{
-			Vector3 result;
-			Vector3.INTERNAL_CALL_Slerp (ref a, ref b, t, out result);
-			return result;
-		}*/
+			return SlerpUnclamped (a, b, Mathf.Clamp01 (t));
+		}
 
-		/*public static Vector3 SlerpUnclamped (Vector3 a, Vector3 b, float t)
+		public static Vector3 SlerpUnclamped (Vector3 a, Vector3 b, float t)
 		{
-			Vector3 result;
-			Vector3.INTERNAL_CALL_SlerpUnclamped (ref a, ref b, t, out result);
-			return result;
-		}*/
+			float ma = a.magnitude;
+			float mb = b.magnitude;
+			if (ma < 1e-6f || mb < 1e-6f)
+			{
+				return LerpUnclamped (a, b, t);
+			}
+			Vector3 na = a / ma;
+			Vector3 nb = b / mb;
+			float dot = Mathf.Clamp (Dot (na, nb), -1f, 1f);
+			float angle = Mathf.Acos (dot);
+			if (angle < 1e-6f)
+			{
+				return LerpUnclamped (a, b, t);
+			}
+			if (Mathf.Abs (angle - Mathf.PI) < 1e-5f)
+			{
+				Vector3 perp = Cross (na, Mathf.Abs (na.x) < 0.9f ? Vector3.right : Vector3.up).normalized;
+				float sinAngle = Mathf.Sin (angle);
+				Vector3 dir = na * Mathf.Cos ((1f - t) * angle) + perp * Mathf.Sin ((1f - t) * angle);
+				Vector3 dirB = nb * Mathf.Cos (t * angle) + perp * Mathf.Sin (t * angle);
+				return LerpUnclamped (a, b, t).normalized * Mathf.LerpUnclamped (ma, mb, t) * 0.5f
+					+ (dir * ma * (1f - t) + dirB * mb * t) * 0.5f;
+			}
+			float invSin = 1f / Mathf.Sin (angle);
+			float wa = Mathf.Sin ((1f - t) * angle) * invSin;
+			float wb = Mathf.Sin (t * angle) * invSin;
+			return (na * wa + nb * wb) * Mathf.LerpUnclamped (ma, mb, t);
+		}
 
 		public static Vector3 SmoothDamp (Vector3 current, Vector3 target, ref Vector3 currentVelocity, float smoothTime)
 		{

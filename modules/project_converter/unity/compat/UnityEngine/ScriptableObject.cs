@@ -10,6 +10,7 @@ namespace UnityEngine
 	public partial class ScriptableObject : Resource
 	{
 		public string name { get; set; } = "";
+		public HideFlags hideFlags { get; set; } = HideFlags.None;
 
 		public static T CreateInstance<T>() where T : ScriptableObject, new()
 		{

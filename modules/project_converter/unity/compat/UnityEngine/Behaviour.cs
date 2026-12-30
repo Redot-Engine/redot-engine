@@ -2,11 +2,10 @@ namespace UnityEngine
 {
 	/// <summary>
 	/// Behaviours are Components that can be enabled or disabled.
-	/// Base class for MonoBehaviour in Unity's hierarchy.
-	/// In this compatibility layer, Component already has enabled,
-	/// so Behaviour simply extends Component for API compatibility.
+	/// This is an interface so converted MonoBehaviours can derive from
+	/// Godot.Node while still being usable as Unity Behaviours.
 	/// </summary>
-	public class Behaviour : Component
+	public interface Behaviour : Component
 	{
 	}
 }

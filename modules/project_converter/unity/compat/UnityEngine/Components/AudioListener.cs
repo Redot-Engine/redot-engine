@@ -2,7 +2,7 @@ using Godot;
 
 namespace UnityEngine
 {
-	public class AudioListener : Behaviour
+	public class AudioListener : ComponentBase
 	{
 		public static bool pause { get; set; }
 		public static float volume { get; set; } = 1f;

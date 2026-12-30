@@ -448,6 +448,7 @@ namespace TMPro
 		public bool isTextObjectScaleStatic { get; set; } = false;
 		public bool autoSizeTextContainer { get; set; } = false;
 		public bool isOverlay { get; set; } = false;
+		public bool enableKerning { get; set; } = true;
 
 		public Vector2 GetPreferredValues() => new Vector2(preferredWidth, preferredHeight);
 		public Vector2 GetPreferredValues(float width, float height) => new Vector2(preferredWidth, preferredHeight);
@@ -539,7 +540,7 @@ namespace TMPro
 		BottomRight = 8
 	}
 
-	public class TextContainer : Component
+	public class TextContainer : ComponentBase
 	{
 		public Vector2 margin { get; set; } = Vector2.zero;
 		public bool enableAutoSizing { get; set; } = false;
@@ -790,7 +791,7 @@ namespace TMPro
 		public float size { get; set; } = 0.2f;
 	}
 
-	public partial class TMP_SpriteAnimator : Component
+	public partial class TMP_SpriteAnimator : ComponentBase
 	{
 		public void StopAllAnimations() { }
 	}
@@ -902,12 +903,77 @@ namespace TMPro
 		public UnityEngine.Bounds lineExtents;
 	}
 
+	public sealed class TMPUV0Array
+	{
+		private Vector4[] values;
+
+		public TMPUV0Array()
+		{
+			values = Array.Empty<Vector4>();
+		}
+
+		public TMPUV0Array(Vector4[] source)
+		{
+			values = source ?? Array.Empty<Vector4>();
+		}
+
+		public TMPUV0Array(Vector2[] source)
+		{
+			if (source == null)
+			{
+				values = Array.Empty<Vector4>();
+				return;
+			}
+			values = new Vector4[source.Length];
+			for (int i = 0; i < source.Length; i++)
+			{
+				values[i] = new Vector4(source[i].x, source[i].y, 0.0f, 0.0f);
+			}
+		}
+
+		public int Length => values.Length;
+
+		public Vector4 this[int index]
+		{
+			get => values[index];
+			set => values[index] = value;
+		}
+
+		public TMPUV0Array CloneArray()
+		{
+			return new TMPUV0Array((Vector4[])values.Clone());
+		}
+
+		public static implicit operator TMPUV0Array(Vector4[] source) => new TMPUV0Array(source);
+
+		public static implicit operator TMPUV0Array(Vector2[] source) => new TMPUV0Array(source);
+
+		public static implicit operator Vector4[](TMPUV0Array source)
+		{
+			return source != null ? source.values : Array.Empty<Vector4>();
+		}
+
+		public static implicit operator Vector2[](TMPUV0Array source)
+		{
+			if (source == null)
+			{
+				return Array.Empty<Vector2>();
+			}
+			Vector2[] result = new Vector2[source.values.Length];
+			for (int i = 0; i < source.values.Length; i++)
+			{
+				result[i] = new Vector2(source.values[i].x, source.values[i].y);
+			}
+			return result;
+		}
+	}
+
 	public class TMP_MeshInfo
 	{
 		public Vector3[] vertices = Array.Empty<Vector3>();
 		public Vector3[] normals = Array.Empty<Vector3>();
 		public Vector4[] tangents = Array.Empty<Vector4>();
-		public Vector4[] uvs0 = Array.Empty<Vector4>();
+		public TMPUV0Array uvs0 = new TMPUV0Array();
 		public Vector2[] uvs2 = Array.Empty<Vector2>();
 		public Color32[] colors32 = Array.Empty<Color32>();
 		public UIVertex[] uiVertices = Array.Empty<UIVertex>();
@@ -959,7 +1025,7 @@ namespace TMPro
 					vertices = (Vector3[])meshInfo[i].vertices.Clone(),
 					normals = (Vector3[])meshInfo[i].normals.Clone(),
 					tangents = (Vector4[])meshInfo[i].tangents.Clone(),
-					uvs0 = (Vector4[])meshInfo[i].uvs0.Clone(),
+					uvs0 = meshInfo[i].uvs0.CloneArray(),
 					uvs2 = (Vector2[])meshInfo[i].uvs2.Clone(),
 					colors32 = (Color32[])meshInfo[i].colors32.Clone(),
 					uiVertices = (UIVertex[])meshInfo[i].uiVertices.Clone()

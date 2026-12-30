@@ -235,9 +235,34 @@ namespace UnityEngine
 			return FindObjectOfType<T>(false);
 		}
 
+		public static T FindAnyObjectByType<T>(FindObjectsInactive inactive)
+		{
+			return FindObjectOfType<T>(inactive == FindObjectsInactive.Include);
+		}
+
+		public static Object? FindAnyObjectByType(Type type, FindObjectsInactive inactive)
+		{
+			return FindObjectOfType(type, inactive == FindObjectsInactive.Include);
+		}
+
 		public static T FindFirstObjectByType<T>()
 		{
 			return FindObjectOfType<T>(false);
+		}
+
+		public static T FindFirstObjectByType<T>(FindObjectsInactive inactive)
+		{
+			return FindObjectOfType<T>(inactive == FindObjectsInactive.Include);
+		}
+
+		public static Object? FindFirstObjectByType(Type type, FindObjectsInactive inactive)
+		{
+			return FindObjectOfType(type, inactive == FindObjectsInactive.Include);
+		}
+
+		public static T[] FindObjectsByType<T>()
+		{
+			return FindObjectsOfType<T>(false);
 		}
 
 		public static T[] FindObjectsByType<T>(FindObjectsSortMode sortMode)
@@ -248,6 +273,16 @@ namespace UnityEngine
 		public static T[] FindObjectsByType<T>(FindObjectsInactive inactive, FindObjectsSortMode sortMode)
 		{
 			return FindObjectsOfType<T>(inactive == FindObjectsInactive.Include);
+		}
+
+		public static Object[] FindObjectsByType(Type type, FindObjectsSortMode sortMode)
+		{
+			return FindObjectsOfType(type, false);
+		}
+
+		public static Object[] FindObjectsByType(Type type, FindObjectsInactive inactive, FindObjectsSortMode sortMode)
+		{
+			return FindObjectsOfType(type, inactive == FindObjectsInactive.Include);
 		}
 
 		private static object? FindObjectOfTypeInternal(Type type, bool includeInactive)

@@ -37,7 +37,7 @@ namespace UnityEngine
 		ForceVertex = 2
 	}
 
-	public class Light : Behaviour
+	public class Light : ComponentBase
 	{
 		private Color _color = Color.white;
 		private float _intensity = 1f;
@@ -132,5 +132,6 @@ namespace UnityEngine
 		public float shadowRadius { get; set; } = 1f;
 		public Vector2 areaSize { get; set; } = new Vector2(1f, 1f);
 		public Texture? cookie { get; set; }
+		public UnityEngine.Rendering.LightUnit lightUnit { get; set; } = UnityEngine.Rendering.LightUnit.Lumen;
 	}
 }

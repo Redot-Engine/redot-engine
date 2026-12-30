@@ -12,7 +12,7 @@ namespace UnityEngine
 	/// Converted scripts attach this component directly to the Godot node that
 	/// represents their GameObject, so the node itself is the transform owner.
 	/// </summary>
-	public partial class MonoBehaviour : Node, IComponent
+	public partial class MonoBehaviour : Node, Behaviour
 	{
 		// ---- IComponent ----
 		private bool _enabled = true;
@@ -36,6 +36,8 @@ namespace UnityEngine
 		public GameObject gameObject => _gameObject ??= GameObject.ForNode(this)!;
 
 		public Transform transform => gameObject.transform;
+
+		public Renderer? renderer => _gameObject?.GetComponent<Renderer>();
 
 		public string name
 		{
@@ -236,6 +238,10 @@ namespace UnityEngine
 
 		public bool enabledInHierarchy => enabled && (gameObject?.activeInHierarchy ?? false);
 
+		public bool isActiveAndEnabled => enabled && (gameObject?.activeInHierarchy ?? false);
+
+		public int GetInstanceID() => (int)GetInstanceId();
+
 		public string tag
 		{
 			get => gameObject.tag;
@@ -303,36 +309,58 @@ namespace UnityEngine
 		public static Object? FindObjectOfType(Type type) => UnityObjectOps.FindObjectOfType(type, false);
 		public static Object? FindObjectOfType(Type type, bool includeInactive) => UnityObjectOps.FindObjectOfType(type, includeInactive);
 		public static T FindAnyObjectByType<T>() => UnityObjectOps.FindAnyObjectByType<T>();
+		public static T FindAnyObjectByType<T>(FindObjectsInactive inactive) => UnityObjectOps.FindAnyObjectByType<T>(inactive);
+		public static Object? FindAnyObjectByType(Type type) => UnityObjectOps.FindAnyObjectByType(type, FindObjectsInactive.Exclude);
+		public static Object? FindAnyObjectByType(Type type, FindObjectsInactive inactive) => UnityObjectOps.FindAnyObjectByType(type, inactive);
 		public static T FindFirstObjectByType<T>() => UnityObjectOps.FindFirstObjectByType<T>();
+		public static T FindFirstObjectByType<T>(FindObjectsInactive inactive) => UnityObjectOps.FindFirstObjectByType<T>(inactive);
+		public static Object? FindFirstObjectByType(Type type) => UnityObjectOps.FindFirstObjectByType(type, FindObjectsInactive.Exclude);
+		public static Object? FindFirstObjectByType(Type type, FindObjectsInactive inactive) => UnityObjectOps.FindFirstObjectByType(type, inactive);
 		public static T[] FindObjectsOfType<T>() => UnityObjectOps.FindObjectsOfType<T>(false);
 		public static T[] FindObjectsOfType<T>(bool includeInactive) => UnityObjectOps.FindObjectsOfType<T>(includeInactive);
 		public static Object[] FindObjectsOfType(Type type) => UnityObjectOps.FindObjectsOfType(type, false);
 		public static Object[] FindObjectsOfType(Type type, bool includeInactive) => UnityObjectOps.FindObjectsOfType(type, includeInactive);
+		public static T[] FindObjectsByType<T>() => UnityObjectOps.FindObjectsByType<T>();
 		public static T[] FindObjectsByType<T>(FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType<T>(sortMode);
 		public static T[] FindObjectsByType<T>(FindObjectsInactive inactive, FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType<T>(inactive, sortMode);
+		public static Object[] FindObjectsByType(Type type, FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType(type, sortMode);
+		public static Object[] FindObjectsByType(Type type, FindObjectsInactive inactive, FindObjectsSortMode sortMode) => UnityObjectOps.FindObjectsByType(type, inactive, sortMode);
 
-		public new T? GetComponent<T>() where T : class, IComponent, new()
+		public new T? GetComponent<T>() where T : class
 			=> gameObject?.GetComponent<T>();
 
-		public new T[] GetComponents<T>() where T : class, IComponent, new()
+		public Component? GetComponent(Type type)
+			=> gameObject?.GetComponent(type);
+
+		public new bool TryGetComponent<T>(out T component) where T : class
+		{
+			if (gameObject != null)
+			{
+				return gameObject.TryGetComponent(out component);
+			}
+			component = null!;
+			return false;
+		}
+
+		public new T[] GetComponents<T>() where T : class
 			=> gameObject?.GetComponents<T>() ?? Array.Empty<T>();
 
-		public new T? GetComponentInChildren<T>() where T : class, IComponent, new()
+		public new T? GetComponentInChildren<T>() where T : class
 			=> gameObject?.GetComponentInChildren<T>();
 
-		public new T? GetComponentInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public new T? GetComponentInChildren<T>(bool includeInactive) where T : class
 			=> gameObject?.GetComponentInChildren<T>(includeInactive);
 
-		public new T[] GetComponentsInChildren<T>() where T : class, IComponent, new()
+		public new T[] GetComponentsInChildren<T>() where T : class
 			=> gameObject?.GetComponentsInChildren<T>() ?? Array.Empty<T>();
 
-		public new T[] GetComponentsInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public new T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
 			=> gameObject?.GetComponentsInChildren<T>(includeInactive) ?? Array.Empty<T>();
 
-		public new T? GetComponentInParent<T>() where T : class, IComponent, new()
+		public new T? GetComponentInParent<T>() where T : class
 			=> gameObject?.GetComponentInParent<T>();
 
-		public new T[] GetComponentsInParent<T>() where T : class, IComponent, new()
+		public new T[] GetComponentsInParent<T>() where T : class
 			=> gameObject?.GetComponentsInParent<T>() ?? Array.Empty<T>();
 
 		public bool CompareTag(string tag) => tag == this.tag || IsInGroup(tag);

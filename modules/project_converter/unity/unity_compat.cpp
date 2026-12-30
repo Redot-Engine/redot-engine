@@ -56,18 +56,18 @@ String make_assembly_name(const String &p_project_name) {
 }
 
 String autoload_script_path() {
-	return "res://Scripts/UnityEngine/GodotCompatibility/UnityEngineAutoLoad.cs";
+	return "res://Scripts/GodotCompatibility/UnityEngineAutoLoad.cs";
 }
 
 Error write_sources(const String &p_project_dir, Ref<ProjectImportReport> p_report, const String &p_scripts_folder) {
-	const String compat_root = p_project_dir.path_join(p_scripts_folder).path_join("UnityEngine");
-	Error err = ProjectImportUtils::ensure_dir(compat_root);
+	const String scripts_root = p_project_dir.path_join(p_scripts_folder);
+	Error err = ProjectImportUtils::ensure_dir(scripts_root);
 	ERR_FAIL_COND_V(err != OK, err);
 
 	int written = 0;
 	for (int i = 0; i < UnityCompatData::kFileCount; i++) {
 		const UnityCompatData::SourceFile &file = UnityCompatData::kFiles[i];
-		const String destination = compat_root.path_join(String::utf8(file.path));
+		const String destination = scripts_root.path_join(String::utf8(file.path));
 		err = ProjectImportUtils::ensure_dir(destination.get_base_dir());
 		if (err != OK) {
 			continue;
@@ -76,18 +76,18 @@ Error write_sources(const String &p_project_dir, Ref<ProjectImportReport> p_repo
 			written++;
 		}
 	}
-	ProjectImportUtils::write_text(compat_root.path_join("LICENSE"), String::utf8(UnityCompatData::kLicense));
-	ProjectImportUtils::write_text(compat_root.path_join("README.md"),
+	ProjectImportUtils::write_text(scripts_root.path_join("UnityEngineCompat.LICENSE"), String::utf8(UnityCompatData::kLicense));
+	ProjectImportUtils::write_text(scripts_root.path_join("UnityEngineCompat.md"),
 			"# UnityEngine Compatibility Layer\n\n"
 			"These C# sources provide a UnityEngine/UnityEngine.UI API layer on top of Redot for scripts\n"
 			"converted from Unity by the Redot project converter. They are based on the MIT-licensed\n"
 			"unity-godot-compat project (Copyright (c) 2017 Nathan Warden) and adapted for Redot's\n"
-			"direct node attachment model. See LICENSE for the full license text.\n");
+			"direct node attachment model. See UnityEngineCompat.LICENSE for the full license text.\n");
 	if (p_report.is_valid()) {
 		if (written == UnityCompatData::kFileCount) {
-			p_report->info(vformat("Bundled the UnityEngine compatibility layer (%d C# files) in %s/UnityEngine.", written, p_scripts_folder));
+			p_report->info(vformat("Folded the UnityEngine compatibility layer (%d C# files) into %s.", written, p_scripts_folder));
 		} else {
-			p_report->warning(vformat("Only %d of %d UnityEngine compatibility files could be written.", written, UnityCompatData::kFileCount), compat_root);
+			p_report->warning(vformat("Only %d of %d UnityEngine compatibility files could be written.", written, UnityCompatData::kFileCount), scripts_root);
 		}
 	}
 	return written == UnityCompatData::kFileCount ? OK : ERR_CANT_CREATE;
@@ -108,7 +108,7 @@ static String _csproj_text(const String &p_assembly_name, const String &p_projec
 			"    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>\n"
 			"    <AssemblyName>%s</AssemblyName>\n"
 			"    <RootNamespace>%s</RootNamespace>\n"
-			"    <DefineConstants>$(DefineConstants);UNITY_5_3_OR_NEWER;UNITY_2017_1_OR_NEWER;UNITY_2018_1_OR_NEWER;UNITY_2019_1_OR_NEWER;UNITY_2020_1_OR_NEWER;UNITY_2021_1_OR_NEWER;UNITY_2022_1_OR_NEWER;UNITY_2022_2_OR_NEWER;UNITY_2022_3_OR_NEWER;UNITY_2023_1_OR_NEWER</DefineConstants>\n"
+			"    <DefineConstants>$(DefineConstants);UNITY_5_3_OR_NEWER;UNITY_2017_1_OR_NEWER;UNITY_2018_1_OR_NEWER;UNITY_2019_1_OR_NEWER;UNITY_2020_1_OR_NEWER;UNITY_2021_1_OR_NEWER;UNITY_2022_1_OR_NEWER;UNITY_2022_2_OR_NEWER;UNITY_2022_3_OR_NEWER;UNITY_2023_1_OR_NEWER;UNITY_STANDALONE;UNITY_STANDALONE_WIN;UNITY_64</DefineConstants>\n"
 			"    <NoWarn>$(NoWarn);CS8632;CS0618</NoWarn>\n"
 			"  </PropertyGroup>\n"
 			"  <ItemGroup>\n"

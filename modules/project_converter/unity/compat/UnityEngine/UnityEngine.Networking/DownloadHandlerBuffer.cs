@@ -27,13 +27,14 @@ namespace UnityEngine.Networking
 		//
 		// Methods
 		//
-		protected override byte[] GetData ()
+		internal void SetBufferData(byte[]? data)
 		{
-			return this.InternalGetData ();
+			this.SetData(data);
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern byte[] InternalGetData ();
+		protected override byte[] GetData ()
+		{
+			return base.GetData ();
+		}
 	}
 }

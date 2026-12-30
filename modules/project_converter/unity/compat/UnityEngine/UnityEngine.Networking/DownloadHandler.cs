@@ -24,10 +24,23 @@ namespace UnityEngine.Networking
 			}
 		}
 
-		public extern bool isDone {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
+		internal bool _isDone;
+		public bool isDone => _isDone;
+
+		internal void MarkDone()
+		{
+			_isDone = true;
+		}
+
+		protected byte[]? _data;
+		internal void SetData(byte[]? data)
+		{
+			_data = data;
+		}
+
+		internal byte[] GetDataInternal()
+		{
+			return GetData();
 		}
 
 		public string text {
@@ -65,9 +78,7 @@ namespace UnityEngine.Networking
 			return (T)((object)www.downloadHandler);
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private static extern void INTERNAL_CALL_InternalCreateAssetBundleCached (DownloadHandler self, string url, string name, ref Hash128 hash, uint crc);
+
 
 		//
 		// Methods
@@ -83,13 +94,11 @@ namespace UnityEngine.Networking
 			GC.SuppressFinalize (this);
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern string GetContentType ();
+		private string GetContentType () => "";
 
 		protected virtual byte[] GetData ()
 		{
-			return null;
+			return _data!;
 		}
 
 		[UsedByNativeCode]
@@ -140,27 +149,15 @@ namespace UnityEngine.Networking
 			return result;
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalCreateAssetBundle (string url, uint crc);
+		internal void InternalCreateAssetBundle (string url, uint crc) { }
 
-		internal void InternalCreateAssetBundleCached (string url, string name, Hash128 hash, uint crc)
-		{
-			DownloadHandler.INTERNAL_CALL_InternalCreateAssetBundleCached (this, url, name, ref hash, crc);
-		}
+		internal void InternalCreateAssetBundleCached (string url, string name, Hash128 hash, uint crc) { }
 
-		internal void InternalCreateBuffer ()
-		{
-			Debug.Log("Implement 'InternalCreateBuffer'");
-		}
+		internal void InternalCreateBuffer () { }
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalCreateScript ();
+		internal void InternalCreateScript () { }
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern void InternalDestroy ();
+		private void InternalDestroy () { }
 
 		[UsedByNativeCode]
 		protected virtual void ReceiveContentLength (int contentLength)

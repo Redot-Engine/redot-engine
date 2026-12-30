@@ -221,9 +221,19 @@ void _convert_scripts(Ref<UnityProject> p_project, const String &p_scripts_dir, 
 			scripts.write[j + 1] = entry;
 		}
 
-		HashSet<String> written_files;
+		struct ConvertedScript {
+			String guid;
+			const UnityProject::AssetInfo *asset = nullptr;
+			UnityCSharpConverter::Result converted;
+		};
+		Vector<ConvertedScript> converted_scripts;
 		for (const ScriptEntry &entry : scripts) {
 			const UnityProject::AssetInfo &asset = *entry.asset;
+			if (UnityCSharpConverter::is_editor_path(asset.relative_path)) {
+				p_report->info(vformat("Skipped editor-only C# script '%s'.", asset.relative_path.replace_char('\\', '/')), asset.absolute_path);
+				p_report->add_skipped();
+				continue;
+			}
 			Error err = OK;
 			const String source = FileAccess::get_file_as_string(asset.absolute_path, &err);
 			if (err != OK) {
@@ -247,6 +257,40 @@ void _convert_scripts(Ref<UnityProject> p_project, const String &p_scripts_dir, 
 				p_report->add_skipped();
 				continue;
 			}
+			ConvertedScript converted_script;
+			converted_script.guid = entry.guid;
+			converted_script.asset = &asset;
+			converted_script.converted = converted;
+			converted_scripts.push_back(converted_script);
+		}
+
+		// Ensure a script whose source file already matches its primary class
+		// claims the canonical <Class>.cs name before companion files (for
+		// example partial class files) fall back to their source file names.
+		for (int i = 1; i < converted_scripts.size(); i++) {
+			const ConvertedScript entry = converted_scripts[i];
+			const bool entry_matches = entry.asset->absolute_path.get_file().get_basename() == entry.converted.class_name;
+			int j = i - 1;
+			while (j >= 0) {
+				const ConvertedScript &previous = converted_scripts[j];
+				const bool previous_matches = previous.asset->absolute_path.get_file().get_basename() == previous.converted.class_name;
+				if (previous_matches == entry_matches) {
+					if (previous.asset->relative_path <= entry.asset->relative_path) {
+						break;
+					}
+				} else if (!previous_matches) {
+					break;
+				}
+				converted_scripts.write[j + 1] = previous;
+				j--;
+			}
+			converted_scripts.write[j + 1] = entry;
+		}
+
+		HashSet<String> written_files;
+		for (const ConvertedScript &entry : converted_scripts) {
+			const UnityProject::AssetInfo &asset = *entry.asset;
+			const UnityCSharpConverter::Result &converted = entry.converted;
 
 			const String relative = _script_relative_path(asset.relative_path);
 			String directory = relative.get_base_dir();
@@ -267,9 +311,18 @@ void _convert_scripts(Ref<UnityProject> p_project, const String &p_scripts_dir, 
 			if (written_files.has(output_res_path.to_lower())) {
 				// Preserve companion files (for example partial classes split
 				// across files) instead of overwriting the first script.
-				const String fallback_name = asset.absolute_path.get_file().get_basename().validate_filename() + ".cs";
-				output_path = output_dir.path_join(fallback_name);
-				output_res_path = output_res_dir + "/" + fallback_name;
+				const String fallback_base = asset.absolute_path.get_file().get_basename().validate_filename();
+				String fallback_name = fallback_base + ".cs";
+				String fallback_path = output_dir.path_join(fallback_name);
+				String fallback_res_path = output_res_dir + "/" + fallback_name;
+				int suffix = 2;
+				while (written_files.has(fallback_res_path.to_lower())) {
+					fallback_name = fallback_base + "_" + itos(suffix++) + ".cs";
+					fallback_path = output_dir.path_join(fallback_name);
+					fallback_res_path = output_res_dir + "/" + fallback_name;
+				}
+				output_path = fallback_path;
+				output_res_path = fallback_res_path;
 				p_report->warning(vformat("Another C# script already generated '%s'; kept '%s' under its source file name.", file_name, fallback_name), asset.absolute_path);
 			}
 			written_files.insert(output_res_path.to_lower());
@@ -446,6 +499,10 @@ bool _convert_scriptable_object_csharp(Ref<UnityProject> p_project, const String
 		const UnityProject::AssetInfo script_asset = p_project->get_asset(script_guid);
 		if (script_asset.absolute_path.get_extension().to_lower() != "cs") {
 			p_report->warning("ScriptableObject has no convertible C# script; the asset was skipped.", p_asset_path);
+			return false;
+		}
+		if (UnityCSharpConverter::is_editor_path(script_asset.relative_path)) {
+			p_report->warning("ScriptableObject is backed by an editor-only C# script; the asset was skipped.", script_asset.absolute_path);
 			return false;
 		}
 		Error read_error = OK;
@@ -1841,7 +1898,13 @@ Error UnityImporter::convert_file(const String &p_path, const String &p_output_d
 		Error read_error = OK;
 		const String source_code = FileAccess::get_file_as_string(source, &read_error);
 		if (read_error == OK) {
-			UnityCSharpConverter::Result converted = UnityCSharpConverter::convert(source_code, asset_name);
+			UnityCSharpConverter::Result converted;
+			if (UnityCSharpConverter::is_editor_path(source)) {
+				converted.editor_script = true;
+				converted.skipped = true;
+			} else {
+				converted = UnityCSharpConverter::convert(source_code, asset_name);
+			}
 			if (converted.editor_script || converted.skipped) {
 				result = ERR_UNAVAILABLE;
 			} else if (!converted.success || converted.class_name.is_empty()) {

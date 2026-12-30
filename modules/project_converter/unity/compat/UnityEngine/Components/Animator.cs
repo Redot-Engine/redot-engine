@@ -100,6 +100,7 @@ namespace UnityEngine
 	public class Avatar : Object
 	{
 		public bool isValid { get; set; } = true;
+		public bool isHuman { get; set; } = false;
 		public float humanScale { get; set; } = 1f;
 	}
 
@@ -135,6 +136,8 @@ namespace UnityEngine
 		public float defaultFloat = 0f;
 		public int defaultInt = 0;
 		public bool defaultBool = false;
+		public int nameHash => Animator.StringToHash(name);
+		public int defaultHash => nameHash;
 	}
 
 	public enum AnimatorControllerParameterType
@@ -168,6 +171,10 @@ namespace UnityEngine
 		RightHand = 18,
 		LeftToes = 19,
 		RightToes = 20,
+		LeftEye = 21,
+		RightEye = 22,
+		Jaw = 23,
+		UpperChest = 54,
 		LastBone = 55
 	}
 
@@ -179,7 +186,15 @@ namespace UnityEngine
 		RightHand = 3
 	}
 
-	public class Animator : Component
+	public enum AvatarIKHint
+	{
+		LeftKnee = 0,
+		RightKnee = 1,
+		LeftElbow = 2,
+		RightElbow = 3
+	}
+
+	public class Animator : ComponentBase
 	{
 		private readonly Dictionary<int, float> _floats = new Dictionary<int, float>();
 		private readonly Dictionary<int, int> _integers = new Dictionary<int, int>();
@@ -278,6 +293,54 @@ namespace UnityEngine
 		public AnimatorClipInfo[] GetNextAnimatorClipInfo(int layerIndex) => new AnimatorClipInfo[0];
 		public void GetCurrentAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => clips.Clear();
 		public void GetNextAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => clips.Clear();
+		public int GetCurrentAnimatorClipInfoCount(int layerIndex) => 0;
+		public int GetNextAnimatorClipInfoCount(int layerIndex) => 0;
+
+		public AnimatorControllerParameter[] parameters
+		{
+			get => runtimeAnimatorController is AnimatorController controller && controller.parameters != null
+				? controller.parameters
+				: System.Array.Empty<AnimatorControllerParameter>();
+		}
+
+		public Transform? GetBoneTransform(HumanBodyBones humanBoneId)
+		{
+			if (humanBoneId == HumanBodyBones.LastBone)
+			{
+				return null;
+			}
+			string boneName = humanBoneId.ToString();
+			Transform? root = transform;
+			return FindBoneRecursive(root, boneName);
+		}
+
+		private static Transform? FindBoneRecursive(Transform? current, string boneName)
+		{
+			if (current == null)
+			{
+				return null;
+			}
+			if (string.Equals(current.name, boneName, System.StringComparison.OrdinalIgnoreCase))
+			{
+				return current;
+			}
+			int childCount = current.childCount;
+			for (int i = 0; i < childCount; i++)
+			{
+				Transform? child = current.GetChild(i);
+				Transform? found = FindBoneRecursive(child, boneName);
+				if (found != null)
+				{
+					return found;
+				}
+			}
+			return null;
+		}
+
+		public void SetIKHintPositionWeight(AvatarIKHint hint, float value) { }
+		public void SetIKHintPosition(AvatarIKHint hint, Vector3 hintPosition) { }
+		public void SetIKHintRotationWeight(AvatarIKHint hint, float value) { }
+		public void SetIKHintRotation(AvatarIKHint hint, Quaternion hintRotation) { }
 
 		public void SetLayerWeight(int layerIndex, float weight) { }
 		public float GetLayerWeight(int layerIndex) => 1f;

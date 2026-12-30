@@ -6,7 +6,7 @@ namespace UnityEngine
 	/// Physics body wrapper around the Godot <see cref="RigidBody3D"/> created
 	/// by the Unity importer for GameObjects with a Rigidbody component.
 	/// </summary>
-	public class Rigidbody : Component
+	public class Rigidbody : ComponentBase
 	{
 		private Vector3 _velocity = Vector3.zero;
 		private Vector3 _angularVelocity = Vector3.zero;
@@ -130,6 +130,8 @@ namespace UnityEngine
 		public RigidbodyConstraints constraints { get; set; } = RigidbodyConstraints.None;
 		public CollisionDetectionMode collisionDetectionMode { get; set; } = CollisionDetectionMode.Discrete;
 		public RigidbodyInterpolation interpolation { get; set; } = RigidbodyInterpolation.None;
+		public bool freezeRotation { get; set; }
+		public bool freezePosition { get; set; }
 		public Vector3 centerOfMass { get; set; } = Vector3.zero;
 		public Vector3 worldCenterOfMass => transform.position;
 		public bool detectCollisions { get; set; } = true;
@@ -192,6 +194,17 @@ namespace UnityEngine
 		public void AddForce(float x, float y, float z, ForceMode mode = ForceMode.Force)
 		{
 			AddForce(new Vector3(x, y, z), mode);
+		}
+
+		public void AddForceAtPosition(Vector3 force, Vector3 position, ForceMode mode = ForceMode.Force)
+		{
+			AddForce(force, mode);
+			AddTorque(Vector3.Cross(position - worldCenterOfMass, force), mode);
+		}
+
+		public void AddTorque(float x, float y, float z, ForceMode mode = ForceMode.Force)
+		{
+			AddTorque(new Vector3(x, y, z), mode);
 		}
 
 		public void AddTorque(Vector3 torque, ForceMode mode = ForceMode.Force)

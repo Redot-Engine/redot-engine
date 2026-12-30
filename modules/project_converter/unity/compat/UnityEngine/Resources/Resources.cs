@@ -1,5 +1,6 @@
 using Godot;
 using System;
+using System.Collections.Generic;
 
 namespace UnityEngine
 {
@@ -25,14 +26,18 @@ namespace UnityEngine
 		/// </summary>
 		public static string ShaderExtension = ".gdshader";
 
-		public static T? Load<T>(string path) where T : Object
+		public static T? Load<T>(string path) where T : class
 		{
+			if (string.IsNullOrEmpty(path))
+			{
+				return null;
+			}
 			if (typeof(T) == typeof(Texture2D))
 			{
 				var godotTex = GD.Load<Godot.Texture2D>(ResourceRoot + path + TextureExtension);
 				if (godotTex == null) godotTex = GD.Load<Godot.Texture2D>(ResourceRoot + path + ".png");
 				if (godotTex == null) godotTex = GD.Load<Godot.Texture2D>(path); // try absolute
-				return godotTex != null ? (T)(Object)new Texture2D(godotTex) : null;
+				return godotTex != null ? (T)(object)new Texture2D(godotTex) : null;
 			}
 
 			if (typeof(T) == typeof(Font))
@@ -40,7 +45,7 @@ namespace UnityEngine
 				var godotFont = GD.Load<Godot.Font>(ResourceRoot + path + ".ttf");
 				if (godotFont == null) godotFont = GD.Load<Godot.Font>(ResourceRoot + path + ".otf");
 				if (godotFont == null) godotFont = GD.Load<Godot.Font>(path);
-				return godotFont != null ? (T)(Object)new Font(godotFont) : null;
+				return godotFont != null ? (T)(object)new Font(godotFont) : null;
 			}
 
 			if (typeof(T) == typeof(TextAsset))
@@ -57,7 +62,7 @@ namespace UnityEngine
 				{
 					return null;
 				}
-				return (T)(Object)new TextAsset(file.GetAsText());
+				return (T)(object)new TextAsset(file.GetAsText());
 			}
 
 			if (typeof(T) == typeof(Mesh))
@@ -67,14 +72,14 @@ namespace UnityEngine
 				if (godotMesh == null) return null;
 				var m = new Mesh();
 				m.SetGodotMesh(godotMesh);
-				return (T)(Object)m;
+				return (T)(object)m;
 			}
 
 			if (typeof(T) == typeof(Shader))
 			{
 				var godotShader = GD.Load<Godot.Shader>(ResourceRoot + path + ShaderExtension);
 				if (godotShader == null) godotShader = GD.Load<Godot.Shader>(path);
-				return godotShader != null ? (T)(Object)new Shader { godot = godotShader } : null;
+				return godotShader != null ? (T)(object)new Shader { godot = godotShader } : null;
 			}
 
 			if (typeof(T) == typeof(Material))
@@ -85,10 +90,123 @@ namespace UnityEngine
 				var shader = new Shader { godot = godotMat.Shader };
 				var mat = new Material(shader);
 				mat.godot = godotMat;
-				return (T)(Object)mat;
+				return (T)(object)mat;
+			}
+
+			if (typeof(T) == typeof(AudioClip))
+			{
+				string[] audioExtensions = { ".ogg", ".mp3", ".wav" };
+				foreach (string extension in audioExtensions)
+				{
+					Godot.AudioStream? stream = GD.Load<Godot.AudioStream>(ResourceRoot + path + extension);
+					if (stream == null)
+					{
+						stream = GD.Load<Godot.AudioStream>("res://" + path + extension);
+					}
+					if (stream != null)
+					{
+						AudioClip clip = new AudioClip
+						{
+							name = System.IO.Path.GetFileName(path),
+							godotStream = stream,
+							length = (float)stream.GetLength()
+						};
+						return (T)(object)clip;
+					}
+				}
+				return null;
+			}
+
+			if (typeof(ScriptableObject).IsAssignableFrom(typeof(T)) || typeof(Godot.Resource).IsAssignableFrom(typeof(T)))
+			{
+				Godot.Resource? resource = LoadGodotResource(path);
+				return resource as T;
 			}
 
 			Debug.LogError($"Resources.Load<{typeof(T).Name}>(\"{path}\"): type not supported.");
+			return null;
+		}
+
+		private static Godot.Resource? LoadGodotResource(string path)
+		{
+			string normalizedPath = path.Replace('\\', '/');
+			string[] candidates =
+			{
+				normalizedPath,
+				ResourceRoot + normalizedPath,
+				ResourceRoot + normalizedPath + ".tres",
+				ResourceRoot + normalizedPath + ".res",
+				"res://" + normalizedPath,
+				"res://" + normalizedPath + ".tres"
+			};
+			foreach (string candidate in candidates)
+			{
+				if (string.IsNullOrEmpty(candidate))
+				{
+					continue;
+				}
+				string resourcePath = candidate.StartsWith("res://") ? candidate : "res://" + candidate.TrimStart('/');
+				if (Godot.ResourceLoader.Exists(resourcePath))
+				{
+					Godot.Resource? loaded = GD.Load<Godot.Resource>(resourcePath);
+					if (loaded != null)
+					{
+						return loaded;
+					}
+				}
+			}
+			string baseDirectory = ResourceRoot.TrimEnd('/');
+			if (!baseDirectory.StartsWith("res://"))
+			{
+				baseDirectory = "res://" + baseDirectory.TrimStart('/');
+			}
+			string baseName = System.IO.Path.GetFileNameWithoutExtension(normalizedPath);
+			string? found = FindBakedResource(baseDirectory, baseName);
+			return string.IsNullOrEmpty(found) ? null : GD.Load<Godot.Resource>(found);
+		}
+
+		private static string? FindBakedResource(string directory, string baseName)
+		{
+			using DirAccess? dir = DirAccess.Open(directory);
+			if (dir == null)
+			{
+				return null;
+			}
+			dir.ListDirBegin();
+			while (true)
+			{
+				string entry = dir.GetNext();
+				if (string.IsNullOrEmpty(entry))
+				{
+					break;
+				}
+				if (entry == "." || entry == "..")
+				{
+					continue;
+				}
+				string entryPath = directory + "/" + entry;
+				if (dir.CurrentIsDir())
+				{
+					string? nested = FindBakedResource(entryPath, baseName);
+					if (!string.IsNullOrEmpty(nested))
+					{
+						return nested;
+					}
+					continue;
+				}
+				string extension = System.IO.Path.GetExtension(entry).ToLowerInvariant();
+				if (extension != ".tres" && extension != ".res")
+				{
+					continue;
+				}
+				string stem = System.IO.Path.GetFileNameWithoutExtension(entry);
+				if (stem.Equals(baseName, StringComparison.OrdinalIgnoreCase)
+					|| stem.StartsWith(baseName + "_", StringComparison.OrdinalIgnoreCase))
+				{
+					return entryPath;
+				}
+			}
+			dir.ListDirEnd();
 			return null;
 		}
 
@@ -219,5 +337,106 @@ namespace UnityEngine
 		}
 
 		public static void UnloadAsset(Object asset) { }
+
+		public static T[] FindObjectsOfTypeAll<T>() where T : class
+		{
+			return UnityObjectOps.FindObjectsOfType<T>(true);
+		}
+
+		public static Object[] FindObjectsOfTypeAll(Type type)
+		{
+			return type == null ? Array.Empty<Object>() : UnityObjectOps.FindObjectsOfType(type, true);
+		}
+
+		public static T[] LoadAll<T>(string path) where T : class
+		{
+			List<T> results = new List<T>();
+			if (string.IsNullOrEmpty(path))
+			{
+				return results.ToArray();
+			}
+			string directory = ResourceRoot.TrimEnd('/') + "/" + path.Trim('/');
+			if (!directory.StartsWith("res://") && !directory.StartsWith("user://"))
+			{
+				directory = "res://" + directory;
+			}
+			CollectAssetsInDirectory<T>(directory, path.Trim('/'), results);
+			return results.ToArray();
+		}
+
+		private static void CollectAssetsInDirectory<T>(string directory, string relativePrefix, List<T> results) where T : class
+		{
+			using DirAccess? dir = DirAccess.Open(directory);
+			if (dir == null)
+			{
+				return;
+			}
+			dir.ListDirBegin();
+			while (true)
+			{
+				string entry = dir.GetNext();
+				if (string.IsNullOrEmpty(entry))
+				{
+					break;
+				}
+				if (entry == "." || entry == "..")
+				{
+					continue;
+				}
+				string entryPath = directory + "/" + entry;
+				if (dir.CurrentIsDir())
+				{
+					CollectAssetsInDirectory<T>(entryPath, relativePrefix + "/" + entry, results);
+					continue;
+				}
+				string extension = System.IO.Path.GetExtension(entry).ToLowerInvariant();
+				if (extension != ".tres" && extension != ".res" && extension != ".scn" && extension != ".tscn"
+					&& extension != ".png" && extension != ".jpg" && extension != ".jpeg" && extension != ".webp"
+					&& extension != ".ogg" && extension != ".mp3" && extension != ".wav" && extension != ".ttf" && extension != ".otf")
+				{
+					continue;
+				}
+				string stem = System.IO.Path.GetFileNameWithoutExtension(entry);
+				if (typeof(GameObject).IsAssignableFrom(typeof(T)) && (extension == ".scn" || extension == ".tscn"))
+				{
+					try
+					{
+						PackedScene? packed = GD.Load<PackedScene>(entryPath);
+						if (packed != null)
+						{
+							Node? instance = packed.Instantiate();
+							if (instance != null)
+							{
+								GameObject? go = GameObject.ForNode(instance);
+								if (go != null && go is T typedGo)
+								{
+									results.Add(typedGo);
+								}
+								else
+								{
+									instance.QueueFree();
+								}
+							}
+						}
+					}
+					catch
+					{
+					}
+					continue;
+				}
+				try
+				{
+					T? asset = Load<T>(relativePrefix + "/" + stem);
+					if (asset != null)
+					{
+						results.Add(asset);
+					}
+				}
+				catch
+				{
+				}
+			}
+			dir.ListDirEnd();
+		}
 	}
 }

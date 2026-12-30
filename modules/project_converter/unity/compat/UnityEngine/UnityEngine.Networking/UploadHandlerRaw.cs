@@ -19,40 +19,26 @@ namespace UnityEngine.Networking
 		//
 		// Methods
 		//
+		private string _contentType = "application/octet-stream";
+
 		internal override string GetContentType ()
 		{
-			return this.InternalGetContentType ();
+			return _contentType;
 		}
 
 		internal override byte[] GetData ()
 		{
-			return this.InternalGetData ();
+			return _rawData ?? System.Array.Empty<byte> ();
 		}
 
 		internal override float GetProgress ()
 		{
-			return this.InternalGetProgress ();
+			return 1f;
 		}
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern string InternalGetContentType ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern byte[] InternalGetData ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern float InternalGetProgress ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern void InternalSetContentType (string newContentType);
 
 		internal override void SetContentType (string newContentType)
 		{
-			this.InternalSetContentType (newContentType);
+			_contentType = newContentType;
 		}
 	}
 }

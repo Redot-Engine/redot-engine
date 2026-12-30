@@ -32,7 +32,7 @@ namespace UnityEngine
 	/// the Unity importer (or creates one on demand) and mirrors the common
 	/// UnityEngine.AudioSource API.
 	/// </summary>
-	public partial class AudioSource : Component
+	public partial class AudioSource : ComponentBase
 	{
 		private AudioClip? _clip;
 		private bool _loop = false;

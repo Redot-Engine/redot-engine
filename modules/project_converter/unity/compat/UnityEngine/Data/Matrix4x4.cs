@@ -17,6 +17,173 @@ namespace UnityEngine
 
 		public static readonly Matrix4x4 zero = new Matrix4x4();
 
+		public static Matrix4x4 Scale(Vector3 vector)
+		{
+			var m = zero;
+			m.m00 = vector.x;
+			m.m11 = vector.y;
+			m.m22 = vector.z;
+			m.m33 = 1f;
+			return m;
+		}
+
+		public static Matrix4x4 Translate(Vector3 vector)
+		{
+			var m = identity;
+			m.m03 = vector.x;
+			m.m13 = vector.y;
+			m.m23 = vector.z;
+			return m;
+		}
+
+		public Matrix4x4 transpose
+		{
+			get
+			{
+				Matrix4x4 result = new Matrix4x4();
+				result.m00 = m00; result.m01 = m10; result.m02 = m20; result.m03 = m30;
+				result.m10 = m01; result.m11 = m11; result.m12 = m21; result.m13 = m31;
+				result.m20 = m02; result.m21 = m12; result.m22 = m22; result.m23 = m32;
+				result.m30 = m03; result.m31 = m13; result.m32 = m23; result.m33 = m33;
+				return result;
+			}
+		}
+
+		public float this[int row, int column]
+		{
+			get => this[row * 4 + column];
+			set => this[row * 4 + column] = value;
+		}
+
+		public float this[int index]
+		{
+			get
+			{
+				return index switch
+				{
+					0 => m00, 1 => m01, 2 => m02, 3 => m03,
+					4 => m10, 5 => m11, 6 => m12, 7 => m13,
+					8 => m20, 9 => m21, 10 => m22, 11 => m23,
+					12 => m30, 13 => m31, 14 => m32, 15 => m33,
+					_ => throw new IndexOutOfRangeException()
+				};
+			}
+			set
+			{
+				switch (index)
+				{
+					case 0: m00 = value; break; case 1: m01 = value; break; case 2: m02 = value; break; case 3: m03 = value; break;
+					case 4: m10 = value; break; case 5: m11 = value; break; case 6: m12 = value; break; case 7: m13 = value; break;
+					case 8: m20 = value; break; case 9: m21 = value; break; case 10: m22 = value; break; case 11: m23 = value; break;
+					case 12: m30 = value; break; case 13: m31 = value; break; case 14: m32 = value; break; case 15: m33 = value; break;
+					default: throw new IndexOutOfRangeException();
+				}
+			}
+		}
+
+		public Matrix4x4 inverse
+		{
+			get
+			{
+				double[,] a = new double[4, 8];
+				for (int r = 0; r < 4; r++)
+				{
+					for (int c = 0; c < 4; c++)
+					{
+						a[r, c] = this[r, c];
+					}
+					a[r, r + 4] = 1.0;
+				}
+				for (int col = 0; col < 4; col++)
+				{
+					int pivot = col;
+					double best = Math.Abs(a[col, col]);
+					for (int r = col + 1; r < 4; r++)
+					{
+						double v = Math.Abs(a[r, col]);
+						if (v > best) { best = v; pivot = r; }
+					}
+					if (best < 1e-12)
+					{
+						return zero;
+					}
+					if (pivot != col)
+					{
+						for (int c = 0; c < 8; c++)
+						{
+							(a[col, c], a[pivot, c]) = (a[pivot, c], a[col, c]);
+						}
+					}
+					double div = a[col, col];
+					for (int c = 0; c < 8; c++)
+					{
+						a[col, c] /= div;
+					}
+					for (int r = 0; r < 4; r++)
+					{
+						if (r == col) continue;
+						double factor = a[r, col];
+						if (Math.Abs(factor) < 1e-15) continue;
+						for (int c = 0; c < 8; c++)
+						{
+							a[r, c] -= factor * a[col, c];
+						}
+					}
+				}
+				Matrix4x4 result = new Matrix4x4();
+				for (int r = 0; r < 4; r++)
+				{
+					for (int c = 0; c < 4; c++)
+					{
+						result[r, c] = (float)a[r, c + 4];
+					}
+				}
+				return result;
+			}
+		}
+
+		public static Matrix4x4 Perspective(float fov, float aspect, float zNear, float zFar)
+		{
+			float radians = fov * Mathf.Deg2Rad;
+			float f = 1f / Mathf.Tan(radians / 2f);
+			Matrix4x4 m = zero;
+			m.m00 = f / aspect;
+			m.m11 = f;
+			m.m22 = -(zFar + zNear) / (zFar - zNear);
+			m.m23 = -2f * zFar * zNear / (zFar - zNear);
+			m.m32 = -1f;
+			return m;
+		}
+
+		public static bool operator ==(Matrix4x4 left, Matrix4x4 right)
+		{
+			for (int i = 0; i < 16; i++)
+			{
+				if (!Mathf.Approximately(left[i], right[i]))
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		public static bool operator !=(Matrix4x4 left, Matrix4x4 right) => !(left == right);
+
+		public override bool Equals(object? obj) => obj is Matrix4x4 other && this == other;
+
+		public override int GetHashCode()
+		{
+			unchecked
+			{
+				int hash = 17;
+				for (int i = 0; i < 16; i++)
+				{
+					hash = hash * 31 + this[i].GetHashCode();
+				}
+				return hash;
+			}
+		}
+
 		public Vector4 GetColumn(int index)
 		{
 			return index switch
@@ -50,6 +217,8 @@ namespace UnityEngine
 				(m10 * point.x + m11 * point.y + m12 * point.z + m13) / w,
 				(m20 * point.x + m21 * point.y + m22 * point.z + m23) / w);
 		}
+
+		public static Matrix4x4 TRS2(Vector3 pos, Quaternion q, Vector3 s) => TRS(pos, q, s);
 
 		public Vector3 MultiplyVector(Vector3 vector)
 			=> new Vector3(

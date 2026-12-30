@@ -46,7 +46,7 @@ namespace UnityEngine.UI
 		}
 	}
 
-	public partial class ToggleGroup : Component
+	public partial class ToggleGroup : ComponentBase
 	{
 		public bool allowSwitchOff { get; set; } = false;
 		public void RegisterToggle(Toggle toggle) { }

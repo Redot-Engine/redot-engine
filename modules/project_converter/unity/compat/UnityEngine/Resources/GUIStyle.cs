@@ -18,7 +18,7 @@ namespace UnityEngine
 		public bool richText { get; set; } = true;
 		public bool stretchWidth { get; set; } = false;
 		public bool stretchHeight { get; set; } = false;
-		public bool clipping { get; set; } = false;
+		public TextClipping clipping { get; set; } = TextClipping.Overflow;
 		public float fixedWidth { get; set; } = 0f;
 		public float fixedHeight { get; set; } = 0f;
 		public RectOffset border { get; set; } = new RectOffset();
@@ -33,7 +33,7 @@ namespace UnityEngine
 		public GUIStyleState onHover { get; set; } = new GUIStyleState();
 		public GUIStyleState onActive { get; set; } = new GUIStyleState();
 		public GUIContent? imagePosition { get; set; }
-		public TextClipping textClipping { get; set; } = TextClipping.Overflow;
+		public TextClipping textClipping { get => clipping; set => clipping = value; }
 
 		public GUIStyle() { }
 

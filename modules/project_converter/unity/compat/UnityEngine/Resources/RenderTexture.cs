@@ -174,6 +174,11 @@ namespace UnityEngine
 			_texture = null;
 		}
 
+		internal void SetSourceTexture(Godot.Texture2D? texture)
+		{
+			_texture = texture;
+		}
+
 		public void DiscardContents() { }
 
 		public void GenerateMips() { }

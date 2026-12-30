@@ -28,6 +28,39 @@ namespace UnityEngine
 			set => DisplayServer.WindowSetMode(value ? DisplayServer.WindowMode.Fullscreen : DisplayServer.WindowMode.Windowed);
 		}
 
+		public static FullScreenMode fullScreenMode
+		{
+			get
+			{
+				DisplayServer.WindowMode mode = DisplayServer.WindowGetMode();
+				if (mode == DisplayServer.WindowMode.Fullscreen)
+				{
+					return FullScreenMode.FullScreenWindow;
+				}
+				if (mode == DisplayServer.WindowMode.Maximized)
+				{
+					return FullScreenMode.MaximizedWindow;
+				}
+				return FullScreenMode.Windowed;
+			}
+			set
+			{
+				switch (value)
+				{
+					case FullScreenMode.ExclusiveFullScreen:
+					case FullScreenMode.FullScreenWindow:
+						DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
+						break;
+					case FullScreenMode.MaximizedWindow:
+						DisplayServer.WindowSetMode(DisplayServer.WindowMode.Maximized);
+						break;
+					default:
+						DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
+						break;
+				}
+			}
+		}
+
 		public static Resolution currentResolution
 		{
 			get => new Resolution { width = width, height = height };
@@ -45,6 +78,20 @@ namespace UnityEngine
 			else
 				DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
 		}
+
+		public static void SetResolution(int width, int height, FullScreenMode preferredFullscreenMode, int preferredRefreshRate = 0)
+		{
+			DisplayServer.WindowSetSize(new Vector2I(width, height));
+			fullScreenMode = preferredFullscreenMode;
+		}
+	}
+
+	public enum FullScreenMode
+	{
+		ExclusiveFullScreen = 0,
+		FullScreenWindow = 1,
+		MaximizedWindow = 2,
+		Windowed = 3
 	}
 
 	public enum ScreenOrientation

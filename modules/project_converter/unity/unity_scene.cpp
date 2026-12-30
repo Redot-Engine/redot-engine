@@ -519,7 +519,7 @@ Ref<Script> _get_csharp_script(BuildContext &ctx, const String &p_guid, String &
 		built.base_type = converted.is_scriptable_object ? "Resource" : "Node";
 		built.godot_base = converted.godot_base;
 		built.source_path = path;
-		built.editor_script = converted.editor_script || converted.skipped;
+		built.editor_script = converted.editor_script || converted.skipped || UnityCSharpConverter::is_editor_path(path);
 		if (!converted.success && !converted.editor_script) {
 			for (const String &warning : converted.warnings) {
 				ctx.warn(warning, path);
@@ -2141,7 +2141,12 @@ Error UnitySceneBuilder::build(Ref<UnityProject> p_project, const String &p_scen
 
 	DocumentSet docs;
 	const Error parse_error = p_project->load_documents(p_scene_path, docs.documents);
-	ERR_FAIL_COND_V_MSG(parse_error != OK || docs.documents.is_empty(), ERR_FILE_CORRUPT, vformat("Cannot parse Unity scene '%s'.", p_scene_path));
+	if (parse_error != OK || docs.documents.is_empty()) {
+		// Binary-only Unity scenes cannot be parsed as YAML; skip them without
+		// treating the whole conversion as failed so text scenes still convert.
+		print_verbose(vformat("Skipping Unity scene '%s': not a text YAML scene (binary or empty serialization).", p_scene_path));
+		return ERR_FILE_UNRECOGNIZED;
+	}
 	docs.build_index();
 
 	BuildContext ctx;

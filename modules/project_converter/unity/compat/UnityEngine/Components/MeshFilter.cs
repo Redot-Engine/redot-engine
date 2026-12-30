@@ -5,7 +5,7 @@ namespace UnityEngine
 	/// <summary>
 	/// Holds a mesh reference for rendering. Attach to a GameObject alongside MeshRenderer.
 	/// </summary>
-	public class MeshFilter : Component
+	public class MeshFilter : ComponentBase
 	{
 		private Mesh? _sharedMesh;
 

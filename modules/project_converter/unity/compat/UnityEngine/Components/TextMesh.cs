@@ -11,7 +11,7 @@ namespace UnityEngine
 	/// Legacy 3D text mesh component. Provides the common API surface and keeps
 	/// its state so converted scripts can create and configure it safely.
 	/// </summary>
-	public class TextMesh : Component
+	public class TextMesh : ComponentBase
 	{
 		public string text { get; set; } = "";
 		public Font? font { get; set; }

@@ -43,8 +43,8 @@
 /// `tools/embed_compat.py` (see `compat_sources.h`) so converting a project
 /// does not require the engine source tree at runtime.
 namespace UnityCompat {
-/// Writes all compatibility `.cs` files under
-/// `<p_project_dir>/Scripts/UnityEngine/...` and the license file.
+/// Writes all compatibility `.cs` files folded directly into
+/// `<p_project_dir>/<p_scripts_folder>/...` alongside converted scripts.
 Error write_sources(const String &p_project_dir, Ref<ProjectImportReport> p_report = Ref<ProjectImportReport>(), const String &p_scripts_folder = "Scripts");
 
 /// Writes `<p_assembly_name>.csproj` and `.sln` into `p_project_dir`.

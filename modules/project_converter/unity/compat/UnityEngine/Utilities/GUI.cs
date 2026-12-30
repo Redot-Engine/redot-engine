@@ -60,6 +60,15 @@ namespace UnityEngine
 		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect, Color color, float borderWidth, float borderRadius) { }
 		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect, Color color, Vector4 borderWidths, Vector4 borderRadiuses) { }
 		public static void DrawTexture(Rect position, Texture image, ScaleMode scaleMode, bool alphaBlend, float imageAspect, Color color, Vector4 borderWidths, Vector4 borderRadiuses, bool drawSmoothCorners) { }
+		public static void DrawTextureWithTexCoords(Rect position, Texture image, Rect texCoords) { }
+		public static void DrawTextureWithTexCoords(Rect position, Texture image, Rect texCoords, bool alphaBlend) { }
+
+		public static Vector2 BeginScrollView(Rect position, Vector2 scrollPosition, Rect viewRect) => scrollPosition;
+		public static Vector2 BeginScrollView(Rect position, Vector2 scrollPosition, Rect viewRect, bool alwaysShowHorizontal, bool alwaysShowVertical) => scrollPosition;
+		public static Vector2 BeginScrollView(Rect position, Vector2 scrollPosition, Rect viewRect, GUIStyle? horizontalScrollbar, GUIStyle? verticalScrollbar) => scrollPosition;
+		public static Vector2 BeginScrollView(Rect position, Vector2 scrollPosition, Rect viewRect, bool alwaysShowHorizontal, bool alwaysShowVertical, GUIStyle? horizontalScrollbar, GUIStyle? verticalScrollbar) => scrollPosition;
+		public static void EndScrollView() { }
+		public static void EndScrollView(bool handleScrollWheel) { }
 
 		public static string TextField(Rect rect, string text) => text;
 		public static string TextField(Rect rect, string text, GUIStyle style) => text;

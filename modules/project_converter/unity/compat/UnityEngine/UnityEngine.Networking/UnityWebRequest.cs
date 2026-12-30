@@ -11,7 +11,7 @@ using UnityEngine.Scripting;
 namespace UnityEngine.Networking
 {
 	[StructLayout (LayoutKind.Sequential)]
-	public sealed class UnityWebRequest : IDisposable
+	public sealed partial class UnityWebRequest : IDisposable
 	{
 		//
 		// Static Fields
@@ -39,14 +39,7 @@ namespace UnityEngine.Networking
 		//
 		// Properties
 		//
-		public extern bool chunkedTransfer {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public bool chunkedTransfer { get; set; }
 
 		public bool disposeDownloadHandlerOnDispose {
 			get;
@@ -58,38 +51,16 @@ namespace UnityEngine.Networking
 			set;
 		}
 
-		public extern ulong downloadedBytes {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public ulong downloadedBytes { get; internal set; }
 
-		public extern DownloadHandler downloadHandler {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public DownloadHandler? downloadHandler { get; set; }
 
-		public extern float downloadProgress {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public float downloadProgress { get; internal set; }
 
-		public extern string error {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		internal string _error = "";
+		public string error => _error;
 
-		public extern bool isDone {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public bool isDone { get; internal set; }
 
 		[Obsolete ("UnityWebRequest.isError has been renamed to isNetworkError for clarity. (UnityUpgradable) -> isNetworkError", false)]
 		public bool isError {
@@ -98,23 +69,11 @@ namespace UnityEngine.Networking
 			}
 		}
 
-		public extern bool isHttpError {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public bool isHttpError { get; internal set; }
 
-		public extern bool isModifiable {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public bool isModifiable { get; internal set; } = true;
 
-		public extern bool isNetworkError {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public bool isNetworkError { get; internal set; }
 
 		private UnityWebRequestMethod _method = UnityWebRequestMethod.Get;
 		public string method {
@@ -166,50 +125,17 @@ namespace UnityEngine.Networking
 			}
 		}
 
-		public extern int redirectLimit {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public int redirectLimit { get; set; } = 32;
 
-		public extern long responseCode {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public long responseCode { get; internal set; } = 0;
 
-		public extern int timeout {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public int timeout { get; set; } = 0;
 
-		public extern ulong uploadedBytes {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public ulong uploadedBytes { get; internal set; }
 
-		public extern UploadHandler uploadHandler {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public UploadHandler? uploadHandler { get; set; }
 
-		public extern float uploadProgress {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-		}
+		public float uploadProgress { get; internal set; }
 
 		private string _url = "";
 		public string url {
@@ -223,14 +149,7 @@ namespace UnityEngine.Networking
 			}
 		}
 
-		public extern bool useHttpContinue {
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			get;
-			[GeneratedByOldBindingsGenerator]
-			[MethodImpl (MethodImplOptions.InternalCall)]
-			set;
-		}
+		public bool useHttpContinue { get; set; } = true;
 
 		//
 		// Constructors
@@ -268,8 +187,8 @@ namespace UnityEngine.Networking
 			this.InternalSetDefaults ();
 			this.url = url;
 			this.method = method;
-			/*this.downloadHandler = downloadHandler;
-			this.uploadHandler = uploadHandler;*/
+			this.downloadHandler = downloadHandler;
+			this.uploadHandler = uploadHandler;
 		}
 
 		//
@@ -580,11 +499,9 @@ namespace UnityEngine.Networking
 
 		public void Dispose ()
 		{
-			if (this.m_Ptr != IntPtr.Zero) {
-				this.DisposeHandlers ();
-				this.InternalDestroy ();
-				GC.SuppressFinalize (this);
-			}
+			this.DisposeHandlers ();
+			this.InternalDestroy ();
+			GC.SuppressFinalize (this);
 		}
 
 		private void DisposeHandlers ()
@@ -603,61 +520,42 @@ namespace UnityEngine.Networking
 			}
 		}
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern DownloadHandler GetDownloadHandler ();
+		private DownloadHandler? GetDownloadHandler () => downloadHandler;
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		public extern string GetRequestHeader (string name);
+		public string? GetRequestHeader (string name) => headers.TryGetValue (name, out string? value) ? value : null;
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		public extern string GetResponseHeader (string name);
+		public string? GetResponseHeader (string name) => headers.TryGetValue (name, out string? value) ? value : null;
 
 		public Dictionary<string, string> GetResponseHeaders ()
 		{
 			return headers;
 		}
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern UploadHandler GetUploadHandler ();
+		private UploadHandler? GetUploadHandler () => uploadHandler;
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalAbort ();
+		internal void InternalAbort () { }
 
 		internal void InternalCreate ()
 		{
-			Debug.Log("Implement 'InternalCreate'");
 		}
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalDestroy ();
+		internal void InternalDestroy () { }
 
-		internal string InternalGetCustomMethod ()
+
+
+		internal int InternalGetError () => 0;
+
+		internal int InternalGetMethod () => (int)_method;
+
+		private string InternalGetUrl () => _url;
+
+		internal string? _customMethod;
+		internal string InternalGetCustomMethod () => _customMethod ?? "";
+
+		internal void InternalSetCustomMethod (string customMethodName)
 		{
-			Debug.Log("InternalGetCustomMethod");
-			return "";
+			_customMethod = customMethodName;
 		}
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern int InternalGetError ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern int InternalGetMethod ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern string InternalGetUrl ();
-
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalSetCustomMethod (string customMethodName);
 
 		private void InternalSetDefaults ()
 		{
@@ -670,9 +568,10 @@ namespace UnityEngine.Networking
 			_method = methodType;
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalSetRequestHeader (string name, string value);
+		internal void InternalSetRequestHeader (string name, string value)
+		{
+			headers[name] = value;
+		}
 
 		public AsyncOperation Send ()
 		{

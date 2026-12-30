@@ -13,8 +13,16 @@ namespace UnityEngine.SceneManagement
 	public static class SceneManager
 	{
 		public static int sceneCount => 1;
-		public static int sceneCountInBuildSettings => Math.Max(1, _buildScenes.Count);
+		public static int sceneCountInBuildSettings
+		{
+			get
+			{
+				EnsureBuildScenes();
+				return Math.Max(1, _buildScenes.Count);
+			}
+		}
 		private static readonly List<string> _buildScenes = new List<string>();
+		private static bool _buildScenesScanned;
 		private static Scene _activeScene = new Scene { name = "Scene", path = "", buildIndex = 0, isLoaded = true };
 
 		public static event Action<Scene, LoadSceneMode>? sceneLoaded;
@@ -28,6 +36,7 @@ namespace UnityEngine.SceneManagement
 
 		public static void LoadScene(int sceneBuildIndex, LoadSceneMode mode = LoadSceneMode.Single)
 		{
+			EnsureBuildScenes();
 			if (sceneBuildIndex >= 0 && sceneBuildIndex < _buildScenes.Count)
 			{
 				ActiveGodotScene(_buildScenes[sceneBuildIndex]);
@@ -97,6 +106,7 @@ namespace UnityEngine.SceneManagement
 
 		public static Scene GetSceneByBuildIndex(int buildIndex)
 		{
+			EnsureBuildScenes();
 			if (buildIndex >= 0 && buildIndex < _buildScenes.Count)
 			{
 				return GetSceneByName(_buildScenes[buildIndex]);
@@ -117,6 +127,7 @@ namespace UnityEngine.SceneManagement
 			{
 				return;
 			}
+			EnsureBuildScenes();
 			SceneTree? tree = Engine.GetMainLoop() as SceneTree;
 			if (tree == null)
 			{
@@ -166,6 +177,98 @@ namespace UnityEngine.SceneManagement
 			{
 				_buildScenes.Add(sceneName);
 			}
+		}
+
+		internal static void EnsureBuildScenes()
+		{
+			if (_buildScenes.Count > 0 || _buildScenesScanned)
+			{
+				return;
+			}
+			_buildScenesScanned = true;
+			using DirAccess? dir = DirAccess.Open("res://Scenes");
+			if (dir == null)
+			{
+				return;
+			}
+			List<string> names = new List<string>();
+			dir.ListDirBegin();
+			while (true)
+			{
+				string entry = dir.GetNext();
+				if (string.IsNullOrEmpty(entry))
+				{
+					break;
+				}
+				if (entry == "." || entry == "..")
+				{
+					continue;
+				}
+				if (dir.CurrentIsDir())
+				{
+					continue;
+				}
+				string extension = System.IO.Path.GetExtension(entry).ToLowerInvariant();
+				if (extension == ".tscn" || extension == ".scn")
+				{
+					names.Add(System.IO.Path.GetFileNameWithoutExtension(entry));
+				}
+			}
+			dir.ListDirEnd();
+			names.Sort(StringComparer.OrdinalIgnoreCase);
+			foreach (string name in names)
+			{
+				RegisterBuildScene(name);
+			}
+		}
+
+		internal static IReadOnlyList<string> BuildScenes
+		{
+			get
+			{
+				EnsureBuildScenes();
+				return _buildScenes;
+			}
+		}
+	}
+
+	public static class SceneUtility
+	{
+		public static int GetBuildIndexByScenePath(string scenePath)
+		{
+			if (string.IsNullOrEmpty(scenePath))
+			{
+				return -1;
+			}
+			string normalized = scenePath.Replace('\\', '/');
+			string withoutExtension = normalized;
+			if (withoutExtension.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+			{
+				withoutExtension = withoutExtension.Substring(0, withoutExtension.Length - ".unity".Length);
+			}
+			string name = System.IO.Path.GetFileName(withoutExtension);
+			IReadOnlyList<string> scenes = SceneManager.BuildScenes;
+			for (int i = 0; i < scenes.Count; i++)
+			{
+				string entry = scenes[i];
+				if (entry.Equals(name, StringComparison.OrdinalIgnoreCase)
+					|| entry.Equals(withoutExtension, StringComparison.OrdinalIgnoreCase)
+					|| ("res://Scenes/" + entry + ".tscn").Equals(normalized, StringComparison.OrdinalIgnoreCase))
+				{
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		public static string GetScenePathByBuildIndex(int buildIndex)
+		{
+			IReadOnlyList<string> scenes = SceneManager.BuildScenes;
+			if (buildIndex >= 0 && buildIndex < scenes.Count)
+			{
+				return "Assets/Scenes/" + scenes[buildIndex] + ".unity";
+			}
+			return "";
 		}
 	}
 }

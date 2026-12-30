@@ -2,7 +2,7 @@ using UnityEngine.Events;
 
 namespace UnityEngine.UI
 {
-	public partial class ScrollRect : Component
+	public partial class ScrollRect : ComponentBase
 	{
 		public RectTransform? content { get; set; }
 		public RectTransform? viewport { get; set; }

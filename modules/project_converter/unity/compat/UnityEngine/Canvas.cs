@@ -1,6 +1,6 @@
 namespace UnityEngine
 {
-	public partial class Canvas : Component
+	public partial class Canvas : ComponentBase
 	{
 		public RenderMode renderMode { get; set; } = RenderMode.ScreenSpaceOverlay;
 		public Camera? worldCamera { get; set; }
@@ -37,7 +37,7 @@ namespace UnityEngine
 		Tangent = 16
 	}
 
-	public partial class CanvasGroup : Component
+	public partial class CanvasGroup : ComponentBase
 	{
 		public float alpha { get; set; } = 1f;
 		public bool interactable { get; set; } = true;
@@ -45,7 +45,7 @@ namespace UnityEngine
 		public bool ignoreParentGroups { get; set; } = false;
 	}
 
-	public partial class CanvasRenderer : Component
+	public partial class CanvasRenderer : ComponentBase
 	{
 		public Color color { get; set; } = Color.white;
 		public int absoluteDepth { get; set; } = 0;

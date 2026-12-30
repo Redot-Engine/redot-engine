@@ -50,6 +50,10 @@ namespace UnityEngine
 			set => godot.Name = value;
 		}
 
+		public override int GetInstanceID() => (int)godot.GetInstanceId();
+
+		public GameObject gameObject => this;
+
 		public Transform transform
 		{
 			get
@@ -103,6 +107,18 @@ namespace UnityEngine
 		public string tag { get; set; } = "Untagged";
 
 		public string scenePath => godot.GetPath().ToString();
+
+		public SceneManagement.Scene scene
+		{
+			get
+			{
+				if (godot.IsInsideTree())
+				{
+					return SceneManagement.SceneManager.GetActiveScene();
+				}
+				return new SceneManagement.Scene { isLoaded = false };
+			}
+		}
 
 		// ---- Constructors ----
 		public GameObject(string? name = null, Node? existingNode = null)
@@ -194,7 +210,8 @@ namespace UnityEngine
 
 		public Component? AddComponent(Type componentType)
 		{
-			if (componentType == null || !typeof(IComponent).IsAssignableFrom(componentType))
+			if (componentType == null || componentType.IsAbstract || componentType.IsInterface
+				|| !typeof(IComponent).IsAssignableFrom(componentType))
 			{
 				Debug.LogWarning($"GameObject.AddComponent: type '{componentType?.Name}' is not a component.");
 				return null;
@@ -223,7 +240,7 @@ namespace UnityEngine
 		}
 
 		// ---- Component API ----
-		public T AddComponent<T>() where T : class, IComponent, new()
+		public T AddComponent<T>() where T : class, IComponent
 		{
 			if (typeof(T) == typeof(MeshRenderer))
 			{
@@ -239,7 +256,12 @@ namespace UnityEngine
 				return (T)(IComponent)transform;
 			}
 
-			var c = new T();
+			if (typeof(T).IsAbstract || typeof(T).IsInterface)
+			{
+				Debug.LogWarning($"GameObject.AddComponent: cannot instantiate abstract type '{typeof(T).Name}'.");
+				return null!;
+			}
+			var c = (T)Activator.CreateInstance(typeof(T), true)!;
 			c.InternalSetGameObject(this);
 			if (c is Node componentNode && componentNode != godot)
 			{
@@ -262,20 +284,20 @@ namespace UnityEngine
 			return c;
 		}
 
-		private T CreateSpecial<T>(ref T? field) where T : class, IComponent, new()
+		private T CreateSpecial<T>(ref T? field) where T : class, IComponent
 		{
 			if (field != null)
 			{
 				Debug.LogWarning($"Component {typeof(T).Name} already added to {name}.");
 				return field;
 			}
-			field = new T();
+			field = (T)Activator.CreateInstance(typeof(T), true)!;
 			field.InternalSetGameObject(this);
 			field.Init();
 			return field;
 		}
 
-		public T? GetComponent<T>() where T : class, IComponent, new()
+		public T? GetComponent<T>() where T : class
 		{
 			if (typeof(T) == typeof(MeshRenderer))
 			{
@@ -300,6 +322,24 @@ namespace UnityEngine
 				return list[0] as T;
 			}
 
+			bool isInterface = typeof(T).IsInterface;
+			if (isInterface || !typeof(IComponent).IsAssignableFrom(typeof(T)))
+			{
+				// Interfaces (for example user-defined IDamageable) are matched
+				// against wrappers and attached script nodes rather than being
+				// created as components themselves.
+				foreach (KeyValuePair<Type, List<IComponent>> pair in _components)
+				{
+					foreach (IComponent component in pair.Value)
+					{
+						if (component is T interfaceMatch)
+						{
+							return interfaceMatch;
+						}
+					}
+				}
+			}
+
 			bool isWrapper = CompatTypes.IsCompatWrapper(typeof(T));
 			foreach (Node child in godot.GetChildren())
 			{
@@ -307,6 +347,11 @@ namespace UnityEngine
 				{
 					return childComponent;
 				}
+			}
+
+			if (isInterface || !typeof(IComponent).IsAssignableFrom(typeof(T)))
+			{
+				return null;
 			}
 
 			if (!CompatTypes.NodeSupportsWrapper(typeof(T), godot) && CompatTypes.IsCompatWrapper(typeof(T)))
@@ -319,18 +364,36 @@ namespace UnityEngine
 				// Built-in Unity component wrappers (Rigidbody, Camera,
 				// Collider, AudioSource, UI widgets, ...) are created lazily
 				// around this GameObject's node.
-				T? wrapper = new T();
-				wrapper.InternalSetGameObject(this);
-				wrapper.Init();
-				_components[typeof(T)] = new List<IComponent> { wrapper };
-				return wrapper;
+				object? created = Activator.CreateInstance(typeof(T));
+				if (created is T wrapper && wrapper is IComponent wrapperComponent)
+				{
+					wrapperComponent.InternalSetGameObject(this);
+					wrapperComponent.Init();
+					_components[typeof(T)] = new List<IComponent> { wrapperComponent };
+					return wrapper;
+				}
 			}
 
 			return null;
 		}
 
+		public Component? GetComponent(Type componentType)
+		{
+			return GetComponentByType(componentType) as Component;
+		}
+
+		public bool TryGetComponent<T>(out T component) where T : class
+		{
+			component = GetComponent<T>()!;
+			return component != null;
+		}
+
 		internal object? GetComponentByType(Type type)
 		{
+			if (type == null)
+			{
+				return null;
+			}
 			System.Reflection.MethodInfo? method = typeof(GameObject).GetMethod(nameof(GetComponent), Type.EmptyTypes);
 			if (method == null)
 			{
@@ -341,7 +404,7 @@ namespace UnityEngine
 
 		public bool CompareTag(string tag) => tag == this.tag || godot.IsInGroup(tag);
 
-		public T[] GetComponents<T>() where T : class, IComponent, new()
+		public T[] GetComponents<T>() where T : class
 		{
 			if (typeof(T) == typeof(MeshRenderer))
 			{
@@ -361,24 +424,45 @@ namespace UnityEngine
 			{
 				results.Add(direct);
 			}
-			if (_components.TryGetValue(typeof(T), out var list))
+			foreach (KeyValuePair<Type, List<IComponent>> pair in _components)
 			{
-				results.AddRange(list.Select(x => (T)x));
+				foreach (IComponent component in pair.Value)
+				{
+					if (component is T match)
+					{
+						results.Add(match);
+					}
+				}
+			}
+			foreach (Node child in godot.GetChildren())
+			{
+				if (child is T childComponent)
+				{
+					results.Add(childComponent);
+				}
+			}
+			if (results.Count == 0)
+			{
+				T? single = GetComponent<T>();
+				if (single != null)
+				{
+					results.Add(single);
+				}
 			}
 			return results.ToArray();
 		}
 
-		public T? GetComponentInChildren<T>() where T : class, IComponent, new()
+		public T? GetComponentInChildren<T>() where T : class
 		{
 			return GetComponentInChildrenInternal<T>(false, true);
 		}
 
-		public T? GetComponentInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public T? GetComponentInChildren<T>(bool includeInactive) where T : class
 		{
 			return GetComponentInChildrenInternal<T>(includeInactive, true);
 		}
 
-		private T? GetComponentInChildrenInternal<T>(bool includeInactive, bool includeSelf) where T : class, IComponent, new()
+		private T? GetComponentInChildrenInternal<T>(bool includeInactive, bool includeSelf) where T : class
 		{
 			if (includeSelf)
 			{
@@ -412,19 +496,19 @@ namespace UnityEngine
 			return null;
 		}
 
-		public T[] GetComponentsInChildren<T>() where T : class, IComponent, new()
+		public T[] GetComponentsInChildren<T>() where T : class
 		{
 			return GetComponentsInChildren<T>(true);
 		}
 
-		public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class, IComponent, new()
+		public T[] GetComponentsInChildren<T>(bool includeInactive) where T : class
 		{
 			var results = new List<T>();
 			CollectComponentsInChildren(includeInactive, results);
 			return results.ToArray();
 		}
 
-		private void CollectComponentsInChildren<T>(bool includeInactive, List<T> results) where T : class, IComponent, new()
+		private void CollectComponentsInChildren<T>(bool includeInactive, List<T> results) where T : class
 		{
 			var selfComponents = GetComponents<T>();
 			results.AddRange(selfComponents);
@@ -442,7 +526,7 @@ namespace UnityEngine
 			}
 		}
 
-		public T? GetComponentInParent<T>() where T : class, IComponent, new()
+		public T? GetComponentInParent<T>() where T : class
 		{
 			var result = GetComponent<T>();
 			if (result != null)
@@ -462,7 +546,7 @@ namespace UnityEngine
 			return null;
 		}
 
-		public T[] GetComponentsInParent<T>() where T : class, IComponent, new()
+		public T[] GetComponentsInParent<T>() where T : class
 		{
 			var results = new List<T>();
 			results.AddRange(GetComponents<T>());

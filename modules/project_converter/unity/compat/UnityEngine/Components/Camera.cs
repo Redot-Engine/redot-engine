@@ -6,7 +6,7 @@ namespace UnityEngine
 	/// Camera component wrapper. The Unity importer adds a Godot Camera3D child
 	/// to the GameObject node, so the wrapper forwards to that camera.
 	/// </summary>
-	public class Camera : Component
+	public class Camera : ComponentBase
 	{
 		private Camera3D? _camera;
 
@@ -87,6 +87,13 @@ namespace UnityEngine
 			return null;
 		}
 
+		public delegate void CameraCallback(Camera cam);
+		public static event CameraCallback? onPreRender;
+		public static event CameraCallback? onPostRender;
+
+		internal static void NotifyPreRender(Camera camera) => onPreRender?.Invoke(camera);
+		internal static void NotifyPostRender(Camera camera) => onPostRender?.Invoke(camera);
+
 		public static int allCamerasCount => 0;
 		public static Camera[] allCameras => System.Array.Empty<Camera>();
 
@@ -156,6 +163,7 @@ namespace UnityEngine
 		public int pixelHeight => (int)(GetViewport()?.GetVisibleRect().Size.Y ?? 0);
 		public float aspectRatio => pixelHeight > 0 ? (float)pixelWidth / pixelHeight : 1f;
 		public int targetDisplay { get; set; } = 0;
+		public RenderTexture? targetTexture { get; set; }
 
 		private Viewport? GetViewport()
 		{
@@ -236,5 +244,22 @@ namespace UnityEngine
 		{
 			return ScreenPointToRay(new Vector3(pos.x * pixelWidth, pos.y * pixelHeight, pos.z));
 		}
+
+		public void Render()
+		{
+			try
+			{
+				RenderingServer.ForceDraw();
+			}
+			catch
+			{
+				// Headless or no active renderer.
+			}
+		}
+
+		public void RenderWithShader(Shader? shader, string replacementTag) => Render();
+		public void ResetAspect() { }
+		public void ResetProjectionMatrix() { }
+		public void ResetWorldToCameraMatrix() { }
 	}
 }

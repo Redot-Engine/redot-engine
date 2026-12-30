@@ -10,6 +10,7 @@ namespace UnityEngine
 		public Godot.Shader? godot;
 
 		private static readonly Dictionary<string, Shader> _builtin = new();
+		private static readonly Dictionary<int, string> _propertyNames = new();
 
 		public bool isSupported => true;
 
@@ -30,8 +31,14 @@ namespace UnityEngine
 				{
 					hash = hash * 31 + c;
 				}
+				_propertyNames[hash] = name;
 				return hash;
 			}
+		}
+
+		public static string? NameFromID(int nameID)
+		{
+			return _propertyNames.TryGetValue(nameID, out string? name) ? name : null;
 		}
 
 		public static void SetGlobalFloat(string name, float value) { }

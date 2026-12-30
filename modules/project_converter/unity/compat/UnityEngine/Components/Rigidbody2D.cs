@@ -7,7 +7,7 @@ namespace UnityEngine
 	/// and otherwise keeps a lightweight velocity-based simulation state so
 	/// scripts that use Rigidbody2D compile and run without throwing.
 	/// </summary>
-	public class Rigidbody2D : Component
+	public class Rigidbody2D : ComponentBase
 	{
 		private Vector2 _velocity = Vector2.zero;
 		private float _angularVelocity = 0f;

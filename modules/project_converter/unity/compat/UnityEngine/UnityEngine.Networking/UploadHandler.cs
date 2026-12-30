@@ -74,13 +74,14 @@ namespace UnityEngine.Networking
 			return 0.5f;
 		}
 
-		[GeneratedByOldBindingsGenerator]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		internal extern void InternalCreateRaw (byte[] data);
+		protected byte[]? _rawData;
 
-		[GeneratedByOldBindingsGenerator, ThreadAndSerializationSafe]
-		[MethodImpl (MethodImplOptions.InternalCall)]
-		private extern void InternalDestroy ();
+		internal void InternalCreateRaw (byte[] data)
+		{
+			_rawData = data;
+		}
+
+		private void InternalDestroy () { }
 
 		internal virtual void SetContentType (string newContentType)
 		{

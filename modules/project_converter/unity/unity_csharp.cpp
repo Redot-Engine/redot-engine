@@ -315,8 +315,9 @@ bool _has_unity_editor_usage(const String &p_source) {
 		// Look at masked code only (drop comments and strings).
 		const String masked = _mask_non_code(line);
 		if (masked.contains("UnityEditor") || masked.contains("EditorGUILayout") || masked.contains("EditorGUI.") ||
-				masked.contains("AssetDatabase") || masked.contains("SerializedObject") || masked.contains("MenuItem") ||
-				masked.contains("CustomEditor")) {
+				masked.contains("AssetDatabase") || masked.contains("SerializedObject") ||
+				masked.contains("[MenuItem") || (masked.contains("MenuItem(") && masked.contains("[")) ||
+				masked.contains("[CustomEditor") || (masked.contains("CustomEditor(") && masked.contains("["))) {
 			return true;
 		}
 	}
@@ -593,7 +594,7 @@ UnityCSharpConverter::Result UnityCSharpConverter::convert(const String &p_cshar
 	result.class_name = primary.name;
 	result.base_name = _normalize_base_name(primary.base);
 	result.godot_base = _godot_base_for_unity_base(primary.base);
-	result.is_behaviour = result.base_name == "MonoBehaviour" || !result.godot_base.is_empty() && result.godot_base != "Resource";
+	result.is_behaviour = result.base_name == "MonoBehaviour" || (!result.godot_base.is_empty() && result.godot_base != "Resource");
 	result.is_scriptable_object = result.base_name == "ScriptableObject";
 
 	if (_is_editor_base(primary.base)) {

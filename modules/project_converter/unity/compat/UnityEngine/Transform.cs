@@ -5,7 +5,7 @@ using Godot;
 
 namespace UnityEngine
 {
-	public class Transform : Component, IEnumerable<Transform>
+	public class Transform : ComponentBase, IEnumerable<Transform>
 	{
 		private Transform? _parent;
 
@@ -184,7 +184,45 @@ namespace UnityEngine
 			set => rotation = Quaternion.Euler(value);
 		}
 
+		public void SetPositionAndRotation(Vector3 position, Quaternion rotation)
+		{
+			this.position = position;
+			this.rotation = rotation;
+		}
+
+		public void SetLocalPositionAndRotation(Vector3 localPosition, Quaternion localRotation)
+		{
+			this.localPosition = localPosition;
+			this.localRotation = localRotation;
+		}
+
 		public Vector3 lossyScale => Node is Node3D n3d ? (Vector3)n3d.GlobalTransform.Basis.Scale : localScale;
+
+		public Matrix4x4 localToWorldMatrix => Matrix4x4.TRS(position, rotation, lossyScale);
+		public Matrix4x4 worldToLocalMatrix => localToWorldMatrix.inverse;
+
+		public int GetSiblingIndex() => Node.GetIndex();
+		public void SetSiblingIndex(int index)
+		{
+			Node? parent = Node.GetParent();
+			if (parent != null)
+			{
+				int clamped = Math.Clamp(index, 0, Math.Max(0, parent.GetChildCount() - 1));
+				parent.MoveChild(Node, clamped);
+			}
+		}
+		public void SetAsFirstSibling()
+		{
+			Node.GetParent()?.MoveChild(Node, 0);
+		}
+		public void SetAsLastSibling()
+		{
+			Node? parent = Node.GetParent();
+			if (parent != null)
+			{
+				parent.MoveChild(Node, Math.Max(0, parent.GetChildCount() - 1));
+			}
+		}
 
 		// ---- Direction Vectors ----
 		public Vector3 forward
@@ -399,6 +437,10 @@ namespace UnityEngine
 
 		public Vector3 InverseTransformDirection(Vector3 direction) => Quaternion.Inverse(rotation) * direction;
 		public Vector3 InverseTransformDirection(float x, float y, float z) => InverseTransformDirection(new Vector3(x, y, z));
+
+		public Vector3 InverseTransformVector(Vector3 vector) => Quaternion.Inverse(rotation) * vector;
+		public Vector3 InverseTransformVector(float x, float y, float z) => InverseTransformVector(new Vector3(x, y, z));
+		public Vector3 TransformVector(Vector3 vector) => rotation * vector;
 
 		// ---- IEnumerable ----
 		public IEnumerator<Transform> GetEnumerator()

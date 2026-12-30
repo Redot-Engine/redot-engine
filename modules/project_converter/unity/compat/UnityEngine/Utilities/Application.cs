@@ -116,6 +116,16 @@ namespace UnityEngine
 			get => (string)ProjectSettings.GetSetting("application/config/name");
 		}
 
+		public static bool runInBackground { get; set; } = true;
+		public static bool isBatchMode { get; set; } = false;
+		public static bool isFocusedWindow => true;
+		public static event Action? quitting;
+
+		internal static void NotifyQuitting()
+		{
+			quitting?.Invoke();
+		}
+
 		public static string companyName { get; set; } = "";
 		public static string version { get; set; } = "1.0";
 		public static string unityVersion => "2021.3.0f1"; // compat stub
