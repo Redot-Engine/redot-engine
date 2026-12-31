@@ -464,6 +464,9 @@ void EditorNetworkProfiler::_clear_pressed() {
 	peer_history.clear();
 	sync_history.clear();
 	_restart_sync_window();
+	if (!refresh_timer->is_stopped()) {
+		refresh_timer->start();
+	}
 	set_bandwidth(0, 0);
 	refresh_rpc_data();
 	refresh_replication_data();

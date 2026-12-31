@@ -133,12 +133,14 @@ Error SceneMultiplayer::poll() {
 	}
 
 	MultiplayerReplayPeer *replay = Object::cast_to<MultiplayerReplayPeer>(multiplayer_peer.ptr());
-	if (replay && replay->consume_restart()) {
-		_restart_replay();
-	}
-
 	{
 		const Ref<MultiplayerPeer> polled = multiplayer_peer; // Signal handlers may replace it.
+		if (replay && replay->consume_restart()) {
+			_restart_replay();
+			if (multiplayer_peer != polled) {
+				return OK;
+			}
+		}
 		polled->poll();
 	}
 	replay = Object::cast_to<MultiplayerReplayPeer>(multiplayer_peer.ptr());
@@ -966,6 +968,7 @@ PackedByteArray SceneMultiplayer::stop_recording() {
 }
 
 void SceneMultiplayer::_restart_replay() {
+	const Ref<MultiplayerPeer> restarted = multiplayer_peer;
 	// Leave the tree now, so the nodes can be spawned again in this poll.
 	replicator->detach_remote_nodes();
 	LocalVector<int> peers;
@@ -974,6 +977,9 @@ void SceneMultiplayer::_restart_replay() {
 	}
 	for (int P : peers) {
 		_del_peer(P);
+	}
+	if (multiplayer_peer != restarted) {
+		return; // Replaced by a signal handler, which already reset everything.
 	}
 	clear();
 	_update_status();

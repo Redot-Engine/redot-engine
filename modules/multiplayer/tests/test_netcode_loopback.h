@@ -112,6 +112,7 @@ public:
 	};
 	LocalVector<Tapped> *tap = nullptr;
 	LocalVector<Node *> free_on_delta; ///< Freed while sending the next on-change packet.
+	Callable on_delta_sent; ///< Called once with the target peer, after the next on-change packet.
 	int deltas_sent = 0;
 
 	static void link(LoopbackMultiplayerPeer *p_a, LoopbackMultiplayerPeer *p_b) {
@@ -175,6 +176,11 @@ public:
 				continue;
 			}
 			E.value->deliver(id, p_buffer, p_buffer_size, mode, get_transfer_channel());
+		}
+		if (on_delta_sent.is_valid() && p_buffer_size > 0 && p_buffer[0] == (SceneMultiplayer::NETWORK_COMMAND_SYNC | (1 << SceneMultiplayer::CMD_FLAG_0_SHIFT))) {
+			const Callable callback = on_delta_sent;
+			on_delta_sent = Callable();
+			callback.call(target);
 		}
 		return OK;
 	}
@@ -2703,6 +2709,19 @@ class KickingNode3D : public Node3D {
 	GDCLASS(KickingNode3D, Node3D);
 
 protected:
+	bool _set(const StringName &p_name, const Variant &p_value) {
+		if (p_name != StringName("kick")) {
+			return false;
+		}
+		if (config_sync && replace_in_setter) {
+			MultiplayerSynchronizer *sync = config_sync;
+			config_sync = nullptr;
+			sync->set_replication_config(new_config);
+			kicks++;
+		}
+		return true;
+	}
+
 	bool _get(const StringName &p_name, Variant &r_ret) const {
 		if (p_name != StringName("kick")) {
 			return false;
@@ -2735,6 +2754,12 @@ protected:
 		if (mp && toggle_delta) {
 			toggle_delta = false;
 			mp->set_sync_delta_compression(!mp->is_sync_delta_compression_enabled());
+			kicks++;
+		}
+		if (config_sync && !replace_in_setter) {
+			MultiplayerSynchronizer *sync = config_sync;
+			config_sync = nullptr;
+			sync->set_replication_config(new_config);
 			kicks++;
 		}
 		if (restart_node) {
@@ -2775,6 +2800,9 @@ public:
 	mutable bool toggle_delta = false;
 	mutable MultiplayerSynchronizer *hide_sync = nullptr;
 	int hide_peer = 0;
+	mutable MultiplayerSynchronizer *config_sync = nullptr;
+	Ref<SceneReplicationConfig> new_config;
+	bool replace_in_setter = false;
 	mutable Node *restart_node = nullptr;
 	mutable Node *restart_parent = nullptr;
 	LocalVector<Node *> restart_nodes;
@@ -4075,6 +4103,12 @@ struct ReplayHandler : public Object {
 		finished++;
 		mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
 	}
+	Ref<MultiplayerPeer> replacement;
+	int disconnected = 0;
+	void on_disconnected(int p_id) {
+		disconnected++;
+		mp->set_multiplayer_peer(replacement);
+	}
 	bool close = false;
 	void on_connected(int p_id) {
 		if (close) {
@@ -4187,6 +4221,197 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Dropping the last replay reference 
 	CHECK(handler.finished == 1);
 	CHECK(ObjectDB::get_instance(id) == nullptr);
 	CHECK(mp->get_multiplayer_peer().is_null());
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Clearing or replacing the peer while a replay restarts is safe") {
+	for (bool replace : { false, true }) {
+		CAPTURE(replace);
+		Ref<SceneMultiplayer> mp;
+		mp.instantiate();
+		mp->set_root_path(NodePath("/root"));
+		Ref<MultiplayerReplayPeer> replay;
+		replay.instantiate();
+		REQUIRE(replay->load(_one_packet_replay()) == OK);
+		replay->set_paused(true);
+		mp->set_multiplayer_peer(replay);
+		mp->poll();
+		REQUIRE(mp->get_peer_ids().has(1));
+		replay->seek(replay->get_length());
+		mp->poll();
+
+		ReplayHandler handler;
+		handler.mp = mp.ptr();
+		Ref<MultiplayerReplayPeer> other;
+		if (replace) {
+			other.instantiate();
+			REQUIRE(other->load(_one_packet_replay()) == OK);
+			other->set_paused(true);
+			handler.replacement = other;
+		}
+		mp->connect("peer_disconnected", callable_mp(&handler, &ReplayHandler::on_disconnected));
+		replay->seek(0);
+		mp->poll();
+		CHECK(handler.disconnected == 1);
+		CHECK(mp->get_multiplayer_peer() == handler.replacement);
+		mp->poll();
+		if (replace) {
+			CHECK_MESSAGE(mp->get_peer_ids().has(1), "The new peer must connect.");
+		}
+		mp->disconnect("peer_disconnected", callable_mp(&handler, &ReplayHandler::on_disconnected));
+		mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
+	}
+}
+
+struct ConfigSwapper : public Object {
+	LocalVector<Node3D *> nodes; ///< By endpoint.
+	Ref<SceneReplicationConfig> new_config;
+	int swapped = 0; ///< Endpoint whose update was not sent yet when the config changed.
+
+	void replace(int p_target) {
+		swapped = p_target == 1001 ? 2 : 1;
+		for (int i : { 0, swapped }) {
+			_sync_of(nodes[i])->set_replication_config(new_config);
+		}
+	}
+	void change_range(int p_target) {
+		swapped = p_target == 1001 ? 2 : 1;
+		for (int i : { 0, swapped }) {
+			_sync_of(nodes[i])->get_replication_config()->property_set_quantization_range(NodePath(".:position"), Vector2(-512, 512));
+		}
+	}
+};
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Replacing the config while an on-change packet is sent keeps values on their properties") {
+	Ref<SceneReplicationConfig> configs[2];
+	for (int c = 0; c < 2; c++) {
+		configs[c].instantiate();
+		for (int i = 0; i < 2; i++) {
+			const NodePath prop(i == c ? ".:position" : ".:scale");
+			configs[c]->add_property(prop);
+			configs[c]->property_set_replication_mode(prop, SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+		}
+	}
+	const NodePath visible(".:visible"); // Only replicated by the new config.
+	configs[1]->add_property(visible);
+	configs[1]->property_set_replication_mode(visible, SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+	LoopbackWorld world(2);
+	ConfigSwapper swapper;
+	swapper.new_config = configs[1];
+	for (int i = 0; i < 3; i++) {
+		swapper.nodes.push_back(world.add_synced(i, "Thing", configs[0]));
+	}
+	world.poll();
+	swapper.nodes[0]->set_position(Vector3(5, 6, 7));
+	swapper.nodes[0]->set_visible(false);
+	world.endpoints[0].peer->on_delta_sent = callable_mp(&swapper, &ConfigSwapper::replace);
+	for (int i = 0; i < 4; i++) {
+		world.poll(1);
+		REQUIRE(swapper.swapped != 0);
+		CHECK_MESSAGE(swapper.nodes[swapper.swapped]->get_scale().is_equal_approx(Vector3(1, 1, 1)), "The position must not be written to the scale.");
+		// The peer that was served first received the old layout, and switches now.
+		_sync_of(swapper.nodes[3 - swapper.swapped])->set_replication_config(configs[1]);
+		OS::get_singleton()->delay_usec(1000);
+	}
+	for (int i = 1; i < 3; i++) {
+		CHECK(swapper.nodes[i]->get_position() == Vector3(5, 6, 7));
+		CHECK_MESSAGE(!swapper.nodes[i]->is_visible(), "Both peers must receive the properties the new config added.");
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Changing a quantization range while an on-change packet is sent encodes with the new range") {
+	const NodePath pos(".:position");
+	LoopbackWorld world(2);
+	ConfigSwapper swapper;
+	for (int i = 0; i < 3; i++) {
+		Ref<SceneReplicationConfig> cfg;
+		cfg.instantiate();
+		cfg->add_property(pos);
+		cfg->property_set_replication_mode(pos, SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+		cfg->property_set_precision(pos, SceneReplicationConfig::PRECISION_RANGED);
+		cfg->property_set_quantization_range(pos, Vector2(-64, 64));
+		cfg->property_set_quantization_bits(pos, 16);
+		swapper.nodes.push_back(world.add_synced(i, "Thing", cfg));
+	}
+	world.poll();
+	swapper.nodes[0]->set_position(Vector3(10, 20, 30));
+	world.endpoints[0].peer->on_delta_sent = callable_mp(&swapper, &ConfigSwapper::change_range);
+	for (int i = 0; i < 4; i++) {
+		world.poll(1);
+		OS::get_singleton()->delay_usec(1000);
+	}
+	REQUIRE(swapper.swapped != 0);
+	const Vector3 got = swapper.nodes[swapper.swapped]->get_position();
+	CHECK_MESSAGE(got.distance_to(Vector3(10, 20, 30)) < 0.1, vformat("Got %s.", got));
+}
+
+static void _test_replacing_config(SceneReplicationConfig::ReplicationMode p_mode, bool p_in_setter) {
+	LoopbackWorld world(1);
+	KickingNode3D *nodes[2];
+	for (int i = 0; i < 2; i++) {
+		// Only the synchronizer keeps the config alive.
+		Ref<SceneReplicationConfig> cfg;
+		cfg.instantiate();
+		for (const char *prop : { ".:kick", ".:position", ".:scale" }) {
+			cfg->add_property(NodePath(prop));
+			cfg->property_set_replication_mode(NodePath(prop), p_mode);
+		}
+		nodes[i] = _add_kicking(world.endpoints[i].root, "Kicker", cfg);
+	}
+	Ref<SceneReplicationConfig> new_config = _make_config(p_mode);
+	if (!p_in_setter) {
+		world.poll();
+		_sync_of(nodes[1])->set_replication_config(new_config);
+	}
+	KickingNode3D *kicker = nodes[p_in_setter ? 1 : 0];
+	kicker->replace_in_setter = p_in_setter;
+	kicker->new_config = new_config;
+	kicker->config_sync = _sync_of(kicker);
+	nodes[0]->set_position(Vector3(1, 2, 3));
+	ErrorDetector ed;
+	for (int i = 0; i < 8 && kicker->kicks == 0; i++) {
+		world.poll(1);
+		OS::get_singleton()->delay_usec(1000);
+	}
+	REQUIRE(kicker->kicks == 1);
+	if (p_in_setter) {
+		CHECK_MESSAGE(nodes[1]->get_position() == Vector3(1, 2, 3), "The state being applied must be applied completely.");
+		_sync_of(nodes[0])->set_replication_config(new_config);
+	}
+	for (int i = 0; i < 4; i++) {
+		world.poll(1);
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK_FALSE(ed.has_error);
+	CHECK(nodes[1]->get_position() == Vector3(1, 2, 3));
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] A property getter or setter that replaces its own config during sync is safe") {
+	if (!ClassDB::class_exists("KickingNode3D")) {
+		GDREGISTER_CLASS(KickingNode3D);
+	}
+	for (bool in_setter : { false, true }) {
+		CAPTURE(in_setter);
+		_test_replacing_config(SceneReplicationConfig::REPLICATION_MODE_ALWAYS, in_setter);
+		_test_replacing_config(SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE, in_setter);
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] A property getter that frees its own synchronizer during sync is safe") {
+	if (!ClassDB::class_exists("KickingNode3D")) {
+		GDREGISTER_CLASS(KickingNode3D);
+	}
+	LoopbackWorld world(2);
+	Ref<SceneReplicationConfig> cfg = _make_kick_config();
+	KickingNode3D *nodes[3];
+	for (int i = 0; i < 3; i++) {
+		nodes[i] = _add_kicking(world.endpoints[i].root, "Kicker", cfg);
+	}
+	world.poll();
+	nodes[0]->free_node = _sync_of(nodes[0]);
+	ErrorDetector ed;
+	world.poll();
+	CHECK(nodes[0]->kicks == 1);
+	CHECK_FALSE(ed.has_error);
 }
 
 static void _test_restarting_getter(SceneReplicationConfig::ReplicationMode p_mode, bool p_restart_self, bool p_kicker_first) {

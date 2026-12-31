@@ -525,11 +525,13 @@ void MultiplayerSynchronizer::record_lag_history(uint64_t p_usec, double p_windo
 	if (rewound || !node || replication_config.is_null()) {
 		return;
 	}
-	const List<NodePath> &props = replication_config->get_sync_properties();
+	const Ref<SceneReplicationConfig> config = replication_config; // Getters may replace it.
+	const uint64_t run = run_version;
+	const List<NodePath> &props = config->get_sync_properties();
 	if (props.is_empty()) {
 		return;
 	}
-	const uint32_t layout = replication_config->get_layout_version();
+	const uint32_t layout = config->get_layout_version();
 	if (!lag_history.is_empty() && lag_history[0].layout != layout) {
 		lag_history.clear(); // Recorded for other properties.
 	}
@@ -555,7 +557,7 @@ void MultiplayerSynchronizer::record_lag_history(uint64_t p_usec, double p_windo
 	s.time_ms = now_ms;
 	s.layout = layout;
 	Vector<const Variant *> ptrs;
-	if (get_state(props, node, s.values, ptrs) == OK) {
+	if (get_state(props, node, s.values, ptrs) == OK && run_version == run) {
 		_copy_containers(s.values);
 		lag_history.push_back(s);
 	}
@@ -1747,7 +1749,9 @@ Error MultiplayerSynchronizer::_watch_changes(uint64_t p_usec) {
 uint64_t MultiplayerSynchronizer::get_delta_indexes(uint64_t p_cur_usec, uint64_t p_last_usec) {
 	if (last_watch_usec == p_cur_usec) {
 		// We already watched for changes in this frame.
-
+		if (watched_run != run_version || replication_config.is_null() || watched_layout != replication_config->get_layout_version()) {
+			return 0; // The config changed since, watch again in the next pass.
+		}
 	} else if (p_cur_usec < p_last_usec + delta_interval_usec) {
 		// Too soon skip delta synchronization.
 		return 0;
@@ -1760,6 +1764,8 @@ uint64_t MultiplayerSynchronizer::get_delta_indexes(uint64_t p_cur_usec, uint64_
 		}
 		ERR_FAIL_COND_V(err != OK, 0);
 		last_watch_usec = p_cur_usec;
+		watched_run = run_version;
+		watched_layout = replication_config->get_layout_version();
 	}
 
 	uint64_t indexes = 0;

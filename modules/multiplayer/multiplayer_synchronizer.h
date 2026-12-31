@@ -84,6 +84,8 @@ private:
 	HashSet<int> peer_visibility;
 	Vector<Watcher> watchers;
 	uint64_t last_watch_usec = 0;
+	uint64_t watched_run = 0;
+	uint32_t watched_layout = 0;
 	uint64_t run_version = 0; ///< Changes when the watched values are reset or the config is replaced.
 
 	ObjectID root_node_cache;

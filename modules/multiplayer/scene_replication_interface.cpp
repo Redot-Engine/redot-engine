@@ -656,8 +656,8 @@ Error SceneReplicationInterface::on_replication_start(Object *p_obj, Variant p_c
 
 		// Try to apply spawn state (before ready).
 		if (pending_buffer_size > 0) {
-			SceneReplicationConfig *scfg = sync->get_replication_config_ptr();
-			ERR_FAIL_COND_V(!node || !scfg, ERR_UNCONFIGURED);
+			const Ref<SceneReplicationConfig> scfg = sync->get_replication_config_ptr(); // Setters may replace it.
+			ERR_FAIL_COND_V(!node || scfg.is_null(), ERR_UNCONFIGURED);
 			int consumed = 0;
 			const SceneReplicationConfig::PropertySet &sset = scfg->get_spawn_set(sync->get_local_audience());
 			const List<NodePath> &props = sset.props;
@@ -1789,8 +1789,15 @@ const SceneReplicationInterface::EncodedState *SceneReplicationInterface::_get_s
 
 	Vector<Variant> vars;
 	Vector<const Variant *> varp;
-	const SceneReplicationConfig::PropertySet &set = p_sync->get_replication_config_ptr()->get_sync_set(p_audience);
+	const ObjectID oid = p_sync->get_instance_id();
+	const uint64_t run = p_sync->get_run_version();
+	const Ref<SceneReplicationConfig> cfg = p_sync->get_replication_config_ptr();
+	ERR_FAIL_COND_V(cfg.is_null(), nullptr);
+	const SceneReplicationConfig::PropertySet &set = cfg->get_sync_set(p_audience);
 	Error err = MultiplayerSynchronizer::get_state(set.props, p_node, vars, varp);
+	if (!get_id_as<MultiplayerSynchronizer>(oid) || p_sync->get_run_version() != run) {
+		return nullptr; // A getter freed or restarted it, or replaced its config. Try again in the next pass.
+	}
 	ERR_FAIL_COND_V_MSG(err != OK, nullptr, "Unable to retrieve sync state.");
 	const int *precisions = set.reduced ? set.precisions.ptr() : nullptr;
 	const SceneReplicationConfig::QuantizeRange *ranges = set.ranges.ptr();
@@ -1848,7 +1855,7 @@ void SceneReplicationInterface::_prepare_send_state(MultiplayerSynchronizer *p_s
 	for (int i = 0; i < 2; i++) {
 		if (i == 1) {
 			const PeerInfo *owner = r_state.owner ? peers_info.getptr(r_state.owner) : nullptr;
-			if (!owner || !owner->sync_nodes.has(r_state.oid)) {
+			if (!owner || !owner->sync_nodes.has(r_state.oid) || !get_id_as<MultiplayerSynchronizer>(r_state.oid)) {
 				break;
 			}
 		}
@@ -2265,8 +2272,8 @@ Error SceneReplicationInterface::on_sync_receive(int p_from, const uint8_t *p_bu
 			ackable = false;
 			ERR_CONTINUE_MSG(true, "Ignoring sync data from non-authority or for missing node.");
 		}
-		SceneReplicationConfig *cfg = sync->get_replication_config_ptr();
-		if (!cfg) {
+		const Ref<SceneReplicationConfig> cfg = sync->get_replication_config_ptr(); // Setters may replace it.
+		if (cfg.is_null()) {
 			ofs += size;
 			ackable = false;
 			continue;
