@@ -61,7 +61,7 @@ namespace UnityEngine
 			LoadRawTextureData(data);
 		}
 
-		// ---- Statics ----
+		// ---- Static helpers ----
 		public static Texture2D? whiteTexture
 		{
 			get
@@ -371,4 +371,3 @@ namespace UnityEngine
 		}
 	}
 }
-
