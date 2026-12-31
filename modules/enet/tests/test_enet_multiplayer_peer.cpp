@@ -269,7 +269,7 @@ void test_server_rejects_invalid_peer_ids_and_too_few_channels() {
 	CHECK(_raw_connect_and_count(server, port, 0, 0x80000005u) == 0);
 	CHECK(_raw_connect_and_count(server, port, 1, 12345) == 0);
 	CHECK(_raw_connect_and_count(server, port, 2, 12346) == 1);
-	CHECK(_raw_connect_and_count(server, port, 5, 12347) == 1);
+	CHECK(_raw_connect_and_count(server, port, 5, 12347) == 2); // The previous client has not timed out yet.
 	server->close();
 
 	Ref<ENetMultiplayerPeer> open_server;

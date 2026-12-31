@@ -4159,6 +4159,8 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Mesh sessions can't be recorded") {
 	}
 	REQUIRE(world.endpoints[1].mp->start_recording() == OK);
 	LoopbackMultiplayerPeer::link(world.endpoints[1].peer.ptr(), world.endpoints[2].peer.ptr());
+	world.poll();
+	REQUIRE(world.endpoints[2].mp->send_bytes({ 1, 2, 3 }, 1001) == OK);
 	ERR_PRINT_OFF;
 	world.poll();
 	CHECK_FALSE(world.endpoints[1].mp->is_recording());
