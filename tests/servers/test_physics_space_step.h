@@ -220,7 +220,9 @@ TEST_CASE("[SceneTree][PhysicsServer2D] Stepping a single space") {
 		CHECK(counter_a.calls == 1);
 		CHECK(counter_b.calls == 0);
 		CHECK(counter_c.calls == 0);
+		CHECK(ps->body_get_direct_state(a)->get_step() == doctest::Approx(0.05));
 		ps->flush_queries();
+		CHECK_MESSAGE(ps->body_get_direct_state(a)->get_step() == doctest::Approx(0.05), "The step of deferred callbacks is only reported to them.");
 		CHECK(counter_b.calls == 1);
 		CHECK_MESSAGE(counter_c.calls == 1, "Bodies made static after the step keep their pending callback.");
 		CHECK(counter_a.step == doctest::Approx(0.05));
@@ -420,7 +422,9 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		CHECK(counter_a.calls == 1);
 		CHECK(counter_b.calls == 0);
 		CHECK(counter_c.calls == 0);
+		CHECK(ps->body_get_direct_state(a)->get_step() == doctest::Approx(0.05));
 		ps->flush_queries();
+		CHECK_MESSAGE(ps->body_get_direct_state(a)->get_step() == doctest::Approx(0.05), "The step of deferred callbacks is only reported to them.");
 		CHECK(counter_b.calls == 1);
 		CHECK_MESSAGE(counter_c.calls == 1, "Bodies made static after the step keep their pending callback.");
 		CHECK(counter_a.step == doctest::Approx(0.05));

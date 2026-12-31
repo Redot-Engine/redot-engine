@@ -84,6 +84,7 @@ private:
 	HashSet<int> peer_visibility;
 	Vector<Watcher> watchers;
 	uint64_t last_watch_usec = 0;
+	uint64_t run_version = 0; ///< Changes when the watched values are reset or the config is replaced.
 
 	ObjectID root_node_cache;
 	uint64_t last_sync_usec = 0;
@@ -313,6 +314,7 @@ public:
 
 	List<Variant> get_delta_state(uint64_t p_cur_usec, uint64_t p_last_usec, uint64_t &r_indexes);
 	uint64_t get_delta_indexes(uint64_t p_cur_usec, uint64_t p_last_usec);
+	uint64_t get_run_version() const { return run_version; }
 	const Variant &get_watch_value(int p_index) const { return watchers[p_index].value; }
 	List<NodePath> get_delta_properties(uint64_t p_indexes);
 	SceneReplicationConfig *get_replication_config_ptr() const;

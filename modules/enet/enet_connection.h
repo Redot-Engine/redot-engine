@@ -94,6 +94,8 @@ private:
 	static bool _is_same_address(const ENetAddress &p_a, const ENetAddress &p_b);
 	void _drop_stale_peers(const ENetPeer *p_new_peer);
 	bool replace_stale_peers = false;
+	int max_active_peers = 0;
+	static thread_local const ENetConnection *servicing; ///< For the intercept callback, which only gets the host.
 	Error _create(ENetAddress *p_address, int p_max_peers, int p_max_channels, int p_in_bandwidth, int p_out_bandwidth);
 	Array _service(int p_timeout = 0);
 	Array _check_events();
@@ -129,8 +131,9 @@ public:
 	EventType service(int p_timeout, Event &r_event);
 	int check_events(EventType &r_type, Event &r_event);
 	void flush();
-	// Resets a live peer when its address sends a new connection request, for servers.
-	void set_replace_stale_peers(bool p_enabled);
+	// Replaces a live peer when its address completes a new connection, for servers.
+	// Peers above p_max_active_peers are only accepted as such replacements.
+	void set_replace_stale_peers(bool p_enabled, int p_max_active_peers);
 	uint32_t get_received_datagram_count() const { return host ? host->totalReceivedPackets : 0; }
 	void bandwidth_limit(int p_in_bandwidth = 0, int p_out_bandwidth = 0);
 	void channel_limit(int p_max_channels);

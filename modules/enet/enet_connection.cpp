@@ -193,7 +193,9 @@ ENetConnection::EventType ENetConnection::service(int p_timeout, Event &r_event)
 	}
 
 	ENetEvent event;
+	servicing = this;
 	int ret = enet_host_service(host, &event, p_timeout);
+	servicing = nullptr;
 
 	if (ret < 0) {
 		return EVENT_ERROR;
@@ -324,9 +326,12 @@ Error ENetConnection::dtls_client_setup(const String &p_hostname, const Ref<TLSO
 // was reused. The request alone proves nothing, since its source can be spoofed, so the old peer is
 // only dropped once the new connection completes the handshake. Until then the new connection gets a
 // different session ID, so the old peer's traffic is not mistaken for its own.
-void ENetConnection::set_replace_stale_peers(bool p_enabled) {
+thread_local const ENetConnection *ENetConnection::servicing = nullptr;
+
+void ENetConnection::set_replace_stale_peers(bool p_enabled, int p_max_active_peers) {
 	ERR_FAIL_NULL_MSG(host, "The ENetConnection instance isn't currently active.");
 	replace_stale_peers = p_enabled;
+	max_active_peers = p_max_active_peers;
 	host->intercept = p_enabled ? &ENetConnection::_intercept : nullptr;
 }
 
@@ -375,11 +380,13 @@ int ENetConnection::_intercept(ENetHost *p_host, ENetEvent *p_event) {
 	}
 	const ENetPeer *stale = nullptr;
 	ENetPeer *slot = nullptr;
+	int active = 0;
 	for (ENetPeer *peer = p_host->peers; peer < &p_host->peers[p_host->peerCount]; ++peer) {
 		if (peer->state == ENET_PEER_STATE_DISCONNECTED) {
 			slot = slot ? slot : peer; // ENet uses the first free one.
 			continue;
 		}
+		active++;
 		if (!_is_same_address(peer->address, p_host->receivedAddress)) {
 			continue;
 		}
@@ -389,6 +396,9 @@ int ENetConnection::_intercept(ENetHost *p_host, ENetEvent *p_event) {
 		if (peer->state == ENET_PEER_STATE_CONNECTED || peer->state == ENET_PEER_STATE_DISCONNECT_LATER) {
 			stale = peer;
 		}
+	}
+	if (!stale && servicing && active >= servicing->max_active_peers) {
+		return 1; // Full, the remaining slots are for replacements. Ignored, as ENet does without a free slot.
 	}
 	if (stale && slot) {
 		// ENet never picks the slot's previous session ID for the new connection.

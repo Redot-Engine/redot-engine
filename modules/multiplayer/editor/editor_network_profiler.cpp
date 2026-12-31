@@ -175,7 +175,7 @@ void EditorNetworkProfiler::_refresh() {
 
 void EditorNetworkProfiler::_restart_sync_window() {
 	sync_window.clear();
-	last_sync_history_msec = 0;
+	last_sync_history_msec = OS::get_singleton()->get_ticks_msec();
 }
 
 void EditorNetworkProfiler::_record_sync_history() {

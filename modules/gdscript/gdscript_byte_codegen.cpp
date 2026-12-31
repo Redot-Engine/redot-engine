@@ -202,12 +202,16 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 		}
 	}
 
-	if (constant_map.size()) {
-		function->_constant_count = constant_map.size();
-		function->constants.resize(constant_map.size());
+	const int constant_count = constant_map.size() + unique_constants.size();
+	if (constant_count) {
+		function->_constant_count = constant_count;
+		function->constants.resize(constant_count);
 		function->_constants_ptr = function->constants.ptrw();
 		for (const KeyValue<Variant, int> &K : constant_map) {
 			function->constants.write[K.value] = K.key;
+		}
+		for (const Pair<int, Variant> &E : unique_constants) {
+			function->constants.write[E.first] = E.second;
 		}
 	} else {
 		function->_constants_ptr = nullptr;
@@ -944,7 +948,7 @@ void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const S
 				append_opcode(GDScriptFunction::OPCODE_CONVERT_CONTAINER);
 				append(raw);
 				append(converted);
-				append(Address(Address::CONSTANT, get_constant_pos(empty)));
+				append(Address(Address::CONSTANT, add_unique_constant(empty)));
 				if (p_source.mode != Address::CONSTANT) {
 					// Store it, so changes made through this read are not lost.
 					write_set_named(p_source, p_name, converted);

@@ -55,6 +55,7 @@ private:
 	};
 
 	static constexpr int MAX_SERVICE_PASSES = 16;
+	static constexpr int RECONNECT_SLOTS = 8;
 	static constexpr uint32_t ENET_RECEIVE_BATCH = 256; // Datagrams read per enet_host_service() call.
 
 	enum {

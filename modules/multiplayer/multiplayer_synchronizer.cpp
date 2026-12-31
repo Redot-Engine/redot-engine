@@ -319,6 +319,7 @@ void MultiplayerSynchronizer::reset() {
 	last_watch_usec = 0;
 	sync_started = false;
 	watchers.clear();
+	run_version++;
 	relevant_peers.clear();
 	fast_relevant_peers.clear();
 	set_fast_relevancy_synced(false);
@@ -1662,6 +1663,7 @@ void MultiplayerSynchronizer::set_replication_config(Ref<SceneReplicationConfig>
 	reset_interpolation();
 	clear_lag_history();
 	replication_config = p_config;
+	run_version++;
 }
 
 Ref<SceneReplicationConfig> MultiplayerSynchronizer::get_replication_config() {
@@ -1705,7 +1707,10 @@ void MultiplayerSynchronizer::set_multiplayer_authority(int p_peer_id, bool p_re
 
 Error MultiplayerSynchronizer::_watch_changes(uint64_t p_usec) {
 	ERR_FAIL_COND_V(replication_config.is_null(), FAILED);
-	const List<NodePath> &props = replication_config->get_watch_properties();
+	const Ref<SceneReplicationConfig> config = replication_config;
+	const List<NodePath> &props = config->get_watch_properties();
+	const uint32_t layout = config->get_layout_version();
+	const uint64_t run = run_version;
 	if (props.size() != watchers.size()) {
 		watchers.resize(props.size());
 	}
@@ -1722,6 +1727,9 @@ Error MultiplayerSynchronizer::_watch_changes(uint64_t p_usec) {
 		const Object *obj = _get_prop_target(node, prop);
 		ERR_CONTINUE_MSG(!obj, vformat("Node not found for property '%s'.", prop));
 		Variant v = obj->get_indexed(prop.get_subnames(), &valid);
+		if (run_version != run || config->get_layout_version() != layout) {
+			return ERR_BUSY; // The getter restarted this synchronizer or changed its config.
+		}
 		ERR_CONTINUE_MSG(!valid, vformat("Property '%s' not found.", prop));
 		Watcher &w = ptr[idx];
 		if (w.prop != prop) {
@@ -1747,6 +1755,9 @@ uint64_t MultiplayerSynchronizer::get_delta_indexes(uint64_t p_cur_usec, uint64_
 	} else {
 		// Watch for changes.
 		Error err = _watch_changes(p_cur_usec);
+		if (err == ERR_BUSY) {
+			return 0; // Try again in the next pass.
+		}
 		ERR_FAIL_COND_V(err != OK, 0);
 		last_watch_usec = p_cur_usec;
 	}

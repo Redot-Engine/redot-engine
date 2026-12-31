@@ -152,6 +152,15 @@ private:
 		StateHistory *history = nullptr;
 	};
 
+	/// Changed properties of a synchronizer, valid until it restarts or its config changes.
+	struct PendingDelta {
+		ObjectID oid;
+		uint64_t indexes = 0;
+		uint64_t run = 0;
+		uint32_t layout = 0;
+		uint32_t slot = UINT32_MAX;
+	};
+
 	/// Replication state.
 	/// @{
 	HashMap<int, PeerInfo> peers_info;
@@ -255,8 +264,9 @@ private:
 	bool sync_delta_compression = true;
 	uint32_t sync_slot_count = 0;
 	uint64_t topology_version = 0;
+	uint64_t verified_version = 0; ///< Topology version when the network IDs to send were verified.
 	uint64_t hidden_version = 0; ///< Incremented when a synchronizer is hidden from a peer.
-	LocalVector<Pair<ObjectID, uint64_t>> delta_indexes;
+	LocalVector<PendingDelta> pending_deltas;
 	bool sending_syncs = false;
 	int8_t pending_delta_compression = -1;
 	LocalVector<uint32_t> free_sync_slots;
@@ -289,6 +299,7 @@ private:
 	const EncodedState *_get_sync_state(MultiplayerSynchronizer *p_sync, Node *p_node, SceneReplicationConfig::Audience p_audience);
 	static SceneReplicationConfig::Audience _send_audience(MultiplayerSynchronizer *p_sync, SceneReplicationConfig *p_config, int p_peer);
 	const EncodedState *_get_delta_state(MultiplayerSynchronizer *p_sync, uint64_t p_indexes);
+	static bool _is_delta_current(const PendingDelta &p_delta, const PeerInfo &p_info, MultiplayerSynchronizer *p_sync);
 	void _send_delta(int p_peer, const LocalVector<ObjectID> &p_synchronizers, uint64_t p_usec);
 	static int _encode_varint(uint32_t p_value, uint8_t *p_buffer);
 	static int _decode_varint(const uint8_t *p_buffer, int p_len, uint32_t &r_value);

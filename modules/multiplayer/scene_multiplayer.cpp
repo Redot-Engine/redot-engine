@@ -137,7 +137,11 @@ Error SceneMultiplayer::poll() {
 		_restart_replay();
 	}
 
-	multiplayer_peer->poll();
+	{
+		const Ref<MultiplayerPeer> polled = multiplayer_peer; // Signal handlers may replace it.
+		polled->poll();
+	}
+	replay = Object::cast_to<MultiplayerReplayPeer>(multiplayer_peer.ptr());
 	auto apply_replay_seek = [&]() {
 		const double shift = replay ? replay->consume_seek_shift() : 0;
 		if (shift != 0) {

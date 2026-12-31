@@ -257,5 +257,5 @@ PhysicsDirectSpaceState3D *GodotPhysicsDirectBodyState3D::get_space_state() {
 }
 
 real_t GodotPhysicsDirectBodyState3D::get_step() const {
-	return body->get_space()->get_last_step();
+	return body->get_space()->get_reported_step();
 }

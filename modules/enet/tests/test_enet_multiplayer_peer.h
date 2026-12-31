@@ -93,6 +93,12 @@ TEST_CASE("[Network][ENet][SceneTree] A client reusing a stale peer's port never
 	test_a_client_reusing_a_stale_peer_s_port_never_receives_its_traffic();
 }
 
+void test_a_full_server_accepts_only_reconnecting_clients();
+
+TEST_CASE("[Network][ENet][SceneTree] A full server accepts only reconnecting clients") {
+	test_a_full_server_accepts_only_reconnecting_clients();
+}
+
 void test_a_connect_that_enet_rejects_does_not_drop_the_live_peer_at_its_address();
 
 TEST_CASE("[Network][ENet][SceneTree] A CONNECT that ENet rejects does not drop the live peer at its address") {

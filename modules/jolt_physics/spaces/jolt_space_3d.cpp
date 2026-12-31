@@ -225,6 +225,7 @@ void JoltSpace3D::step(float p_step) {
 }
 
 void JoltSpace3D::call_queries() {
+	calling_queries = true;
 	while (body_call_queries_list.first()) {
 		JoltBody3D *body = body_call_queries_list.first()->self();
 		body_call_queries_list.remove(body_call_queries_list.first());
@@ -236,6 +237,7 @@ void JoltSpace3D::call_queries() {
 		area_call_queries_list.remove(area_call_queries_list.first());
 		body->call_queries();
 	}
+	calling_queries = false;
 }
 
 double JoltSpace3D::get_param(PhysicsServer3D::SpaceParameter p_param) const {

@@ -1164,6 +1164,7 @@ void GodotSpace3D::soft_body_remove_from_active_list(SelfList<GodotSoftBody3D> *
 }
 
 void GodotSpace3D::call_queries() {
+	calling_queries = true;
 	while (state_query_list.first()) {
 		GodotBody3D *b = state_query_list.first()->self();
 		state_query_list.remove(state_query_list.first());
@@ -1175,6 +1176,7 @@ void GodotSpace3D::call_queries() {
 		monitor_query_list.remove(monitor_query_list.first());
 		a->call_queries();
 	}
+	calling_queries = false;
 }
 
 void GodotSpace3D::setup() {

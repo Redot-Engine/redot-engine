@@ -73,12 +73,14 @@ Error ENetMultiplayerPeer::create_server(int p_port, int p_max_clients, int p_ma
 	set_refuse_new_connections(false);
 	Ref<ENetConnection> host;
 	host.instantiate();
-	Error err = host->create_host_bound(bind_ip, p_port, p_max_clients, p_max_channels > 0 ? p_max_channels + SYSCH_MAX : 0, p_in_bandwidth, p_out_bandwidth);
+	// A few more slots than clients, so they can reconnect while the server is full.
+	const int max_peers = p_max_clients < 1 || p_max_clients > 4095 ? p_max_clients : MIN(p_max_clients + RECONNECT_SLOTS, 4095);
+	Error err = host->create_host_bound(bind_ip, p_port, max_peers, p_max_channels > 0 ? p_max_channels + SYSCH_MAX : 0, p_in_bandwidth, p_out_bandwidth);
 	if (err != OK) {
 		return err;
 	}
 
-	host->set_replace_stale_peers(true);
+	host->set_replace_stale_peers(true, p_max_clients);
 	active_mode = MODE_SERVER;
 	unique_id = 1;
 	connection_status = CONNECTION_CONNECTED;

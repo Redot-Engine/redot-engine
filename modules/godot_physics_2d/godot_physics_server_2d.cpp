@@ -1378,7 +1378,7 @@ void GodotPhysicsServer2D::space_step(RID p_space, real_t p_delta, const TypedAr
 		body->cancel_state_query();
 	}
 
-	const real_t regular_step = space->get_last_step();
+	const real_t regular_step = space->get_callback_step();
 	_update_shapes();
 	stepper->step(space, p_delta);
 
@@ -1398,7 +1398,7 @@ void GodotPhysicsServer2D::space_step(RID p_space, real_t p_delta, const TypedAr
 	space->call_queries();
 	flushing_queries = false;
 	if (!pending_queries.is_empty()) {
-		space->set_last_step(regular_step);
+		space->set_callback_step(regular_step);
 	}
 
 	for (const RID &rid : pending_queries) {

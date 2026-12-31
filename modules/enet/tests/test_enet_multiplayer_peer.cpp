@@ -485,6 +485,58 @@ void test_a_client_reusing_a_stale_peer_s_port_never_receives_its_traffic() {
 	CHECK(delivered > 12 * 30);
 }
 
+void test_a_full_server_accepts_only_reconnecting_clients() {
+	Ref<ENetMultiplayerPeer> server;
+	server.instantiate();
+	server->set_bind_ip(IPAddress("127.0.0.1"));
+	int port = 0;
+	for (int i = 0; i < 20 && port == 0; i++) {
+		const int candidate = 30000 + (int)(OS::get_singleton()->get_ticks_usec() % 20000) + i;
+		if (server->create_server(candidate, 1) == OK) {
+			port = candidate;
+		}
+	}
+	REQUIRE(port != 0);
+	Ref<ENetMultiplayerPeer> old_client;
+	old_client.instantiate();
+	int local_port = 0;
+	for (int i = 0; i < 20 && local_port == 0; i++) {
+		const int candidate = 20000 + (int)(OS::get_singleton()->get_ticks_usec() % 9000) + i;
+		if (old_client->create_client("127.0.0.1", port, 0, 0, 0, candidate) == OK) {
+			local_port = candidate;
+		}
+	}
+	REQUIRE(local_port != 0);
+	REQUIRE(_wait_connected(server, old_client));
+	const int old_id = old_client->get_unique_id();
+
+	Ref<ENetMultiplayerPeer> other;
+	other.instantiate();
+	REQUIRE(other->create_client("127.0.0.1", port) == OK);
+	for (int i = 0; i < 700; i++) {
+		server->poll();
+		old_client->poll();
+		other->poll();
+		MessageQueue::get_singleton()->flush();
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK_MESSAGE(other->get_connection_status() == MultiplayerPeer::CONNECTION_CONNECTING, "New clients must not exceed the limit.");
+	CHECK(_has_peer(server, old_id));
+	other->close();
+
+	old_client->get_peer(1)->reset();
+	old_client->close();
+	Ref<ENetMultiplayerPeer> new_client;
+	new_client.instantiate();
+	REQUIRE(new_client->create_client("127.0.0.1", port, 0, 0, 0, local_port) == OK);
+	const uint64_t start = OS::get_singleton()->get_ticks_msec();
+	CHECK(_wait_connected(server, new_client));
+	CHECK_MESSAGE(OS::get_singleton()->get_ticks_msec() - start < 3000, "Reconnecting must not wait for the old connection to time out, which takes at least 5 seconds.");
+	CHECK_FALSE(_has_peer(server, old_id));
+	new_client->close();
+	server->close();
+}
+
 void test_a_connect_that_enet_rejects_does_not_drop_the_live_peer_at_its_address() {
 	ENetTestWorld w;
 	REQUIRE(w.start(1));

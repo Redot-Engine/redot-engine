@@ -111,6 +111,8 @@ public:
 		Vector<uint8_t> data;
 	};
 	LocalVector<Tapped> *tap = nullptr;
+	LocalVector<Node *> free_on_delta; ///< Freed while sending the next on-change packet.
+	int deltas_sent = 0;
 
 	static void link(LoopbackMultiplayerPeer *p_a, LoopbackMultiplayerPeer *p_b) {
 		p_a->links[p_b->id] = p_b;
@@ -152,6 +154,13 @@ public:
 		memcpy(last_sent.ptrw(), p_buffer, p_buffer_size);
 		if (p_buffer_size > 0 && (p_buffer[0] & SceneMultiplayer::CMD_MASK) == capture_command) {
 			captured = last_sent;
+		}
+		if (p_buffer_size > 0 && p_buffer[0] == (SceneMultiplayer::NETWORK_COMMAND_SYNC | (1 << SceneMultiplayer::CMD_FLAG_0_SHIFT))) {
+			deltas_sent++;
+			for (Node *n : free_on_delta) {
+				memdelete(n);
+			}
+			free_on_delta.clear();
 		}
 		for (KeyValue<int, LoopbackMultiplayerPeer *> &E : links) {
 			if (target > 0 && E.key != target) {
@@ -2728,6 +2737,14 @@ protected:
 			mp->set_sync_delta_compression(!mp->is_sync_delta_compression_enabled());
 			kicks++;
 		}
+		if (restart_node) {
+			Node *n = restart_node;
+			restart_node = nullptr;
+			Node *parent = n->get_parent();
+			parent->remove_child(n);
+			parent->add_child(n);
+			kicks++;
+		}
 		if (restart_parent) {
 			// Each node's synchronizer stops, a new one takes its slot, and it restarts on a new slot.
 			Node *parent = restart_parent;
@@ -2758,6 +2775,7 @@ public:
 	mutable bool toggle_delta = false;
 	mutable MultiplayerSynchronizer *hide_sync = nullptr;
 	int hide_peer = 0;
+	mutable Node *restart_node = nullptr;
 	mutable Node *restart_parent = nullptr;
 	LocalVector<Node *> restart_nodes;
 	Ref<SceneReplicationConfig> restart_config;
@@ -4051,6 +4069,12 @@ TEST_CASE("[Multiplayer][Netcode] Replays with overflowing timestamps are reject
 
 struct ReplayHandler : public Object {
 	MultiplayerReplayPeer *replay = nullptr;
+	SceneMultiplayer *mp = nullptr;
+	int finished = 0;
+	void on_finished() {
+		finished++;
+		mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
+	}
 	bool close = false;
 	void on_connected(int p_id) {
 		if (close) {
@@ -4141,6 +4165,145 @@ TEST_CASE("[Multiplayer][Netcode][SceneTree] Seeking a paused replay forward upd
 	memdelete(replay_root);
 	SceneTree::get_singleton()->set_multiplayer(Ref<MultiplayerAPI>(), path);
 	mp->set_multiplayer_peer(Ref<MultiplayerPeer>());
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Dropping the last replay reference when it finishes is safe") {
+	Ref<SceneMultiplayer> mp;
+	mp.instantiate();
+	mp->set_root_path(NodePath("/root"));
+	Ref<MultiplayerReplayPeer> replay;
+	replay.instantiate();
+	REQUIRE(replay->load(_one_packet_replay()) == OK);
+	const ObjectID id = replay->get_instance_id();
+	ReplayHandler handler;
+	handler.mp = mp.ptr();
+	replay->connect("finished", callable_mp(&handler, &ReplayHandler::on_finished));
+	mp->set_multiplayer_peer(replay);
+	replay.unref();
+	for (int i = 0; i < 20 && handler.finished == 0; i++) {
+		mp->poll();
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK(handler.finished == 1);
+	CHECK(ObjectDB::get_instance(id) == nullptr);
+	CHECK(mp->get_multiplayer_peer().is_null());
+}
+
+static void _test_restarting_getter(SceneReplicationConfig::ReplicationMode p_mode, bool p_restart_self, bool p_kicker_first) {
+	LoopbackWorld world(3);
+	Ref<SceneReplicationConfig> cfg = _make_kick_config();
+	for (const char *prop : { ".:position", ".:kick" }) {
+		cfg->property_set_replication_mode(NodePath(prop), p_mode);
+	}
+	KickingNode3D *victims[4];
+	KickingNode3D *kickers[4];
+	for (int i = 0; i < 4; i++) {
+		if (p_kicker_first) {
+			kickers[i] = _add_kicking(world.endpoints[i].root, "Kicker", cfg);
+		}
+		victims[i] = _add_kicking(world.endpoints[i].root, "Victim", cfg);
+		if (!p_kicker_first) {
+			kickers[i] = _add_kicking(world.endpoints[i].root, "Kicker", cfg);
+		}
+	}
+	victims[0]->set_position(Vector3(1, 0, 0));
+	world.poll();
+	REQUIRE(victims[1]->get_position() == Vector3(1, 0, 0));
+
+	victims[0]->set_position(Vector3(2, 0, 0));
+	kickers[0]->set_position(Vector3(3, 0, 0));
+	kickers[0]->restart_node = p_restart_self ? kickers[0] : victims[0];
+	ErrorDetector ed;
+	for (int i = 0; i < 4; i++) {
+		world.poll();
+		OS::get_singleton()->delay_usec(1000);
+	}
+	CHECK_FALSE(ed.has_error);
+	CHECK(kickers[0]->kicks == 1);
+	for (int i = 1; i < 4; i++) {
+		CHECK(victims[i]->get_position() == Vector3(2, 0, 0));
+		CHECK(kickers[i]->get_position() == Vector3(3, 0, 0));
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] A property getter that restarts a synchronizer during sync is safe") {
+	if (!ClassDB::class_exists("KickingNode3D")) {
+		GDREGISTER_CLASS(KickingNode3D);
+	}
+	for (bool restart_self : { false, true }) {
+		for (bool kicker_first : { false, true }) {
+			CAPTURE(restart_self);
+			CAPTURE(kicker_first);
+			_test_restarting_getter(SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE, restart_self, kicker_first);
+			_test_restarting_getter(SceneReplicationConfig::REPLICATION_MODE_ALWAYS, restart_self, kicker_first);
+		}
+	}
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Synchronizers freed while an on-change packet is sent are skipped") {
+	LoopbackWorld world(1);
+	Ref<SceneReplicationConfig> cfg = _make_config(SceneReplicationConfig::REPLICATION_MODE_ON_CHANGE);
+	LocalVector<Node *> nodes;
+	for (int i = 0; i < 8; i++) {
+		nodes.push_back(world.add_synced(0, vformat("Node%d", i), cfg));
+		world.add_synced(1, vformat("Node%d", i), cfg);
+	}
+	world.poll();
+	LoopbackMultiplayerPeer *peer = world.endpoints[0].peer.ptr();
+	world.endpoints[0].mp->set_max_delta_packet_size(128);
+	for (Node *n : nodes) {
+		Object::cast_to<Node3D>(n)->set_position(Vector3(1, 2, 3));
+	}
+	peer->deltas_sent = 0;
+	peer->free_on_delta = nodes;
+	world.poll();
+	CHECK(peer->free_on_delta.is_empty());
+	CHECK_MESSAGE(peer->deltas_sent == 1, "Nothing is left to send once every node is freed.");
+}
+
+static Node *_test_spawn_relevant_metadata(const Variant &p_data) {
+	Node3D *node = memnew(Node3D);
+	Ref<SceneReplicationConfig> cfg;
+	cfg.instantiate();
+	const NodePath prop(".:metadata/value");
+	cfg->add_property(prop);
+	cfg->property_set_spawn(prop, true);
+	cfg->property_set_replication_mode(prop, SceneReplicationConfig::REPLICATION_MODE_NEVER);
+	MultiplayerSynchronizer *sync = memnew(MultiplayerSynchronizer);
+	sync->set_name("Sync");
+	sync->set_replication_config(cfg);
+	sync->set_relevancy_radius(10);
+	node->add_child(sync);
+	return node;
+}
+
+TEST_CASE("[Multiplayer][Netcode][SceneTree] Relevancy retries spawns whose packet could not be built") {
+	LoopbackWorld world(1);
+	world.poll();
+	LocalVector<MultiplayerSpawner *> spawners;
+	_make_spawners(world, callable_mp_static(&_test_spawn_relevant_metadata), spawners);
+	Node *remote = spawners[1]->get_parent();
+	Node3D *viewer = memnew(Node3D);
+	world.endpoints[0].root->add_child(viewer);
+	viewer->set_position(Vector3(100, 0, 0));
+	world.endpoints[0].mp->set_peer_view_node(world.endpoints[1].peer->id, viewer);
+	world.poll();
+	Node *spawned = spawners[0]->spawn(0);
+	REQUIRE(spawned);
+	MultiplayerSynchronizer *sync = _sync_of(spawned);
+	auto update = [&]() {
+		sync->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+		world.poll();
+	};
+	update();
+	viewer->set_position(Vector3(5, 0, 0));
+	ERR_PRINT_OFF;
+	update(); // The property doesn't exist yet.
+	ERR_PRINT_ON;
+	REQUIRE(remote->get_child_count() == 1);
+	spawned->set_meta("value", 7);
+	update();
+	CHECK_MESSAGE(remote->get_child_count() == 2, "The spawn must be sent once its state can be encoded, although nothing moved.");
 }
 
 TEST_CASE("[Multiplayer][Netcode][SceneTree] Mesh sessions can't be recorded") {
