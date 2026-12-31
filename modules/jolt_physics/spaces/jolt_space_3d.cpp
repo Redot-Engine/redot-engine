@@ -192,6 +192,7 @@ JoltSpace3D::~JoltSpace3D() {
 void JoltSpace3D::step(float p_step) {
 	stepping = true;
 	last_step = p_step;
+	callback_step = p_step;
 
 	_pre_step(p_step);
 

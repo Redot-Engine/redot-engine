@@ -45,6 +45,12 @@
 #include "servers/physics_3d/physics_server_3d_dummy.h"
 #endif
 
+#include "modules/modules_enabled.gen.h" // For Jolt.
+
+#if defined(MODULE_JOLT_PHYSICS_ENABLED) && !defined(PHYSICS_3D_DISABLED)
+#include "modules/jolt_physics/jolt_physics_server_3d.h"
+#endif
+
 namespace TestPhysicsSpaceStep {
 
 class StateCounter : public Object {
@@ -434,6 +440,33 @@ TEST_CASE("[SceneTree][PhysicsServer3D] Stepping a single space") {
 		CHECK(ps->body_get_direct_state(a)->get_step() == doctest::Approx(0.02));
 		ps->free(a);
 	}
+
+#ifdef MODULE_JOLT_PHYSICS_ENABLED
+	JoltPhysicsServer3D *jolt = JoltPhysicsServer3D::get_singleton();
+	if (jolt) {
+		SUBCASE("Jolt joint forces use the latest step while regular callbacks are pending") {
+			const RID a = make_body(Vector3(0, 0, 0), Vector3());
+			ps->body_set_param(a, PhysicsServer3D::BODY_PARAM_GRAVITY_SCALE, 1.0);
+			const RID b = make_body(Vector3(0, 100, 0), Vector3(0, 10, 0));
+			ps->body_set_state_sync_callback(b, callable_mp(&counter_b, &StateCounter::on_state));
+			const RID joint = ps->joint_create();
+			ps->joint_make_pin(joint, a, Vector3(), RID(), Vector3());
+			TypedArray<RID> only_a;
+			only_a.push_back(a);
+
+			ps->step(0.1);
+			const float weight = jolt->pin_joint_get_applied_force(joint);
+			CHECK(weight > 1.0);
+			ps->space_step(space, 0.05, only_a);
+			CHECK(jolt->pin_joint_get_applied_force(joint) == doctest::Approx(weight).epsilon(0.05));
+			ps->flush_queries();
+			CHECK(counter_b.step == doctest::Approx(0.1));
+			ps->free(joint);
+			ps->free(a);
+			ps->free(b);
+		}
+	}
+#endif // MODULE_JOLT_PHYSICS_ENABLED
 
 	ps->free(shape);
 	ps->free(space);

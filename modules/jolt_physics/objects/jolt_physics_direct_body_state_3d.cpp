@@ -246,7 +246,7 @@ Vector3 JoltPhysicsDirectBodyState3D::get_contact_collider_velocity_at_position(
 }
 
 real_t JoltPhysicsDirectBodyState3D::get_step() const {
-	return (real_t)body->get_space()->get_last_step();
+	return (real_t)body->get_space()->get_callback_step();
 }
 
 void JoltPhysicsDirectBodyState3D::integrate_forces() {

@@ -85,6 +85,7 @@ class JoltSpace3D {
 	JoltArea3D *default_area = nullptr;
 
 	float last_step = 0.0f;
+	float callback_step = 0.0f;
 
 	bool active = false;
 	bool stepping = false;
@@ -138,7 +139,10 @@ public:
 	void set_default_area(JoltArea3D *p_area);
 
 	float get_last_step() const { return last_step; }
-	void set_last_step(float p_step) { last_step = p_step; }
+
+	// The step reported to state callbacks, which can be older than the last one when they were deferred.
+	float get_callback_step() const { return callback_step; }
+	void set_callback_step(float p_step) { callback_step = p_step; }
 
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::BodyCreationSettings &p_settings, bool p_sleeping = false);
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::SoftBodyCreationSettings &p_settings, bool p_sleeping = false);
