@@ -85,9 +85,11 @@ class JoltSpace3D {
 	JoltArea3D *default_area = nullptr;
 
 	float last_step = 0.0f;
+	float callback_step = 0.0f;
 
 	bool active = false;
 	bool stepping = false;
+	bool calling_queries = false;
 
 	void _pre_step(float p_step);
 	void _post_step(float p_step);
@@ -138,6 +140,11 @@ public:
 	void set_default_area(JoltArea3D *p_area);
 
 	float get_last_step() const { return last_step; }
+
+	float get_callback_step() const { return callback_step; }
+	void set_callback_step(float p_step) { callback_step = p_step; }
+	// The step reported by direct states. Deferred callbacks get the step that queued them.
+	float get_reported_step() const { return calling_queries ? callback_step : last_step; }
 
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::BodyCreationSettings &p_settings, bool p_sleeping = false);
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::SoftBodyCreationSettings &p_settings, bool p_sleeping = false);

@@ -805,6 +805,7 @@ void Node::rpc_config(const StringName &p_method, const Variant &p_config) {
 		ERR_FAIL_COND(p_config.get_type() != Variant::DICTIONARY);
 		node_config[p_method] = p_config;
 	}
+	data.rpc_config_version++;
 }
 
 const Variant Node::get_node_rpc_config() const {

@@ -933,7 +933,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 			int32_t count = decode_uint32(buf);
 			buf += 4;
 			len -= 4;
-			ERR_FAIL_COND_V(count < 0 || count > len, ERR_INVALID_DATA);
+			ERR_FAIL_COND_V(count < 0 || int64_t(count) + (count % 4 ? 4 - count % 4 : 0) > len, ERR_INVALID_DATA);
 
 			Vector<uint8_t> data;
 

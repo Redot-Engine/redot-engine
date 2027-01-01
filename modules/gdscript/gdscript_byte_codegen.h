@@ -111,6 +111,7 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 #endif
 
 	HashMap<Variant, int, VariantHasher, VariantComparator> constant_map;
+	LocalVector<Pair<int, Variant>> unique_constants;
 	RBMap<StringName, int> name_map;
 #ifdef TOOLS_ENABLED
 	Vector<StringName> named_globals;
@@ -240,8 +241,15 @@ class GDScriptByteCodeGenerator : public GDScriptCodeGenerator {
 		if (constant_map.has(p_constant)) {
 			return constant_map[p_constant];
 		}
-		int pos = constant_map.size();
+		int pos = constant_map.size() + unique_constants.size();
 		constant_map[p_constant] = pos;
+		return pos;
+	}
+
+	// For empty typed containers, which compare equal whatever their element types are.
+	int add_unique_constant(const Variant &p_constant) {
+		int pos = constant_map.size() + unique_constants.size();
+		unique_constants.push_back(Pair<int, Variant>(pos, p_constant));
 		return pos;
 	}
 

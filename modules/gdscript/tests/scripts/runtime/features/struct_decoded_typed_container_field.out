@@ -1,0 +1,4 @@
+GDTEST_OK
+~~ WARNING at line 13: (UNSAFE_CALL_ARGUMENT) The argument 1 of the function "read()" requires the subtype "S" but the supertype "Variant" was provided.
+0
+0

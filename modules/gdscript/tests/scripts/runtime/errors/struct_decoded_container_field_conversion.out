@@ -1,0 +1,6 @@
+GDTEST_RUNTIME_ERROR
+~~ WARNING at line 15: (UNSAFE_CALL_ARGUMENT) The argument 1 of the function "read()" requires the subtype "S" but the supertype "Variant" was provided.
+>> ERROR: Method/function failed.
+>>   Unable to convert array index 0 from "Dictionary" to "int".
+>> SCRIPT ERROR at runtime/errors/struct_decoded_container_field_conversion.gd:5 on read(): Unable to convert the elements of a struct field from "Array" to "Array[int]".
+0

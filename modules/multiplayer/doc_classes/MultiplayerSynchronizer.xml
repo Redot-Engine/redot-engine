@@ -21,11 +21,76 @@
 				[param filter] should take a peer ID [int] and return a [bool].
 			</description>
 		</method>
+		<method name="get_input_buffer_offset" qualifiers="const">
+			<return type="float" />
+			<description>
+				On the [member input_authority], returns how many inputs, on average, the multiplayer authority has queued beyond what it needs, as reported with synchronized state and smoothed over time. Positive values mean inputs wait on the authority (added latency), negative values mean it runs out of inputs. See [method get_input_time_scale].
+			</description>
+		</method>
+		<method name="get_input_buffer_target" qualifiers="const">
+			<return type="int" />
+			<description>
+				On the multiplayer authority, returns the number of inputs the [member adaptive_input_buffer] currently keeps queued before [method pop_input] resumes after running out.
+			</description>
+		</method>
+		<method name="get_input_time_scale" qualifiers="const">
+			<return type="float" />
+			<description>
+				On the [member input_authority], returns a factor between [code]0.95[/code] and [code]1.05[/code] to apply to the rate at which inputs are submitted, derived from [method get_input_buffer_offset]. Submitting inputs at this rate keeps the authority's input queue short without running out, compensating for clock drift and changes in latency.
+				[codeblock]
+				var input_time := 0.0
+
+				func _physics_process(delta):
+					input_time += $Sync.get_input_time_scale()
+					while input_time &gt;= 1.0:
+						input_time -= 1.0
+						var input = read_input()
+						$Sync.submit_input(input)
+						simulate(input)
+				[/codeblock]
+			</description>
+		</method>
+		<method name="get_pending_input_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				On the multiplayer authority, returns the number of received inputs waiting for [method pop_input]. A steadily growing count means the authority processes inputs slower than they arrive; pop more than one per tick to catch up.
+			</description>
+		</method>
+		<method name="get_unacknowledged_input_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				On the input authority, returns the number of submitted inputs the multiplayer authority has not processed yet. These are replayed through [signal replay_input] on every correction.
+			</description>
+		</method>
+		<method name="get_view_time" qualifiers="const">
+			<return type="float" />
+			<description>
+				Returns the sender's network time, in seconds, of the synchronized state this peer is currently displaying for this synchronizer, taking [member interpolation_delay] into account. Returns [code]-1[/code] before the first timed update. Send this value to the server with an action (for example in a "fire" RPC) so the server can [method SceneMultiplayer.rewind] to what this peer saw.
+			</description>
+		</method>
 		<method name="get_visibility_for" qualifiers="const">
 			<return type="bool" />
 			<param index="0" name="peer" type="int" />
 			<description>
 				Queries the current visibility for peer [param peer].
+			</description>
+		</method>
+		<method name="is_input_authority" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the local peer is the [member input_authority].
+			</description>
+		</method>
+		<method name="is_rewound" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if this synchronizer is currently rewound by [method rewind] or [method SceneMultiplayer.rewind].
+			</description>
+		</method>
+		<method name="pop_input">
+			<return type="Variant" />
+			<description>
+				On the multiplayer authority, removes and returns the oldest received input, or [code]null[/code] if none is waiting. The sequence number of the returned input is sent back with the next synchronized state so the input authority can reconcile. Call it once per simulation tick and apply the input the same way the input authority does. See also [member adaptive_input_buffer].
 			</description>
 		</method>
 		<method name="remove_visibility_filter">
@@ -35,12 +100,52 @@
 				Removes a peer visibility filter from this synchronizer.
 			</description>
 		</method>
+		<method name="reset_interpolation">
+			<return type="void" />
+			<description>
+				Discards buffered interpolation snapshots so the next received state is applied immediately. Call this after teleporting the authority's node to avoid sliding across the map.
+			</description>
+		</method>
+		<method name="restore">
+			<return type="void" />
+			<description>
+				Restores the synchronized properties saved by [method rewind]. Does nothing if not rewound.
+			</description>
+		</method>
+		<method name="rewind">
+			<return type="bool" />
+			<param index="0" name="time" type="float" />
+			<description>
+				Moves the synchronized properties back to their recorded state at the given network [param time], in seconds. Requires [member SceneMultiplayer.lag_compensation_window] to be greater than [code]0[/code] on the authority. [param time] is clamped to the window. Interpolated properties are blended like on remote peers; others use the most recent recorded value. Returns [code]false[/code] if there is no recorded history. Call [method restore] afterwards. Prefer [method SceneMultiplayer.rewind], which tracks and restores all rewound synchronizers.
+			</description>
+		</method>
 		<method name="set_visibility_for">
 			<return type="void" />
 			<param index="0" name="peer" type="int" />
 			<param index="1" name="visible" type="bool" />
 			<description>
 				Sets the visibility of [param peer] to [param visible]. If [param peer] is [code]0[/code], the value of [member public_visibility] will be updated instead.
+			</description>
+		</method>
+		<method name="submit_input">
+			<return type="int" />
+			<param index="0" name="input" type="Variant" />
+			<description>
+				On the [member input_authority], records [param input] for client-side prediction and returns its sequence number. Apply the input locally right after submitting it. Inputs are sent unreliably to the multiplayer authority, with recent unacknowledged inputs repeated so that packet loss does not drop them. When synchronized state arrives, it is applied immediately (without interpolation), inputs already processed by the authority are discarded and [signal replay_input] is emitted for each remaining one. Does nothing and returns [code]0[/code] if the local peer is also the multiplayer authority.
+				[codeblock]
+				func _physics_process(delta):
+					if $Sync.is_input_authority():
+						var input = Input.get_vector("left", "right", "up", "down")
+						$Sync.submit_input(input)
+						simulate(input)
+					elif is_multiplayer_authority():
+						var input = $Sync.pop_input()
+						if input != null:
+							simulate(input)
+
+				func _on_sync_replay_input(input):
+					simulate(input)
+				[/codeblock]
 			</description>
 		</method>
 		<method name="update_visibility">
@@ -52,17 +157,48 @@
 		</method>
 	</methods>
 	<members>
+		<member name="adaptive_input_buffer" type="bool" setter="set_adaptive_input_buffer" getter="is_adaptive_input_buffer" default="false">
+			If [code]true[/code], [method pop_input] on the multiplayer authority absorbs network jitter and keeps input latency low. After running out of inputs, it returns [code]null[/code] until [method get_input_buffer_target] inputs are queued again, and the target grows each time the queue runs out. When the queue never runs out and always holds spare inputs for 64 calls in a row, the oldest input is discarded and the target shrinks, removing latency built up by a client running ahead. Discarded inputs are acknowledged like processed ones, so the input authority reconciles them away.
+		</member>
+		<member name="correction_node" type="NodePath" setter="set_correction_node" getter="get_correction_node" default="NodePath(&quot;&quot;)">
+			A [Node2D] or [Node3D] child of the [member root_path] node holding the visuals of a predicted node, such as a mesh or sprite. When a server correction moves the predicted node on the [member input_authority], this node keeps its global transform and then returns to its original local transform over [member correction_smoothing], hiding the snap. Synchronized properties are corrected immediately, so the simulation stays exact. Its local transform should not be changed by other code while predicting.
+		</member>
+		<member name="correction_smoothing" type="float" setter="set_correction_smoothing" getter="get_correction_smoothing" default="0.0">
+			Time, in seconds, for the [member correction_node] to catch up with a server correction on the [member input_authority]. [code]0[/code] disables smoothing.
+		</member>
+		<member name="correction_snap_distance" type="float" setter="set_correction_snap_distance" getter="get_correction_snap_distance" default="0.0">
+			Corrections that move the [member correction_node] further than this distance are applied immediately instead of smoothed, for example on teleports. [code]0[/code] smooths every correction.
+		</member>
 		<member name="delta_interval" type="float" setter="set_delta_interval" getter="get_delta_interval" default="0.0">
 			Time interval between delta synchronizations. Used when the replication is set to [constant SceneReplicationConfig.REPLICATION_MODE_ON_CHANGE]. If set to [code]0.0[/code] (the default), delta synchronizations happen every network process frame.
 		</member>
+		<member name="input_authority" type="int" setter="set_input_authority" getter="get_input_authority">
+			The peer whose inputs drive this node for client-side prediction, or [code]0[/code] to disable. Must be set to the same value on every peer, like the multiplayer authority. The multiplayer authority only accepts inputs from this peer.
+		</member>
+		<member name="interpolation_delay" type="float" setter="set_interpolation_delay" getter="get_interpolation_delay" default="0.1">
+			How far in the past, in seconds, received state is rendered for properties using [constant SceneReplicationConfig.INTERPOLATION_LINEAR] or [constant SceneReplicationConfig.INTERPOLATION_ANGLE]. Should be larger than [member replication_interval] plus expected network jitter; about two to three sync intervals is a good start. [code]0[/code] disables interpolation and applies values immediately.
+		</member>
+		<member name="physics_rollback" type="bool" setter="set_physics_rollback" getter="is_physics_rollback" default="false">
+			If [code]true[/code] and [member root_path] points to a [RigidBody2D] or [RigidBody3D], the input authority simulates physics while reconciling: after the synchronized state is applied, the body's physics space is stepped by one physics tick after each [signal replay_input], with only this body simulated. Other rigid bodies act as obstacles and keep their state. Synchronize the body's [code]linear_velocity[/code] and [code]angular_velocity[/code] along with its transform so the replay starts from the authoritative state.
+			[b]Note:[/b] Areas report overlaps during replayed steps. Not supported when physics runs on a separate thread, or with physics servers from extensions that don't implement [method PhysicsServer2DExtension._space_step] or [method PhysicsServer3DExtension._space_step].
+		</member>
+		<member name="priority_distance" type="float" setter="set_priority_distance" getter="get_priority_distance" default="0.0">
+			When [member SceneMultiplayer.sync_bandwidth_limit] is set, scales [member replication_priority] for each peer by the distance between the [member root_path] node and that peer's view node (see [method SceneMultiplayer.set_peer_view_node]), so closer nodes are sent more often. Priority is halved at this distance, quartered at three times this distance, and never reaches zero. Ignored for peers without a view node of the same kind ([Node2D] or [Node3D]) as the root. [code]0[/code] disables scaling.
+		</member>
 		<member name="public_visibility" type="bool" setter="set_visibility_public" getter="is_visibility_public" default="true">
 			Whether synchronization should be visible to all peers by default. See [method set_visibility_for] and [method add_visibility_filter] for ways of configuring fine-grained visibility options.
+		</member>
+		<member name="relevancy_radius" type="float" setter="set_relevancy_radius" getter="get_relevancy_radius" default="0.0">
+			If greater than [code]0[/code], this synchronizer is only visible to peers whose view node (see [method SceneMultiplayer.set_peer_view_node]) is within this distance of the root node. Works with [Node2D] and [Node3D] roots. A peer stays relevant until it moves 10% beyond the radius to avoid flickering spawns. Peers without a view node are always relevant. Combined with [member public_visibility], [method set_visibility_for] and visibility filters using AND. Evaluated on the authority in the frames selected by [member visibility_update_mode], at most once per [member replication_interval] when it is set and no visibility filters are used.
 		</member>
 		<member name="replication_config" type="SceneReplicationConfig" setter="set_replication_config" getter="get_replication_config">
 			Resource containing which properties to synchronize.
 		</member>
 		<member name="replication_interval" type="float" setter="set_replication_interval" getter="get_replication_interval" default="0.0">
 			Time interval between synchronizations. Used when the replication is set to [constant SceneReplicationConfig.REPLICATION_MODE_ALWAYS]. If set to [code]0.0[/code] (the default), synchronizations happen every network process frame.
+		</member>
+		<member name="replication_priority" type="float" setter="set_replication_priority" getter="get_replication_priority" default="1.0">
+			How important this synchronizer's state is when [member SceneMultiplayer.sync_bandwidth_limit] is set. Each time the state is due, its priority is added to a per-peer score; states are sent highest score first until the peer's budget runs out, and a sent state's score resets. A state with twice the priority is sent about twice as often. Has no effect when there is no bandwidth limit.
 		</member>
 		<member name="root_path" type="NodePath" setter="set_root_path" getter="get_root_path" default="NodePath(&quot;..&quot;)">
 			Node path that replicated properties are relative to.
@@ -76,6 +212,12 @@
 		<signal name="delta_synchronized">
 			<description>
 				Emitted when a new delta synchronization state is received by this synchronizer after the properties have been updated.
+			</description>
+		</signal>
+		<signal name="replay_input">
+			<param index="0" name="input" type="Variant" />
+			<description>
+				Emitted on the [member input_authority] after a synchronized state is applied, once for each submitted input the multiplayer authority has not processed yet, oldest first. Re-run the same simulation step used for the input to rebuild the predicted state. For a [RigidBody2D] or [RigidBody3D], apply the input as forces or velocities and enable [member physics_rollback] so the physics step is replayed too.
 			</description>
 		</signal>
 		<signal name="synchronized">

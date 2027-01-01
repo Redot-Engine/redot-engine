@@ -65,6 +65,8 @@ public:
 	virtual void set_tcp_no_delay_enabled(bool p_enabled) override {}
 	virtual void set_reuse_address_enabled(bool p_enabled) override {}
 	virtual void set_reuse_port_enabled(bool p_enabled) override {}
+	virtual Error set_receive_buffer_size(int p_bytes) override { return ERR_UNAVAILABLE; }
+	virtual Error set_send_buffer_size(int p_bytes) override { return ERR_UNAVAILABLE; }
 	virtual Error join_multicast_group(const IPAddress &p_multi_address, const String &p_if_name) override { return ERR_UNAVAILABLE; }
 	virtual Error leave_multicast_group(const IPAddress &p_multi_address, const String &p_if_name) override { return ERR_UNAVAILABLE; }
 

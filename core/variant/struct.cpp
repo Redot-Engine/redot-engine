@@ -285,6 +285,10 @@ int Struct::get_field_count() const noexcept {
 	return _p ? _p->field_count() : 0;
 }
 
+const StructInfo *Struct::get_info_ptr() const noexcept {
+	return _p ? _p->info.ptr() : nullptr;
+}
+
 Variant Struct::get_member(int p_index) const {
 	ERR_FAIL_NULL_V(_p, Variant());
 	ERR_FAIL_INDEX_V(p_index, _p->field_count(), Variant());

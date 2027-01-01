@@ -716,6 +716,14 @@
 				Overridable version of [method PhysicsServer2D.body_set_state_sync_callback].
 			</description>
 		</method>
+		<method name="_body_teleport" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="body" type="RID" />
+			<param index="1" name="transform" type="Transform2D" />
+			<description>
+				Moves [param body] to [param transform] so that queries see it there right away, keeping its mode, velocity and pending kinematic motion. Used by [method SceneMultiplayer.rewind]. If not overridden, [constant PhysicsServer2D.BODY_STATE_TRANSFORM] is set with [method _body_set_state] instead, which may only take effect on the next physics step.
+			</description>
+		</method>
 		<method name="_body_test_motion" qualifiers="virtual required const">
 			<return type="bool" />
 			<param index="0" name="body" type="RID" />
@@ -1086,6 +1094,15 @@
 			<param index="2" name="value" type="float" />
 			<description>
 				Overridable version of [method PhysicsServer2D.space_set_param].
+			</description>
+		</method>
+		<method name="_space_step" qualifiers="virtual">
+			<return type="void" />
+			<param index="0" name="space" type="RID" />
+			<param index="1" name="delta" type="float" />
+			<param index="2" name="bodies" type="RID[]" />
+			<description>
+				Overridable version of [method PhysicsServer2D.space_step].
 			</description>
 		</method>
 		<method name="_step" qualifiers="virtual required">

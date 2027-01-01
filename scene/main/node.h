@@ -211,6 +211,7 @@ private:
 
 		int multiplayer_authority = 1; ///< Server by default.
 		Variant rpc_config;
+		uint32_t rpc_config_version = 0;
 
 		/// @name Variables used to properly sort the node when processing, ignored otherwise.
 		/// @{
@@ -799,6 +800,7 @@ public:
 
 	void rpc_config(const StringName &p_method, const Variant &p_config); ///< Config a local method for RPC
 	const Variant get_node_rpc_config() const;
+	uint32_t get_node_rpc_config_version() const { return data.rpc_config_version; }
 
 	template <typename... VarArgs>
 	Error rpc(const StringName &p_method, VarArgs... p_args);

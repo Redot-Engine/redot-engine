@@ -59,6 +59,7 @@ public:
 	bool is_null() const noexcept { return _p == nullptr; }
 
 	Ref<StructInfo> get_info() const;
+	const StructInfo *get_info_ptr() const noexcept;
 	StringName get_type_id() const;
 	uint64_t get_layout_hash() const noexcept;
 	int get_field_count() const noexcept;

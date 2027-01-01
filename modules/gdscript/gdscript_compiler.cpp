@@ -112,6 +112,9 @@ GDScriptDataType GDScriptCompiler::_gdtype_from_datatype(const GDScriptParser::D
 		case GDScriptParser::DataType::BUILTIN: {
 			result.kind = GDScriptDataType::BUILTIN;
 			result.builtin_type = p_datatype.builtin_type;
+			if (p_datatype.builtin_type == Variant::STRUCT && p_datatype.struct_type != nullptr) {
+				result.struct_info = p_datatype.struct_type->struct_info;
+			}
 		} break;
 		case GDScriptParser::DataType::NATIVE: {
 			if (p_handle_metatype && p_datatype.is_meta_type) {

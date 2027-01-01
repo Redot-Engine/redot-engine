@@ -202,12 +202,16 @@ GDScriptFunction *GDScriptByteCodeGenerator::write_end() {
 		}
 	}
 
-	if (constant_map.size()) {
-		function->_constant_count = constant_map.size();
-		function->constants.resize(constant_map.size());
+	const int constant_count = constant_map.size() + unique_constants.size();
+	if (constant_count) {
+		function->_constant_count = constant_count;
+		function->constants.resize(constant_count);
 		function->_constants_ptr = function->constants.ptrw();
 		for (const KeyValue<Variant, int> &K : constant_map) {
 			function->constants.write[K.value] = K.key;
+		}
+		for (const Pair<int, Variant> &E : unique_constants) {
+			function->constants.write[E.first] = E.second;
 		}
 	} else {
 		function->_constants_ptr = nullptr;
@@ -884,8 +888,87 @@ void GDScriptByteCodeGenerator::write_set_named(const Address &p_target, const S
 
 void GDScriptByteCodeGenerator::write_get_named(const Address &p_target, const StringName &p_name, const Address &p_source) {
 	if (HAS_BUILTIN_TYPE(p_source) && p_source.type.builtin_type == Variant::STRUCT) {
-		// Struct fields are reached by name through the validated keyed getter.
-		write_get(p_target, get_name_constant_address(p_name), p_source);
+		// Struct fields are reached by index when the struct has the compiled layout,
+		// otherwise by name through the validated keyed getter.
+		const Ref<StructInfo> &info = p_source.type.struct_info;
+		const int field = info.is_valid() ? info->index_of(p_name) : -1;
+		int skip_pos = -1;
+		if (field >= 0) {
+			append_opcode(GDScriptFunction::OPCODE_GET_STRUCT_FIELD);
+			append(p_source);
+			append(p_target);
+			append(get_constant_pos(Variant(Struct(info))) | (GDScriptFunction::ADDR_TYPE_CONSTANT << GDScriptFunction::ADDR_BITS));
+			append(field);
+			skip_pos = opcodes.size();
+			append(0);
+		}
+		if (!p_target.type.has_type) {
+			write_get(p_target, get_name_constant_address(p_name), p_source);
+		} else {
+			// A struct from decoded data may not match its static layout, so check the field's type.
+			Address raw(Address::TEMPORARY, add_temporary(GDScriptDataType()));
+			write_get(raw, get_name_constant_address(p_name), p_source);
+			const bool typed_array = p_target.type.builtin_type == Variant::ARRAY && p_target.type.has_container_element_type(0);
+			const bool typed_dictionary = p_target.type.builtin_type == Variant::DICTIONARY && p_target.type.has_container_element_types();
+			if (typed_array || typed_dictionary) {
+				// Decoded containers keep their element types and are used as is. Untyped ones are
+				// converted, checking every element. Anything else (such as null) is assigned as usual.
+				GDScriptDataType bool_type;
+				bool_type.has_type = true;
+				bool_type.kind = GDScriptDataType::BUILTIN;
+				bool_type.builtin_type = Variant::BOOL;
+				GDScriptDataType any_container = bool_type;
+				any_container.builtin_type = p_target.type.builtin_type;
+				GDScriptDataType declared = p_target.type;
+				declared.is_nullable = false;
+
+				Address is_typed(Address::TEMPORARY, add_temporary(bool_type));
+				write_type_test(is_typed, raw, declared);
+				write_if(is_typed);
+				write_assign_with_conversion(p_target, raw);
+				write_else();
+				Address is_container(Address::TEMPORARY, add_temporary(bool_type));
+				write_type_test(is_container, raw, any_container);
+				write_if(is_container);
+				Variant empty;
+				if (typed_array) {
+					const GDScriptDataType &element = p_target.type.get_container_element_type(0);
+					Array array;
+					array.set_typed(element.builtin_type, element.native_type, element.script_type);
+					empty = array;
+				} else {
+					const GDScriptDataType &key = p_target.type.get_container_element_type_or_variant(0);
+					const GDScriptDataType &value = p_target.type.get_container_element_type_or_variant(1);
+					Dictionary dictionary;
+					dictionary.set_typed(key.builtin_type, key.native_type, key.script_type, value.builtin_type, value.native_type, value.script_type);
+					empty = dictionary;
+				}
+				GDScriptDataType container_type = any_container;
+				Address converted(Address::TEMPORARY, add_temporary(container_type));
+				append_opcode(GDScriptFunction::OPCODE_CONVERT_CONTAINER);
+				append(raw);
+				append(converted);
+				append(Address(Address::CONSTANT, add_unique_constant(empty)));
+				if (p_source.mode != Address::CONSTANT) {
+					// Store it, so changes made through this read are not lost.
+					write_set_named(p_source, p_name, converted);
+				}
+				write_assign_with_conversion(p_target, converted);
+				pop_temporary();
+				write_else();
+				write_assign_with_conversion(p_target, raw);
+				write_endif();
+				pop_temporary();
+				write_endif();
+				pop_temporary();
+			} else {
+				write_assign_with_conversion(p_target, raw);
+			}
+			pop_temporary();
+		}
+		if (skip_pos >= 0) {
+			patch_jump(skip_pos);
+		}
 		return;
 	}
 	if (HAS_BUILTIN_TYPE(p_source) && Variant::get_member_validated_getter(p_source.type.builtin_type, p_name)) {

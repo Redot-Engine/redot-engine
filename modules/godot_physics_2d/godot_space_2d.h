@@ -136,6 +136,8 @@ private:
 	bool locked = false;
 
 	real_t last_step = 0.001;
+	real_t callback_step = 0.001;
+	bool calling_queries = false;
 
 	int island_count = 0;
 	int active_objects = 0;
@@ -210,7 +212,14 @@ public:
 	void unlock();
 
 	real_t get_last_step() const { return last_step; }
-	void set_last_step(real_t p_step) { last_step = p_step; }
+	void set_last_step(real_t p_step) {
+		last_step = p_step;
+		callback_step = p_step;
+	}
+	real_t get_callback_step() const { return callback_step; }
+	void set_callback_step(real_t p_step) { callback_step = p_step; }
+	// The step reported by direct states. Deferred callbacks get the step that queued them.
+	real_t get_reported_step() const { return calling_queries ? callback_step : last_step; }
 
 	void set_param(PhysicsServer2D::SpaceParameter p_param, real_t p_value);
 	real_t get_param(PhysicsServer2D::SpaceParameter p_param) const;

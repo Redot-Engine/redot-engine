@@ -2959,6 +2959,31 @@ void GDScriptAnalyzer::resolve_struct(GDScriptParser::StructNode *p_struct) {
 			f.default_value = Variant();
 		}
 
+		// Type the default container, so struct values keep their element types when serialized.
+		if (f.is_typed && field_type.has_container_element_types()) {
+			const GDScriptParser::DataType first = field_type.get_container_element_type_or_variant(0);
+			const GDScriptParser::DataType second = field_type.get_container_element_type_or_variant(1);
+			if (f.default_value.get_type() == Variant::ARRAY && first.builtin_type != Variant::OBJECT) {
+				const Array untyped = f.default_value;
+				if (!untyped.is_typed()) {
+					Array typed = make_array_from_element_datatype(first, field);
+					typed.assign(untyped);
+					if (typed.size() == untyped.size()) {
+						f.default_value = typed;
+					}
+				}
+			} else if (f.default_value.get_type() == Variant::DICTIONARY && first.builtin_type != Variant::OBJECT && second.builtin_type != Variant::OBJECT) {
+				const Dictionary untyped = f.default_value;
+				if (!untyped.is_typed()) {
+					Dictionary typed = make_dictionary_from_element_datatype(first, second, field);
+					typed.assign(untyped);
+					if (typed.size() == untyped.size()) {
+						f.default_value = typed;
+					}
+				}
+			}
+		}
+
 		builder.add_field(f);
 	}
 

@@ -165,6 +165,7 @@ void PhysicsServer2DExtension::_bind_methods() {
 	GDVIRTUAL_BIND(_space_create);
 	GDVIRTUAL_BIND(_space_set_active, "space", "active");
 	GDVIRTUAL_BIND(_space_is_active, "space");
+	GDVIRTUAL_BIND(_space_step, "space", "delta", "bodies");
 
 	GDVIRTUAL_BIND(_space_set_param, "space", "param", "value");
 	GDVIRTUAL_BIND(_space_get_param, "space", "param");
@@ -269,6 +270,7 @@ void PhysicsServer2DExtension::_bind_methods() {
 	GDVIRTUAL_BIND(_body_reset_mass_properties, "body");
 
 	GDVIRTUAL_BIND(_body_set_state, "body", "state", "value");
+	GDVIRTUAL_BIND(_body_teleport, "body", "transform");
 	GDVIRTUAL_BIND(_body_get_state, "body", "state");
 
 	GDVIRTUAL_BIND(_body_apply_central_impulse, "body", "impulse");

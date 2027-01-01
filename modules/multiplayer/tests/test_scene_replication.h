@@ -35,6 +35,7 @@
 #include "tests/test_macros.h"
 
 #include "core/math/math_funcs.h"
+#include "core/math/random_number_generator.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 
@@ -78,7 +79,7 @@ public:
 	Vector3 get_v3() const { return v3; }
 };
 
-static Vector<Variant> _round_trip(const Vector<Variant> &p_values, const Vector<int> &p_precisions) {
+static Vector<Variant> _round_trip(const Vector<Variant> &p_values, const Vector<int> &p_precisions, const SceneReplicationConfig::QuantizeRange *p_ranges = nullptr, int *r_size = nullptr) {
 	Vector<const Variant *> ptrs;
 	ptrs.resize(p_values.size());
 	for (int i = 0; i < p_values.size(); i++) {
@@ -86,20 +87,23 @@ static Vector<Variant> _round_trip(const Vector<Variant> &p_values, const Vector
 	}
 
 	int size = 0;
-	Error err = MultiplayerSynchronizer::encode_state_quantized(ptrs.ptrw(), p_precisions.ptr(), ptrs.size(), nullptr, size, false);
+	Error err = MultiplayerSynchronizer::encode_state_quantized(ptrs.ptrw(), p_precisions.ptr(), ptrs.size(), nullptr, size, false, nullptr, p_ranges);
 	REQUIRE(err == OK);
+	if (r_size) {
+		*r_size = size;
+	}
 
 	Vector<uint8_t> buffer;
 	buffer.resize(size);
 	int written = 0;
-	err = MultiplayerSynchronizer::encode_state_quantized(ptrs.ptrw(), p_precisions.ptr(), ptrs.size(), buffer.ptrw(), written, false);
+	err = MultiplayerSynchronizer::encode_state_quantized(ptrs.ptrw(), p_precisions.ptr(), ptrs.size(), buffer.ptrw(), written, false, nullptr, p_ranges);
 	REQUIRE(err == OK);
 	REQUIRE(written == size);
 
 	Vector<Variant> out;
 	out.resize(p_values.size());
 	int consumed = 0;
-	err = MultiplayerSynchronizer::decode_state_quantized(out, p_precisions.ptr(), buffer.ptr(), size, consumed, false);
+	err = MultiplayerSynchronizer::decode_state_quantized(out, p_precisions.ptr(), buffer.ptr(), size, consumed, false, nullptr, p_ranges);
 	REQUIRE(err == OK);
 	REQUIRE(consumed == size);
 	return out;
@@ -292,6 +296,124 @@ TEST_CASE("[Multiplayer][SceneReplication] Cached precision arrays align with pr
 	REQUIRE(spawn_props.size() == spawn_prec.size());
 	REQUIRE(spawn_props.size() == 1);
 	CHECK(spawn_prec[0] == SceneReplicationConfig::PRECISION_HALF);
+}
+
+static SceneReplicationConfig::QuantizeRange _qrange(float p_min, float p_max, int p_bits) {
+	SceneReplicationConfig::QuantizeRange r;
+	r.min = p_min;
+	r.max = p_max;
+	r.bits = p_bits;
+	return r;
+}
+
+TEST_CASE("[Multiplayer][SceneReplication] Ranged precision stays within half a step") {
+	const SceneReplicationConfig::QuantizeRange ranges[3] = { _qrange(-1024, 1024, 18), _qrange(0, 4096, 12), _qrange(-Math::PI, Math::PI, 10) };
+	const Vector<int> precisions = { SceneReplicationConfig::PRECISION_RANGED, SceneReplicationConfig::PRECISION_RANGED, SceneReplicationConfig::PRECISION_RANGED };
+	RandomNumberGenerator rng;
+	rng.set_seed(7);
+	for (int iter = 0; iter < 500; iter++) {
+		Vector<Variant> values;
+		const Vector3 v3(rng.randf_range(-1024, 1024), rng.randf_range(-1024, 1024), rng.randf_range(-1024, 1024));
+		const Vector2 v2(rng.randf_range(0, 4096), rng.randf_range(0, 4096));
+		const double angle = rng.randf_range(-Math::PI, Math::PI);
+		values.push_back(v3);
+		values.push_back(v2);
+		values.push_back(angle);
+		int size = 0;
+		Vector<Variant> out = _round_trip(values, precisions, ranges, &size);
+		REQUIRE(size == (1 + 7) + (1 + 3) + (1 + 2));
+		const real_t e3 = 2048.0 / ((1 << 18) - 1) * 0.5 + 1e-4;
+		const real_t e2 = 4096.0 / ((1 << 12) - 1) * 0.5 + 1e-4;
+		const real_t ea = Math::TAU / ((1 << 10) - 1) * 0.5 + 1e-6;
+		const Vector3 d3 = ((Vector3)out[0] - v3).abs();
+		const Vector2 d2 = ((Vector2)out[1] - v2).abs();
+		CHECK(d3[d3.max_axis_index()] <= e3);
+		CHECK(d2[d2.max_axis_index()] <= e2);
+		CHECK(Math::abs((double)out[2] - angle) <= ea);
+	}
+}
+
+TEST_CASE("[Multiplayer][SceneReplication] Ranged precision clamps out-of-range and non-finite values") {
+	const SceneReplicationConfig::QuantizeRange ranges[1] = { _qrange(-10, 10, 8) };
+	const Vector<int> precisions = { SceneReplicationConfig::PRECISION_RANGED };
+	Vector<Variant> values;
+	values.push_back(Vector3(-50, 50, Math::NaN));
+	Vector3 out = _round_trip(values, precisions, ranges)[0];
+	CHECK(out.x == doctest::Approx(-10));
+	CHECK(out.y == doctest::Approx(10));
+	CHECK(out.z == doctest::Approx(-10));
+}
+
+TEST_CASE("[Multiplayer][SceneReplication] Ranged quaternions use smallest-three encoding") {
+	const SceneReplicationConfig::QuantizeRange ranges[1] = { _qrange(0, 1, 10) };
+	const Vector<int> precisions = { SceneReplicationConfig::PRECISION_RANGED };
+	RandomNumberGenerator rng;
+	rng.set_seed(11);
+	for (int iter = 0; iter < 500; iter++) {
+		const Quaternion q = Quaternion(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized();
+		Vector<Variant> values;
+		values.push_back(q);
+		int size = 0;
+		Quaternion out = _round_trip(values, precisions, ranges, &size)[0];
+		REQUIRE(size == 1 + 4);
+		CHECK(out.is_normalized());
+		CHECK(Math::abs(out.dot(q)) > 0.99999);
+	}
+}
+
+TEST_CASE("[Multiplayer][SceneReplication] Ranged on unsupported type or without ranges falls back to full") {
+	const SceneReplicationConfig::QuantizeRange ranges[2] = { _qrange(0, 1, 8), _qrange(0, 1, 8) };
+	const Vector<int> precisions = { SceneReplicationConfig::PRECISION_RANGED, SceneReplicationConfig::PRECISION_RANGED };
+	Vector<Variant> values;
+	values.push_back(String("hello"));
+	values.push_back(Vector3(1.0, 2.0, 3.0));
+	Vector<Variant> out = _round_trip(values, precisions, ranges);
+	CHECK(((String)out[0]) == String("hello"));
+	CHECK(((Vector3)out[1]).is_equal_approx(Vector3(1.0, 1.0, 1.0)));
+
+	out = _round_trip(values, precisions);
+	CHECK(((Vector3)out[1]).is_equal_approx(Vector3(1.0, 2.0, 3.0)));
+}
+
+TEST_CASE("[Multiplayer][SceneReplication] Config quantization range persists and aligns with property lists") {
+	Ref<SceneReplicationConfig> config;
+	config.instantiate();
+	const NodePath a("a:position");
+	const NodePath b("b:rotation");
+	config->add_property(a);
+	config->add_property(b);
+	config->property_set_precision(b, SceneReplicationConfig::PRECISION_RANGED);
+	config->property_set_quantization_range(b, Vector2(-4, 4));
+	config->property_set_quantization_bits(b, 9);
+
+	CHECK(config->is_sync_reduced_precision());
+	const Vector<SceneReplicationConfig::QuantizeRange> &ranges = config->get_sync_ranges();
+	REQUIRE(ranges.size() == 2);
+	CHECK(ranges[1].min == -4);
+	CHECK(ranges[1].max == 4);
+	CHECK(ranges[1].bits == 9);
+	REQUIRE(config->get_spawn_ranges().size() == 2);
+
+	List<PropertyInfo> plist;
+	config->get_property_list(&plist);
+	int range_props = 0;
+	for (const PropertyInfo &pi : plist) {
+		range_props += pi.name.ends_with("/quantization_range") ? 1 : 0;
+	}
+	CHECK(range_props == 1);
+
+	Ref<SceneReplicationConfig> copy = config->duplicate();
+	CHECK(copy->property_get_precision(b) == SceneReplicationConfig::PRECISION_RANGED);
+	CHECK(copy->property_get_quantization_range(b) == Vector2(-4, 4));
+	CHECK(copy->property_get_quantization_bits(b) == 9);
+
+	ERR_PRINT_OFF;
+	config->property_set_quantization_range(b, Vector2(4, -4));
+	config->property_set_quantization_bits(b, 0);
+	config->property_set_quantization_bits(b, 31);
+	ERR_PRINT_ON;
+	CHECK(config->property_get_quantization_range(b) == Vector2(-4, 4));
+	CHECK(config->property_get_quantization_bits(b) == 9);
 }
 
 TEST_CASE("[Multiplayer][SceneReplication][SceneTree] Delta round-trip preserves order with a mixed-precision subset") {

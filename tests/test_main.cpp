@@ -34,6 +34,7 @@
 
 #include "core/error/error_macros.h"
 #include "core/io/dir_access.h"
+#include "core/os/os.h"
 #include "modules/modules_enabled.gen.h"
 
 #ifdef TOOLS_ENABLED
@@ -191,6 +192,8 @@
 #include "tests/scene/test_height_map_shape_3d.h"
 #include "tests/scene/test_physics_material.h"
 #endif // PHYSICS_3D_DISABLED
+
+#include "tests/servers/test_physics_space_step.h"
 
 #ifdef MODULE_NAVIGATION_2D_ENABLED
 #include "tests/scene/test_navigation_agent_2d.h"
@@ -357,7 +360,10 @@ struct GodotTestCaseListener : public doctest::IReporter {
 			ThemeDB::get_singleton()->initialize_theme();
 
 #ifndef PHYSICS_3D_DISABLED
-			physics_server_3d = PhysicsServer3DManager::get_singleton()->new_default_server();
+			// Lets the physics tests run on another engine, e.g. REDOT_TEST_PHYSICS_3D_ENGINE="Jolt Physics".
+			const String physics_3d_engine = OS::get_singleton()->get_environment("REDOT_TEST_PHYSICS_3D_ENGINE");
+			physics_server_3d = physics_3d_engine.is_empty() ? PhysicsServer3DManager::get_singleton()->new_default_server() : PhysicsServer3DManager::get_singleton()->new_server(physics_3d_engine);
+			CRASH_COND_MSG(!physics_server_3d && !physics_3d_engine.is_empty(), vformat("The 3D physics engine \"%s\" is not available.", physics_3d_engine));
 			if (!physics_server_3d) {
 				physics_server_3d = memnew(PhysicsServer3DDummy);
 			}

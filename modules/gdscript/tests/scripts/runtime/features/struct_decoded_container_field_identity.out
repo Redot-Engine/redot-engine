@@ -1,0 +1,5 @@
+GDTEST_OK
+~~ WARNING at line 22: (UNSAFE_CALL_ARGUMENT) The argument 1 of the function "append_and_count()" requires the subtype "S" but the supertype "Variant" was provided.
+~~ WARNING at line 23: (UNSAFE_CALL_ARGUMENT) The argument 1 of the function "nullable_is_null()" requires the subtype "S" but the supertype "Variant" was provided.
+4
+true
