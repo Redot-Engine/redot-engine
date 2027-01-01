@@ -46,12 +46,14 @@
 #include "core/io/json.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/io/resource_uid.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
 #include "core/os/keyboard.h"
 #include "core/version.h"
 #include "mcp_bridge.h"
 #include "mcp_server.h"
+#include "scene/property_utils.h"
 #include "scene/resources/packed_scene.h"
 
 #include "modules/modules_enabled.gen.h"
@@ -286,7 +288,7 @@ Array MCPTools::get_tool_definitions() {
 		props["node_type"] = MCPSchemaBuilder::make_string_property("Type for 'add' or 'create'");
 		props["node_name"] = MCPSchemaBuilder::make_string_property("Name for node");
 		props["property"] = MCPSchemaBuilder::make_string_property("Property name");
-		props["value"] = MCPSchemaBuilder::make_object_property("Value (supports numbers, strings, and objects like {x:0, y:0})");
+		props["value"] = MCPSchemaBuilder::make_any_property("Value (supports numbers, strings, and objects like {x:0, y:0})");
 		props["signal"] = MCPSchemaBuilder::make_string_property("Signal name");
 		props["target_node"] = MCPSchemaBuilder::make_string_property("Target node path for connect/reparent");
 		props["method"] = MCPSchemaBuilder::make_string_property("Valid GDScript method identifier for connect");
@@ -311,7 +313,7 @@ Array MCPTools::get_tool_definitions() {
 		props["path"] = MCPSchemaBuilder::make_string_property("Path to resource (.tres) or asset");
 		props["type"] = MCPSchemaBuilder::make_string_property("Type for 'create'");
 		props["property"] = MCPSchemaBuilder::make_string_property("Property name");
-		props["value"] = MCPSchemaBuilder::make_object_property("Value");
+		props["value"] = MCPSchemaBuilder::make_any_property("Value");
 		props["new_path"] = MCPSchemaBuilder::make_string_property("Path for 'duplicate'");
 
 		Array required;
@@ -349,7 +351,7 @@ Array MCPTools::get_tool_definitions() {
 		Dictionary props;
 		props["action"] = MCPSchemaBuilder::make_string_property("Action: 'get_info', 'set_setting', 'add_input', 'add_autoload', 'run', 'stop', 'output', 'list_files', 'read_file_res', 'create_file_res', 'open_editor'");
 		props["setting"] = MCPSchemaBuilder::make_string_property("Used by 'set_setting' (key), 'add_input' (action name), 'add_autoload' (autoload name)");
-		props["value"] = MCPSchemaBuilder::make_object_property("Used by 'set_setting' (arbitrary value), 'add_input' ({keycode: int|str, deadzone: float}). NOT used by add_autoload.");
+		props["value"] = MCPSchemaBuilder::make_any_property("Used by 'set_setting' (arbitrary value), 'add_input' ({keycode: int|str, deadzone: float}). NOT used by add_autoload.");
 		props["path"] = MCPSchemaBuilder::make_string_property("Used by 'add_autoload' (script path res://), 'list_files', 'read_file_res', 'create_file_res'");
 		props["content"] = MCPSchemaBuilder::make_string_property("Content for 'create_file_res'");
 		props["background"] = MCPSchemaBuilder::make_boolean_property("Used by 'run'. Default true: the game runs muted in an unfocused, off-screen window (screenshots and input still work). Set false to show a normal window with audio. On Wayland the window can't be moved off-screen and stays visible.");
@@ -369,15 +371,15 @@ Array MCPTools::get_tool_definitions() {
 	{
 		Dictionary props;
 		props["action"] = MCPSchemaBuilder::make_string_property("Action: 'capture', 'click', 'type', 'trigger_action', 'inspect_live', 'wait'");
-		props["scale"] = MCPSchemaBuilder::make_object_property("Scale for screenshot (0.1 to 1.0)");
+		props["scale"] = MCPSchemaBuilder::make_number_property("Scale for screenshot (0.1 to 1.0)");
 		props["node_path"] = MCPSchemaBuilder::make_string_property("Node path for click/inspect");
 		props["text"] = MCPSchemaBuilder::make_string_property("Text for 'type'");
 		props["action_name"] = MCPSchemaBuilder::make_string_property("Action name for 'trigger_action' (e.g. ui_cancel)");
-		props["x"] = MCPSchemaBuilder::make_object_property("X coord for click");
-		props["y"] = MCPSchemaBuilder::make_object_property("Y coord for click");
+		props["x"] = MCPSchemaBuilder::make_number_property("X coord for click");
+		props["y"] = MCPSchemaBuilder::make_number_property("Y coord for click");
 		props["seconds"] = MCPSchemaBuilder::make_number_property("Duration for 'wait', or how long 'trigger_action' holds the action (default 0.1)");
 		props["recursive"] = MCPSchemaBuilder::make_boolean_property("Recursive tree dump (for inspect_live)");
-		props["depth"] = MCPSchemaBuilder::make_object_property("Max depth for recursive dump");
+		props["depth"] = MCPSchemaBuilder::make_number_property("Max depth for recursive dump");
 
 		Array required;
 		required.push_back("action");
@@ -423,6 +425,42 @@ MCPTools::ToolResult MCPTools::execute_tool(const String &p_name, const Dictiona
 // Implementation
 // ============================================================================
 
+// Marks every instance root between a target node and the scene root as an
+// editable instance, so that nodes owned by instantiated sub-scenes survive
+// PackedScene::pack() (the pack discards any node whose owner is not the
+// packed root unless that owner is flagged editable). Called on demand when a
+// property is set inside an instance, mirroring what the editor does when the
+// user makes an instance editable in the scene tree dock.
+static void _mark_instance_roots_editable(Node *p_target, Node *p_scene_root) {
+	Node *owner = p_target->get_owner();
+	while (owner && owner != p_scene_root) {
+		if (!owner->get_scene_file_path().is_empty() && !p_scene_root->is_editable_instance(owner)) {
+			p_scene_root->set_editable_instance(owner, true);
+		}
+		owner = owner->get_owner();
+	}
+}
+
+// Returns true when p_target is provided by an inherited or instantiated base
+// scene rather than added locally, using the engine's own baseline
+// discriminator: PropertyUtils::get_node_states_stack, the same call
+// SceneState::_parse_node makes when packing. Instance roots (nodes with
+// their own scene_file_path) are local references only when this scene owns
+// them as added instances -- mirroring the condition SceneState::_parse_node
+// uses to write an instance record -- or when they are the scene root, whose
+// name and property overrides pack always writes.
+static bool _is_inherited_node(Node *p_target, Node *p_scene_root) {
+	if (!p_target->get_scene_file_path().is_empty()) {
+		if (p_target == p_scene_root) {
+			return false;
+		}
+		bool instantiated_by_owner = true;
+		PropertyUtils::get_node_states_stack(p_target, p_scene_root, &instantiated_by_owner);
+		return !(p_target->get_owner() == p_scene_root && instantiated_by_owner);
+	}
+	return !PropertyUtils::get_node_states_stack(p_target, p_scene_root).is_empty();
+}
+
 MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 	ToolResult result;
 	String action = p_args.get("action", "");
@@ -460,12 +498,18 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		Ref<PackedScene> new_scene;
 		new_scene.instantiate();
 		new_scene->pack(root_node);
+		ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized_scene);
 		Error err = ResourceSaver::save(new_scene, normalized_scene);
 		memdelete(root_node);
 		if (err != OK) {
 			result.set_error("Failed to save scene: " + itos(err));
 		} else {
-			result.add_text("Scene created: " + normalized_scene);
+			Error uid_err = MCPServer::register_generated_uid_after_save(normalized_scene, captured_uid);
+			if (uid_err != OK) {
+				result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+			} else {
+				result.add_text("Scene created: " + normalized_scene);
+			}
 		}
 		return result;
 	}
@@ -476,7 +520,16 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		return result;
 	}
 
+#ifdef TOOLS_ENABLED
+	// Instantiate with an edit state so instance/inherited state is attached:
+	// this is what makes the re-pack below diff against the base scene instead
+	// of flattening instances or dropping edits made inside them. Without it,
+	// GEN_EDIT_STATE_DISABLED leaves no baseline and SceneState::pack() loses
+	// data. Non-tools builds reject edit states, so they keep the bare instantiate.
+	Node *root = scene->instantiate(PackedScene::GEN_EDIT_STATE_MAIN);
+#else
 	Node *root = scene->instantiate();
+#endif
 	if (!root) {
 		result.set_error("Failed to instantiate scene");
 		return result;
@@ -535,6 +588,9 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 				}
 				parent->add_child(new_node);
 				new_node->set_owner(root);
+				// If the parent lives inside an instantiated sub-scene, mark its
+				// instance roots editable so the added node survives the re-pack.
+				_mark_instance_roots_editable(parent, root);
 				should_save = true;
 				result.add_text("Added node '" + new_node->get_name() + "' to '" + parent_path + "'");
 			}
@@ -544,6 +600,8 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		Node *target = root->get_node_or_null(node_path);
 		if (!target || target == root) {
 			result.set_error("Cannot remove root");
+		} else if (_is_inherited_node(target, root)) {
+			result.set_error("Cannot remove node provided by base scene: " + node_path);
 		} else {
 			target->get_parent()->remove_child(target);
 			memdelete(target);
@@ -561,7 +619,15 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 			if (!parent || sub.is_null()) {
 				result.set_error("Parent or instance scene not found");
 			} else {
-				Node *instance = sub->instantiate();
+				Node *instance = nullptr;
+#ifdef TOOLS_ENABLED
+				// INSTANCE edit state attaches scene_instance_state to the instance
+				// root, so the re-pack diffs it against its base instead of pinning
+				// every non-default property as an override
+				instance = sub->instantiate(PackedScene::GEN_EDIT_STATE_INSTANCE);
+#else
+				instance = sub->instantiate();
+#endif
 				if (!instance) {
 					result.set_error("Failed to instantiate scene: " + instance_path);
 				} else {
@@ -570,6 +636,9 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 					}
 					parent->add_child(instance);
 					instance->set_owner(root);
+					// If the parent lives inside an instantiated sub-scene, mark its
+					// instance roots editable so the new instance survives the re-pack.
+					_mark_instance_roots_editable(parent, root);
 					should_save = true;
 					result.add_text("Instanced '" + instance_path + "'");
 				}
@@ -582,9 +651,16 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		String set_error;
 		if (!target) {
 			result.set_error("Node not found");
+		} else if (property == "name" && _is_inherited_node(target, root)) {
+			// The name is the identity key for baseline lookup; renaming a
+			// base-provided node cannot be expressed as an override.
+			result.set_error("Cannot rename node provided by base scene: " + node_path);
 		} else if (!_set_property(target, property, p_args.get("value", Variant()), set_error)) {
 			result.set_error(set_error);
 		} else {
+			// If the target lives inside an instantiated sub-scene, mark its
+			// instance roots editable so the edit survives the re-pack below.
+			_mark_instance_roots_editable(target, root);
 			should_save = true;
 			result.add_text("Set property '" + property + "'");
 		}
@@ -630,6 +706,10 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 					if (err != OK) {
 						result.set_error("Failed to connect signal '" + sig + "': " + itos(err));
 					} else {
+						// The connection is packed from the source node; if the source
+						// lives inside an instantiated sub-scene, mark its instance roots
+						// editable so the connection survives the re-pack.
+						_mark_instance_roots_editable(source, root);
 						should_save = true;
 						result.add_text("Connected signal '" + sig + "' to '" + method + "'");
 					}
@@ -643,10 +723,21 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		Node *new_parent = (target_path == "." || target_path.is_empty()) ? root : root->get_node_or_null(target_path);
 		if (!node || !new_parent || node == root) {
 			result.set_error("Node not found or root");
+		} else if (node == new_parent || node->is_ancestor_of(new_parent)) {
+			// Node::add_child returns void, so a cyclic reparent gives the
+			// caller no failure signal; reject it before detaching the node.
+			result.set_error("Cannot reparent a node onto itself or into its own subtree");
+		} else if (_is_inherited_node(node, root)) {
+			// A base-provided node's place in the tree is defined by its base
+			// scene; moving it cannot be expressed as an override.
+			result.set_error("Cannot reparent node provided by base scene: " + node_path);
 		} else {
 			node->get_parent()->remove_child(node);
 			new_parent->add_child(node);
 			node->set_owner(root);
+			// If the new parent lives inside an instantiated sub-scene, mark its
+			// instance roots editable so the moved node survives the re-pack.
+			_mark_instance_roots_editable(new_parent, root);
 			should_save = true;
 			result.add_text("Reparented");
 		}
@@ -658,7 +749,14 @@ MCPTools::ToolResult MCPTools::tool_scene_action(const Dictionary &p_args) {
 		if (new_scene.is_valid()) {
 			Error err = new_scene->pack(root);
 			if (err == OK) {
+				ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized_scene);
 				err = ResourceSaver::save(new_scene, normalized_scene);
+				if (err == OK) {
+					Error uid_err = MCPServer::register_generated_uid_after_save(normalized_scene, captured_uid);
+					if (uid_err != OK) {
+						result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+					}
+				}
 			}
 			if (err != OK) {
 				result.set_error("Failed to save scene: " + itos(err));
@@ -711,11 +809,17 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			}
 			result.set_error("Invalid resource type");
 		} else {
+			ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized);
 			Error err = ResourceSaver::save(res, normalized);
 			if (err != OK) {
 				result.set_error("Failed to save resource: " + itos(err));
 			} else {
-				result.add_text("Created resource at " + normalized);
+				Error uid_err = MCPServer::register_generated_uid_after_save(normalized, captured_uid);
+				if (uid_err != OK) {
+					result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+				} else {
+					result.add_text("Created resource at " + normalized);
+				}
 			}
 		}
 		return result;
@@ -744,11 +848,17 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			result.set_error(set_error);
 			return result;
 		}
+		ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized);
 		Error err = ResourceSaver::save(res, normalized);
 		if (err != OK) {
 			result.set_error("Failed to save modified resource: " + itos(err));
 		} else {
-			result.add_text("Modified resource");
+			Error uid_err = MCPServer::register_generated_uid_after_save(normalized, captured_uid);
+			if (uid_err != OK) {
+				result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+			} else {
+				result.add_text("Modified resource");
+			}
 		}
 	} else if (action == "duplicate") {
 		String np = p_args.get("new_path", "");
@@ -758,11 +868,18 @@ MCPTools::ToolResult MCPTools::tool_resource_action(const Dictionary &p_args) {
 			result.set_error("Invalid new_path: " + np);
 		} else {
 			Ref<Resource> copy = res->duplicate();
-			Error err = ResourceSaver::save(copy, normalize_path(np));
+			String normalized_np = normalize_path(np);
+			ResourceUID::ID captured_uid = MCPServer::capture_resource_header_uid(normalized_np);
+			Error err = ResourceSaver::save(copy, normalized_np);
 			if (err != OK) {
 				result.set_error("Failed to save duplicated resource: " + itos(err));
 			} else {
-				result.add_text("Duplicated resource");
+				Error uid_err = MCPServer::register_generated_uid_after_save(normalized_np, captured_uid);
+				if (uid_err != OK) {
+					result.set_error("Save succeeded, but UID registration was not persisted: " + itos(uid_err));
+				} else {
+					result.add_text("Duplicated resource");
+				}
 			}
 		}
 	}
@@ -1081,7 +1198,12 @@ MCPTools::ToolResult MCPTools::tool_project_config(const Dictionary &p_args) {
 			result.set_error("Missing setting (input action name)");
 			return result;
 		}
-		Dictionary value = p_args.get("value", Dictionary());
+		Variant value_var = p_args.get("value", Dictionary());
+		if (value_var.get_type() != Variant::DICTIONARY) {
+			result.set_error("Input action value must be a dictionary");
+			return result;
+		}
+		Dictionary value = value_var;
 		float deadzone = (float)(double)value.get("deadzone", 0.5);
 
 		Dictionary action_dict;

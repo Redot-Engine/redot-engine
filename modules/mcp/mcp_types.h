@@ -154,6 +154,13 @@ public:
 		return prop;
 	}
 
+	// Untyped property: omitting "type" accepts any JSON value (string, number, object, ...).
+	static Dictionary make_any_property(const String &description) {
+		Dictionary prop;
+		prop["description"] = description;
+		return prop;
+	}
+
 	static Dictionary make_array_property(const String &description, const Dictionary &items = Dictionary()) {
 		Dictionary prop;
 		prop["type"] = "array";
