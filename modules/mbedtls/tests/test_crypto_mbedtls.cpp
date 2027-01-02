@@ -40,6 +40,10 @@
 
 #include "../crypto_mbedtls.h"
 
+#include "core/io/dtls_server.h"
+#include "core/io/udp_server.h"
+#include "core/os/os.h"
+
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
@@ -107,4 +111,73 @@ void crypto_key_save_public_only_test(const String &p_in_priv_path, const String
 	bool is_equal = files_equal(p_in_pub_path, p_out_path);
 	CHECK(is_equal);
 }
+
+static Ref<TLSOptions> create_server_options() {
+	Ref<Crypto> crypto = Ref<Crypto>(Crypto::create());
+	Ref<CryptoKey> key = crypto->generate_rsa(2048);
+	return TLSOptions::server(key, crypto->generate_self_signed_certificate(key, "CN=localhost", "20140101000000", "20340101000000"));
+}
+
+void dtls_empty_datagram_test() {
+	Ref<DTLSServer> dtls_server = Ref<DTLSServer>(DTLSServer::create());
+	const Ref<TLSOptions> options = create_server_options();
+	REQUIRE(dtls_server->setup(options) == OK);
+	const IPAddress localhost("127.0.0.1");
+	Ref<UDPServer> udp_server;
+	udp_server.instantiate();
+	REQUIRE(udp_server->listen(0, localhost) == OK);
+
+	Ref<PacketPeerUDP> udp_client;
+	udp_client.instantiate();
+	REQUIRE(udp_client->connect_to_host(localhost, udp_server->get_local_port()) == OK);
+	Ref<PacketPeerDTLS> client = Ref<PacketPeerDTLS>(PacketPeerDTLS::create());
+	REQUIRE(client->connect_to_peer(udp_client, "localhost", TLSOptions::client_unsafe(options->get_own_certificate())) == OK);
+
+	// Sent below the DTLS layer, like spoofed packets would be.
+	const uint8_t data[] = { 1, 2, 3 };
+	Ref<PacketPeerDTLS> server;
+	for (int i = 0; i < 2000; i++) {
+		udp_server->poll();
+		if (udp_server->is_connection_available()) {
+			// The first attempt only sends the client its cookie.
+			server = dtls_server->take_connection(udp_server->take_connection());
+		} else if (server.is_valid()) {
+			server->poll();
+		}
+		client->poll();
+		udp_client->put_packet(data, 0);
+		if (server.is_valid() && server->get_status() == PacketPeerDTLS::STATUS_CONNECTED && client->get_status() == PacketPeerDTLS::STATUS_CONNECTED) {
+			break;
+		}
+		OS::get_singleton()->delay_usec(1000);
+	}
+	const bool connected = server.is_valid() && server->get_status() == PacketPeerDTLS::STATUS_CONNECTED && client->get_status() == PacketPeerDTLS::STATUS_CONNECTED;
+	CHECK(connected);
+	if (!connected) {
+		return;
+	}
+
+	REQUIRE(udp_client->put_packet(data, 0) == OK);
+	REQUIRE(client->put_packet(data, sizeof(data)) == OK);
+	for (int i = 0; i < 5000 && server->get_status() == PacketPeerDTLS::STATUS_CONNECTED && server->get_available_packet_count() == 0; i++) {
+		udp_server->poll();
+		server->poll();
+		OS::get_singleton()->delay_usec(1000);
+	}
+	REQUIRE(server->get_status() == PacketPeerDTLS::STATUS_CONNECTED);
+	const uint8_t *received = nullptr;
+	int size = 0;
+	REQUIRE(server->get_packet(&received, size) == OK);
+	REQUIRE(size == sizeof(data));
+	CHECK(memcmp(received, data, size) == 0);
+}
+
+void dtls_server_restart_test() {
+	const Ref<TLSOptions> options = create_server_options();
+	Ref<DTLSServer> server = Ref<DTLSServer>(DTLSServer::create());
+	REQUIRE(server->setup(options) == OK);
+	server->stop();
+	CHECK(server->setup(options) == OK);
+}
+
 } // namespace TestCryptoMbedTLS
