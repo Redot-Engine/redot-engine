@@ -1,9 +1,9 @@
 short_name = "redot"
 name = "Redot Engine"
-major = 26
-minor = 4
+major = 27
+minor = 1
 patch = 0
-status = "beta"
+status = "alpha"
 status_version = 1
 module_config = ""
 website = "https://redotengine.org"
