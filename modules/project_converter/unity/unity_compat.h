@@ -39,9 +39,8 @@
 /// Writes the bundled UnityEngine compatibility layer and the Redot C#
 /// project files (.csproj/.sln) into a baked Unity conversion.
 ///
-/// The compatibility sources are embedded in the engine binary by
-/// `tools/embed_compat.py` (see `compat_sources.h`) so converting a project
-/// does not require the engine source tree at runtime.
+/// The compatibility sources are embedded directly in `unity_compat.cpp` so
+/// converting a project does not require the engine source tree at runtime.
 namespace UnityCompat {
 /// Writes all compatibility `.cs` files folded directly into
 /// `<p_project_dir>/<p_scripts_folder>/...` alongside converted scripts.
