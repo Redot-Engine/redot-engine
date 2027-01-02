@@ -160,6 +160,7 @@ public:
 	};
 
 	static EditorSettings *get_singleton();
+	static String find_settings_file(const String &p_config_dir, int p_major, int p_minor);
 	static String get_existing_settings_path();
 	static String get_newest_settings_path();
 	static Variant get_setting_directly(const String &p_setting, const Variant &p_default = Variant());

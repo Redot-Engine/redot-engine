@@ -1233,22 +1233,31 @@ EditorSettings *EditorSettings::get_singleton() {
 	return singleton.ptr();
 }
 
-String EditorSettings::get_existing_settings_path() {
-	const String config_dir = EditorPaths::get_singleton()->get_config_dir();
-	int minor = REDOT_VERSION_MINOR;
-	String filename;
-
-	do {
-		if (REDOT_VERSION_MAJOR == 4 && minor < 3) {
-			// Minor version is used since 4.3, so special case to load older settings.
-			filename = vformat("editor_settings-%d.tres", REDOT_VERSION_MAJOR);
-			minor = -1;
-		} else {
-			filename = vformat("editor_settings-%d.%d.tres", REDOT_VERSION_MAJOR, minor);
-			minor--;
+String EditorSettings::find_settings_file(const String &p_config_dir, int p_major, int p_minor) {
+	// Redot switched to quarterly releases in 26.1. Earlier versions only share settings within a major version.
+	constexpr int FIRST_CALENDAR_YEAR = 26;
+	constexpr int LAST_QUARTER = 4;
+	const int oldest_major = MIN(p_major, FIRST_CALENDAR_YEAR);
+	for (int major = p_major; major >= oldest_major; major--) {
+		// Preserve the current major's .0 fallback, then search previous years from Q4 to Q1.
+		const int first_minor = major == p_major ? 0 : 1;
+		for (int minor = major == p_major ? p_minor : LAST_QUARTER; minor >= first_minor; minor--) {
+			if (major == 4 && minor < 3) {
+				// Before 4.3 the filename did not include the minor version.
+				const String path = p_config_dir.path_join("editor_settings-4.tres");
+				return FileAccess::exists(path) ? path : String();
+			}
+			const String path = p_config_dir.path_join(vformat("editor_settings-%d.%d.tres", major, minor));
+			if (FileAccess::exists(path)) {
+				return path;
+			}
 		}
-	} while (minor >= 0 && !FileAccess::exists(config_dir.path_join(filename)));
-	return config_dir.path_join(filename);
+	}
+	return String();
+}
+
+String EditorSettings::get_existing_settings_path() {
+	return find_settings_file(EditorPaths::get_singleton()->get_config_dir(), REDOT_VERSION_MAJOR, REDOT_VERSION_MINOR);
 }
 
 static Error _parse_direct_resource_dummy(void *p_data, VariantParser::Stream *p_stream, Ref<Resource> &r_res, int &line, String &r_err_str) {
@@ -1261,7 +1270,7 @@ Variant EditorSettings::get_setting_directly(const String &p_setting, const Vari
 	}
 
 	String config_file_path = get_existing_settings_path();
-	if (config_file_path.is_empty() || !FileAccess::exists(config_file_path)) {
+	if (config_file_path.is_empty()) {
 		return p_default;
 	}
 
@@ -1332,7 +1341,7 @@ void EditorSettings::create() {
 		ERR_FAIL_COND(!DirAccess::dir_exists_absolute(EditorPaths::get_singleton()->get_config_dir()));
 
 		config_file_path = get_existing_settings_path();
-		if (!FileAccess::exists(config_file_path)) {
+		if (config_file_path.is_empty()) {
 			config_file_path = get_newest_settings_path();
 			goto fail;
 		}
