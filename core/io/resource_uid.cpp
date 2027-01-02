@@ -263,8 +263,21 @@ Error ResourceUID::save_to_cache() {
 		uint32_t s = E.value.cs.length();
 		f->store_32(s);
 		f->store_buffer((const uint8_t *)E.value.cs.ptr(), s);
-		E.value.saved_to_cache = true;
 		cache_entries++;
+	}
+
+	// Seeking to a different position forces pending bytes to flush; a failed
+	// flush latches a stream error readable via get_error(). Verify before
+	// marking entries as saved, so a failure leaves them eligible for retry.
+	f->seek(0);
+	if (f->get_error() != OK) {
+		cache_entries = 0; // Force a full rewrite on the next call instead of appending to a partial file.
+		changed = true; // The cache was not persisted; keep it dirty so update_cache() performs that rewrite.
+		return ERR_FILE_CANT_WRITE;
+	}
+
+	for (KeyValue<ID, Cache> &E : unique_ids) {
+		E.value.saved_to_cache = true;
 	}
 
 	changed = false;
@@ -326,14 +339,28 @@ Error ResourceUID::update_cache() {
 			uint32_t s = E.value.cs.length();
 			f->store_32(s);
 			f->store_buffer((const uint8_t *)E.value.cs.ptr(), s);
-			E.value.saved_to_cache = true;
 			cache_entries++;
 		}
 	}
 
 	if (f.is_valid()) {
+		// Seeking to a different position forces the appended entries to flush;
+		// a failed flush latches a stream error readable via get_error(). Verify
+		// before rewriting the header, so a failure leaves entries eligible for retry.
 		f->seek(0);
+		if (f->get_error() != OK) {
+			cache_entries = 0; // Force a full rewrite on the next call instead of appending to a partial file.
+			return ERR_FILE_CANT_WRITE;
+		}
 		f->store_32(cache_entries); //update amount of entries
+		f->seek_end();
+		if (f->get_error() != OK) {
+			cache_entries = 0;
+			return ERR_FILE_CANT_WRITE;
+		}
+		for (KeyValue<ID, Cache> &E : unique_ids) {
+			E.value.saved_to_cache = true;
+		}
 	}
 
 	changed = false;
