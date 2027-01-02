@@ -78,6 +78,10 @@ int PacketPeerMbedDTLS::bio_recv(void *ctx, unsigned char *buf, size_t len) {
 	if (err != OK) {
 		return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 	}
+	if ((size_t)buffer_size > len) {
+		// Too big to be a valid record. Drop it without failing the connection, since the sender is unauthenticated.
+		return MBEDTLS_ERR_SSL_WANT_READ;
+	}
 	memcpy(buf, buffer, buffer_size);
 	return buffer_size;
 }

@@ -94,4 +94,10 @@ TEST_CASE("[Crypto] CryptoKey save public_only") {
 	crypto_key_save_public_only_test(in_priv_path, in_pub_path, out_path);
 }
 
+void dtls_oversized_datagram_test();
+
+TEST_CASE("[DTLSServer] Oversized datagrams are dropped") {
+	dtls_oversized_datagram_test();
+}
+
 } // namespace TestCryptoMbedTLS
