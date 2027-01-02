@@ -1733,12 +1733,14 @@ Error ResourceFormatSaverTextInstance::save(const String &p_path, const Ref<Reso
 		packed_scene = p_resource;
 	}
 
+	// The id callback may read the target file's header, so query the uid before the open below truncates it.
+	local_path = ProjectSettings::get_singleton()->localize_path(p_path);
+	ResourceUID::ID target_uid = ResourceSaver::get_resource_id_for_path(local_path, true);
+
 	Error err;
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE, &err);
 	ERR_FAIL_COND_V_MSG(err, ERR_CANT_OPEN, "Cannot save file '" + p_path + "'.");
 	Ref<FileAccess> _fref(f);
-
-	local_path = ProjectSettings::get_singleton()->localize_path(p_path);
 
 	relative_paths = p_flags & ResourceSaver::FLAG_RELATIVE_PATHS;
 	skip_editor = p_flags & ResourceSaver::FLAG_OMIT_EDITOR_PROPERTIES;
@@ -1784,10 +1786,8 @@ Error ResourceFormatSaverTextInstance::save(const String &p_path, const Ref<Reso
 		}
 		title += "format=" + itos(use_compat ? ResourceLoaderText::FORMAT_VERSION_COMPAT : ResourceLoaderText::FORMAT_VERSION) + "";
 
-		ResourceUID::ID uid = ResourceSaver::get_resource_id_for_path(local_path, true);
-
-		if (uid != ResourceUID::INVALID_ID) {
-			title += " uid=\"" + ResourceUID::get_singleton()->id_to_text(uid) + "\"";
+		if (target_uid != ResourceUID::INVALID_ID) {
+			title += " uid=\"" + ResourceUID::get_singleton()->id_to_text(target_uid) + "\"";
 		}
 
 		f->store_string(title);
