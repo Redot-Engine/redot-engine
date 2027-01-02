@@ -948,13 +948,44 @@ void reflection_process(uint ref_index, vec3 vertex, hvec3 ref_vec, hvec3 normal
 
 		reflection.rgb = hvec3(textureLod(samplerCubeArray(reflection_atlas, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec4(local_ref_vec, reflections.data[ref_index].index), sqrt(roughness) * MAX_ROUGHNESS_LOD).rgb) * sc_luminance_multiplier();
 		reflection.rgb *= half(reflections.data[ref_index].exposure_normalization);
-		reflection.a = reflection_blend;
+		reflection.a = reflection_blend * half(reflections.data[ref_index].intensity);
 
-		reflection.rgb *= half(reflections.data[ref_index].intensity);
 		reflection.rgb *= reflection.a;
 
 		reflection_accum += reflection;
 	}
+
+#ifdef LIGHT_CLEARCOAT_USED
+	if (reflections.data[ref_index].intensity > 0.0 && cc_reflection_accum.a < half(1.0)) { // compute clearcoat reflection
+		vec3 local_cc_ref_vec = (reflections.data[ref_index].local_matrix * vec4(cc_ref_vec, 0.0)).xyz;
+
+		if (reflections.data[ref_index].box_project) { // Box project.
+
+			vec3 nrdir = normalize(local_cc_ref_vec);
+			vec3 rbmax = (box_extents - local_pos) / nrdir;
+			vec3 rbmin = (-box_extents - local_pos) / nrdir;
+
+			vec3 rbminmax = mix(rbmin, rbmax, greaterThan(nrdir, vec3(0.0, 0.0, 0.0)));
+
+			float fa = min(min(rbminmax.x, rbminmax.y), rbminmax.z);
+			vec3 posonbox = local_pos + nrdir * fa;
+			local_cc_ref_vec = posonbox - reflections.data[ref_index].box_offset;
+		}
+
+		hvec4 cc_reflection;
+		half cc_reflection_blend = max(half(0.0), blend - cc_reflection_accum.a);
+
+		float cc_roughness_lod = sqrt(cc_roughness) * MAX_ROUGHNESS_LOD;
+		vec2 cc_reflection_uv = vec3_to_oct_with_border(local_cc_ref_vec, border_size);
+		cc_reflection.rgb = hvec3(textureLod(sampler2DArray(reflection_atlas, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3(cc_reflection_uv, reflections.data[ref_index].index), cc_roughness_lod).rgb) * REFLECTION_MULTIPLIER;
+		cc_reflection.rgb *= half(reflections.data[ref_index].exposure_normalization);
+		cc_reflection.a = cc_reflection_blend * half(reflections.data[ref_index].intensity);
+
+		cc_reflection.rgb *= cc_reflection.a;
+
+		cc_reflection_accum += cc_reflection;
+	}
+#endif // LIGHT_CLEARCOAT_USED
 
 	if (ambient_accum.a >= half(1.0)) {
 		return;
@@ -971,8 +1002,7 @@ void reflection_process(uint ref_index, vec3 vertex, hvec3 ref_vec, hvec3 normal
 
 			ambient_out.rgb = hvec3(textureLod(samplerCubeArray(reflection_atlas, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec4(local_amb_vec, reflections.data[ref_index].index), MAX_ROUGHNESS_LOD).rgb);
 			ambient_out.rgb *= half(reflections.data[ref_index].exposure_normalization);
-			ambient_out.rgb *= half(reflections.data[ref_index].intensity);
-			ambient_out.a = ambient_blend;
+			ambient_out.a = ambient_blend * half(reflections.data[ref_index].intensity);
 			ambient_out.rgb *= ambient_out.a;
 			ambient_accum += ambient_out;
 		} break;
@@ -981,8 +1011,7 @@ void reflection_process(uint ref_index, vec3 vertex, hvec3 ref_vec, hvec3 normal
 			half ambient_blend = max(half(0.0), blend - ambient_accum.a);
 
 			ambient_out.rgb = hvec3(reflections.data[ref_index].ambient);
-			ambient_out.rgb *= half(reflections.data[ref_index].intensity);
-			ambient_out.a = ambient_blend;
+			ambient_out.a = ambient_blend * half(reflections.data[ref_index].intensity);
 			ambient_out.rgb *= ambient_out.a;
 			ambient_accum += ambient_out;
 		} break;
