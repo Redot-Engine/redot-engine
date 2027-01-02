@@ -5,12 +5,13 @@
 #
 # தமிழ்நேரம் <anishprabu.t@gmail.com>, 2024, 2025.
 # zirzak <gdarlucas@gmail.com>, 2025.
+# "A Thousand Ships (she/her)" <over999ships@gmail.com>, 2025.
 msgid ""
 msgstr ""
 "Project-Id-Version: Godot Engine editor interface\n"
 "Report-Msgid-Bugs-To: https://github.com/godotengine/godot\n"
-"PO-Revision-Date: 2025-07-09 10:05+0000\n"
-"Last-Translator: தமிழ்நேரம் <anishprabu.t@gmail.com>\n"
+"PO-Revision-Date: 2025-10-13 10:09+0000\n"
+"Last-Translator: \"A Thousand Ships (she/her)\" <over999ships@gmail.com>\n"
 "Language-Team: Tamil <https://hosted.weblate.org/projects/godot-engine/godot/"
 "ta/>\n"
 "Language: ta\n"
@@ -18,7 +19,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8-bit\n"
 "Plural-Forms: nplurals=2; plural=n != 1;\n"
-"X-Generator: Weblate 5.13-dev\n"
+"X-Generator: Weblate 5.14-dev\n"
 
 msgid "Unset"
 msgstr "அமைக்கப்படாதது"
@@ -623,15 +624,6 @@ msgstr "முக்கோணத்தைச் சேர்க்கவும�
 
 msgid "Change BlendSpace2D Config"
 msgstr "கலப்பான் 2d கட்டமைப்பை மாற்றவும்"
-
-msgid "Change BlendSpace2D Labels"
-msgstr "கலப்புகளை மாற்றவும் 2 டி லேபிள்களை மாற்றவும்"
-
-msgid "Remove BlendSpace2D Point"
-msgstr "கலப்பு 2 டி புள்ளியை அகற்று"
-
-msgid "Remove BlendSpace2D Triangle"
-msgstr "கலப்பு 2 டி முக்கோணத்தை அகற்று"
 
 msgid "No triangles exist, so no blending can take place."
 msgstr "முக்கோணங்கள் எதுவும் இல்லை, எனவே எந்த கலப்பும் நடக்க முடியாது."
@@ -1527,17 +1519,6 @@ msgstr ""
 msgid "Add Track"
 msgstr "பாதையைச் சேர்க்கவும்"
 
-msgid ""
-"Audio tracks can only point to nodes of type:\n"
-"-AudioStreamPlayer\n"
-"-AudioStreamPlayer2D\n"
-"-AudioStreamPlayer3D"
-msgstr ""
-"ஆடியோ தடங்கள் வகையின் முனைகளை மட்டுமே சுட்டிக்காட்ட முடியும்: \n"
-"-அடியோச்ட்ரீஆம்ப்ளேயர் \n"
-"-அடியோச்ச்ட்ரீஆம்ப்ளேயர் 2 டி \n"
-"-அடியோச்ச்ட்ரீஆம்ப்ளேயர் 3 டி"
-
 msgid "Animation tracks can only point to AnimationPlayer nodes."
 msgstr "அனிமேசன் தடங்கள் அனிமேசன் பிளேயர் முனைகளை மட்டுமே சுட்டிக்காட்ட முடியும்."
 
@@ -1555,9 +1536,6 @@ msgstr "ட்ராக் பாதை தவறானது, எனவே ஒ�
 
 msgid "Track is not of type Node3D, can't insert key"
 msgstr "ட்ராக் வகை Node3D இல் இல்லை, விசையை செருக முடியாது"
-
-msgid "Track is not of type MeshInstance3D, can't insert key"
-msgstr "ட்ராக் வகை மெசின்ச்டன்ச் 3 டி அல்ல, விசையை செருக முடியாது"
 
 msgid "Track path is invalid, so can't add a method key."
 msgstr "ட்ராக் பாதை தவறானது, எனவே ஒரு முறை விசையைச் சேர்க்க முடியாது."
@@ -2414,9 +2392,6 @@ msgstr "பைபாச்"
 
 msgid "Volume"
 msgstr "தொகுதி"
-
-msgid "Channel %d, Left VU"
-msgstr "சேனல்% d, இடது"
 
 msgid "Channel %d, Right VU"
 msgstr "சேனல் %d, வலது வு"
@@ -5479,9 +5454,6 @@ msgstr "தவறான தகவல்.பிளிச்ட், மூட்�
 msgid "Invalid Info.plist, can't load."
 msgstr "தவறான info.plist, ஏற்ற முடியாது."
 
-msgid "Failed to create \"%s\" subfolder."
-msgstr "\"%A\" துணை கோப்புறையை உருவாக்கத் தவறிவிட்டது."
-
 msgid "Failed to extract thin binary."
 msgstr "மெல்லிய பைனரி பிரித்தெடுப்பதில் தோல்வி."
 
@@ -6082,9 +6054,6 @@ msgstr "பிழைத்திருத்தத்துடன் ஏற்�
 msgid "Export As Patch"
 msgstr "இணைப்பாக ஏற்றுமதி"
 
-msgid "%s Export"
-msgstr "%ஏற்றுமதி"
-
 msgid "Release"
 msgstr "வெளியீடு"
 
@@ -6507,13 +6476,6 @@ msgstr "தாவல்கள்"
 
 msgid "Zoom factor"
 msgstr "சூம் காரணி"
-
-msgid ""
-"%sMouse wheel, %s/%s: Finetune\n"
-"%s: Reset"
-msgstr ""
-"%ச்மவுச் வீல், %s/ %s: finetune \n"
-"%s: மீட்டமை"
 
 msgid "Zoom In"
 msgstr "பெரிதாக்கு"
@@ -8593,7 +8555,7 @@ msgstr "சாதாரணமாகத் திருத்தவும்"
 msgid "Edit in Recovery Mode"
 msgstr "மீட்பு பயன்முறையில் திருத்து"
 
-msgid "Backup project first"
+msgid "Back up project first"
 msgstr "முதலில் காப்புப்பிரதி திட்டம்"
 
 msgid "Convert Full Project"
@@ -9120,17 +9082,11 @@ msgstr "பலகோண புள்ளிகளைத் திருத்த�
 msgid "Delete Polygon Points"
 msgstr "பலகோண புள்ளிகளை நீக்கு"
 
-msgid "Camera2D"
-msgstr "கேமரா 2 டி"
-
 msgid "Snap the Limits to the Viewport"
 msgstr "காட்சியமைப்பிற்கான வரம்புகளை எடுக்கவும்"
 
 msgid "Create Occluder Polygon"
 msgstr "மறைமுக பலகோணத்தை உருவாக்கவும்"
-
-msgid "Convert to Parallax2D"
-msgstr "இடமிருந்து 2D ஆக மாற்றவும்"
 
 msgid "ParallaxBackground"
 msgstr "இடமாறு பேக் மைதானம்"
@@ -9169,20 +9125,8 @@ msgstr "உருவாக்குதல் ..."
 msgid "Loading emission mask requires ParticleProcessMaterial."
 msgstr "உமிழ்வு முகமூடியை ஏற்றுவதற்கு துகள் பதவி நீக்கம் தேவை."
 
-msgid "GPUParticles2D"
-msgstr "சி.பீ.யூ துகள்கள் 2 டி"
-
-msgid "Convert to CPUParticles2D"
-msgstr "Cpuparticles2d க்கு மாற்றவும்"
-
 msgid "Generation Time (sec):"
 msgstr "தலைமுறை நேரம் (நொடி):"
-
-msgid "CPUParticles2D"
-msgstr "Cpuparticles2d"
-
-msgid "Convert to GPUParticles2D"
-msgstr "சி.பீ.யூ துகள்கள் 2 டி ஆக மாற்றவும்"
 
 msgid "Remove Point from Curve"
 msgstr "வளைவிலிருந்து புள்ளியை அகற்று"
@@ -9213,9 +9157,6 @@ msgstr "வளைவை மூடு"
 
 msgid "Clear Curve Points"
 msgstr "வளைவு புள்ளிகளை அழிக்கவும்"
-
-msgid "Create Curve in Path2D"
-msgstr "பாதை 2 டி இல் வளைவை உருவாக்கவும்"
 
 msgid "Select Points"
 msgstr "புள்ளிகளைத் தேர்ந்தெடுக்கவும்"
@@ -9270,11 +9211,6 @@ msgstr "இலக்கு நிலையை அமைக்கவும்"
 
 msgid "Set Handle"
 msgstr "கைப்பிடியை அமைக்கவும்"
-
-msgid ""
-"The skeleton property of the Polygon2D does not point to a Skeleton2D node"
-msgstr ""
-"பலகோண 2 டி இன் எலும்புக்கூடு சொத்து ஒரு எலும்புக்கூடு 2 டி முனையை சுட்டிக்காட்டாது"
 
 msgid "Sync Bones"
 msgstr "எலும்புகளை ஒத்திசைக்கவும்"
@@ -9418,19 +9354,11 @@ msgstr "பலகோணம் கீழ் பேனலை மாற்றவு
 msgid "Polygon"
 msgstr "பலகோணம்"
 
-msgid "This skeleton has no bones, create some children Bone2D nodes."
-msgstr ""
-"இந்த எலும்புக்கூட்டில் எலும்புகள் இல்லை, சில குழந்தைகளை உருவாக்கவும் எலும்பு 2 டி முனைகளை "
-"உருவாக்கவும்."
-
 msgid "Set Rest Pose to Bones"
 msgstr "எலும்புகளுக்கு ஓய்வு போசை அமைக்கவும்"
 
 msgid "Create Rest Pose from Bones"
 msgstr "எலும்புகளிலிருந்து ஓய்வு போசை உருவாக்கவும்"
-
-msgid "Skeleton2D"
-msgstr "எலும்புக்கூடு 2 டி"
 
 msgid "Reset to Rest Pose"
 msgstr "போச் ஓய்வெடுக்க மீட்டமைக்கவும்"
@@ -9443,12 +9371,6 @@ msgstr "Meshinstance2d ஐ உருவாக்கவும்"
 
 msgid "MeshInstance2D Preview"
 msgstr "Meshinstance2d முன்னோட்டம்"
-
-msgid "Create Polygon2D"
-msgstr "பலகோணம் 2 டி உருவாக்கவும்"
-
-msgid "Polygon2D Preview"
-msgstr "பலகோணம் 2 டி முன்னோட்டம்"
 
 msgid "Create CollisionPolygon2D"
 msgstr "COLINSPOLYGON2D ஐ உருவாக்கவும்"
@@ -9471,14 +9393,8 @@ msgstr "வெற்று ச்ப்ரைட்டை கண்ணி என
 msgid "Invalid geometry, can't replace by mesh."
 msgstr "தவறான வடிவியல், கண்ணி மூலம் மாற்ற முடியாது."
 
-msgid "Convert to MeshInstance2D"
-msgstr "Meshinstance2d க்கு மாற்றவும்"
-
 msgid "Invalid geometry, can't create polygon."
 msgstr "தவறான வடிவியல், பலகோணத்தை உருவாக்க முடியாது."
-
-msgid "Convert to Polygon2D"
-msgstr "பலகோண 2 டி ஆக மாற்றவும்"
 
 msgid "Invalid geometry, can't create collision polygon."
 msgstr "தவறான வடிவியல், மோதல் பலகோணத்தை உருவாக்க முடியாது."
@@ -9494,9 +9410,6 @@ msgstr "Lightoccluder2d உடன்பிறப்பை உருவாக்�
 
 msgid "Sprite's region needs to be enabled in the inspector."
 msgstr "ச்ப்ரைட்டின் பகுதி இன்ச்பெக்டரில் இயக்கப்பட வேண்டும்."
-
-msgid "Sprite2D"
-msgstr "ச்ப்ரைட் 2 டி"
 
 msgid "Drag to Resize Region Rect"
 msgstr "பிராந்திய செவ்வகத்தை மறுஅளவிடுவதற்கு இழுக்கவும்"
@@ -9848,13 +9761,6 @@ msgstr "தேர்ந்தெடுக்கப்பட்ட டில்�
 msgid "The edited layer is disabled or invisible"
 msgstr "திருத்தப்பட்ட அடுக்கு முடக்கப்பட்டுள்ளது அல்லது கண்ணுக்கு தெரியாதது"
 
-msgid ""
-"The edited TileMap or TileMapLayer node has no TileSet resource.\n"
-"Create or load a TileSet resource in the Tile Set property in the inspector."
-msgstr ""
-"திருத்தப்பட்ட டிலேமேப் அல்லது டில்மாபிளேயர் முனைக்கு டைல்செட் வளம் இல்லை. \n"
-"இன்ச்பெக்டரில் டைல் செட் சொத்தில் ஒரு டைல்செட் வளத்தை உருவாக்கவும் அல்லது ஏற்றவும்."
-
 msgid "Select Next Tile Map Layer"
 msgstr "அடுத்த ஓடு வரைபட அடுக்கைத் தேர்ந்தெடுக்கவும்"
 
@@ -9872,12 +9778,6 @@ msgstr "அடுத்த அடுக்கைத் தேர்ந்தெ�
 
 msgid "Select all layers"
 msgstr "அனைத்து அடுக்குகளையும் தேர்ந்தெடுக்கவும்"
-
-msgid "Select all TileMapLayers in scene"
-msgstr "காட்சியில் உள்ள அனைத்து டில்மேப்லேயர்களையும் தேர்ந்தெடுக்கவும்"
-
-msgid "Highlight Selected TileMap Layer"
-msgstr "தேர்ந்தெடுக்கப்பட்ட டில்மேப் லேயரை முன்னிலைப்படுத்தவும்"
 
 msgid "Toggle grid visibility."
 msgstr "கட்டம் தெரிவுநிலையை மாற்றவும்."
@@ -10431,9 +10331,6 @@ msgstr "தற்போதைய குழுவில் தெளிவான 
 msgid "Preview"
 msgstr "முன்னோட்டம்"
 
-msgid "Change AudioStreamPlayer3D Emission Angle"
-msgstr "ஆடியோச்ட்ரீஆம்ப்ளேயர் 3 டி உமிழ்வு கோணத்தை மாற்றவும்"
-
 msgid "Change Camera FOV"
 msgstr "கேமரா FOV ஐ மாற்றவும்"
 
@@ -10503,14 +10400,6 @@ msgstr "வீடியோ ரேம் அளவு: %s mb ( %s)"
 msgid "Bake SDF"
 msgstr "சுட்டு SDF"
 
-msgid ""
-"No faces detected during GPUParticlesCollisionSDF3D bake.\n"
-"Check whether there are visible meshes matching the bake mask within its "
-"extents."
-msgstr ""
-"Gpuparticlescollissdf3d சுட்டுக்கொள்ளும் போது எந்த முகங்களும் கண்டறியப்படவில்லை. \n"
-"சுட்டுக்கொள்ள முகமூடியுடன் பொருந்தக்கூடிய புலப்படும் மெச்கள் உள்ளனவா என்பதை சரிபார்க்கவும்."
-
 msgid "Select path for SDF Texture"
 msgstr "SDF அமைப்புக்கான பாதையைத் தேர்ந்தெடுக்கவும்"
 
@@ -10534,24 +10423,6 @@ msgid ""
 msgstr ""
 "லைட்மாப்பிங் ஆதரவுடன் ஒரு காட்சியை இறக்குமதி செய்ய, இறக்குமதி கப்பல்துறையில் நிலையான "
 "லைட்மாப்களுக்கு மெச்கள்> லைட் பேக்கிங்கை அமைக்கவும்."
-
-msgid ""
-"To enable lightmapping support on a primitive mesh, edit the PrimitiveMesh "
-"resource in the inspector and check Add UV2."
-msgstr ""
-"ஒரு பழமையான கண்ணி மீது லைட்மாப்பிங் ஆதரவை இயக்க, இன்ச்பெக்டரில் ப்ரிமிடிவ்மேச் வளத்தைத் "
-"திருத்தி, UV2 ஐச் சேர் சரிபார்க்கவும்."
-
-msgid ""
-"To enable lightmapping support on a CSG mesh, select the root CSG node and "
-"choose CSG > Bake Mesh Instance at the top of the 3D editor viewport.\n"
-"Select the generated MeshInstance3D node and choose Mesh > Unwrap UV2 for "
-"Lightmap/AO at the top of the 3D editor viewport."
-msgstr ""
-"சி.எச்.சி கண்ணி மீது லைட்மாப்பிங் ஆதரவை இயக்க, ரூட் சி.எச்.சி முனையைத் தேர்ந்தெடுத்து, 3 "
-"டி எடிட்டர் வியூபோர்ட்டின் மேற்புறத்தில் சி.எச்.சி> பேக் மெச் நிகழ்வைத் தேர்வுசெய்க. \n"
-"உருவாக்கப்பட்ட மெசின்ச்டன்ச் 3 டி முனையைத் தேர்ந்தெடுத்து, 3 டி எடிட்டர் வியூபோர்ட்டின் "
-"மேற்புறத்தில் லைட்மேப்/ஏஓவுக்கு மெச்> அவிழ்க்க UV2 ஐத் தேர்வுசெய்க."
 
 msgid ""
 "Failed creating lightmap images. Make sure the lightmap destination path is "
@@ -10666,9 +10537,6 @@ msgstr ""
 msgid "Unwrap UV2"
 msgstr "UV2 ஐ அவிழ்த்து விடுங்கள்"
 
-msgid "Contained Mesh is not of type ArrayMesh."
-msgstr "கண்ணி கொண்ட கண்ணி வகை அரேர்மேசில் இல்லை."
-
 msgid "Can't unwrap mesh with blend shapes."
 msgstr "கலப்பு வடிவங்களுடன் கண்ணி அவிழ்க்க முடியாது."
 
@@ -10695,9 +10563,6 @@ msgstr "Meshinstance3d க்கு ஒரு கண்ணி இல்லை."
 
 msgid "Mesh has no surface to create outlines from."
 msgstr "கண்ணாடியை உருவாக்க கண்ணி இல்லை."
-
-msgid "Mesh primitive type is not PRIMITIVE_TRIANGLES."
-msgstr "கண்ணி பழமையான வகை பழமையான_ ட்ரையங்கில்ச் அல்ல."
 
 msgid "Could not create outline."
 msgstr "அவுட்லைன் உருவாக்க முடியவில்லை."
@@ -10755,10 +10620,6 @@ msgstr "மோதல் வடிவங்களை உடன்பிறப்�
 msgid "Static Body Child"
 msgstr "நிலையான உடல் குழந்தை"
 
-msgid "Creates a StaticBody3D as child and assigns collision shapes to it."
-msgstr ""
-"குழந்தையாக ஒரு நிலையான உடலை 3D ஐ உருவாக்கி அதற்கு மோதல் வடிவத்தை ஒதுக்குகிறது."
-
 msgid "Collision Shape Type"
 msgstr "மோதல் வடிவ வகை"
 
@@ -10808,9 +10669,6 @@ msgstr ""
 
 msgid "UV Channel Debug"
 msgstr "புற ஊதா சேனல் பிழைத்திருத்தம்"
-
-msgid "Create NavigationMesh"
-msgstr "நேவிகேசன்மேசை உருவாக்கவும்"
 
 msgid ""
 "Before converting a rendering mesh to a navigation mesh, please verify:\n"
@@ -10875,9 +10733,6 @@ msgstr "எந்த கண்ணி மூலமும் குறிப்ப
 
 msgid "Mesh source is invalid (invalid path)."
 msgstr "மெச் மூலமானது தவறானது (தவறான பாதை)."
-
-msgid "Mesh source is invalid (not a MeshInstance3D)."
-msgstr "மெச் மூலமானது தவறானது (மெசின்ச்டன்ச் 3 டி அல்ல)."
 
 msgid "Mesh source is invalid (contains no Mesh resource)."
 msgstr "மெச் மூலமானது தவறானது (கண்ணி வளம் இல்லை)."
@@ -11175,24 +11030,8 @@ msgstr "சாதாரண இடையக"
 msgid "Shadow Atlas"
 msgstr "நிழல் அட்லச்"
 
-msgid ""
-"Displays the shadow atlas used for positional (omni/spot) shadow mapping.\n"
-"Requires a visible OmniLight3D or SpotLight3D node with shadows enabled to "
-"have a visible effect."
-msgstr ""
-"நிலை (ஆம்னி/ச்பாட்) நிழல் மேப்பிங்கிற்கு பயன்படுத்தப்படும் நிழல் அட்லசைக் காட்டுகிறது. \n"
-"புலப்படும் ஓம்னிலைட் 3 டி அல்லது ச்பாட்லைட் 3 டி முனை தேவைப்படுகிறது."
-
 msgid "Directional Shadow Map"
 msgstr "திசை நிழல் வரைபடம்"
-
-msgid ""
-"Displays the shadow map used for directional shadow mapping.\n"
-"Requires a visible DirectionalLight3D node with shadows enabled to have a "
-"visible effect."
-msgstr ""
-"திசை நிழல் மேப்பிங்கிற்கு பயன்படுத்தப்படும் நிழல் வரைபடத்தைக் காட்டுகிறது. \n"
-"காணக்கூடிய திசைதிருப்பல்"
 
 msgid "Decal Atlas"
 msgstr "டெக்கால் அட்லச்"
@@ -11277,11 +11116,7 @@ msgid ""
 msgstr "குறைந்தது ஒரு omnilight3d ஆல் பாதிக்கப்படும் பிக்சல்களின் ஓடுகளை சிறப்பம்சங்கள்."
 
 msgid "SpotLight3D Cluster"
-msgstr "ச்பாட்லைட் 3 டி கிளச்டர்"
-
-msgid ""
-"Highlights tiles of pixels that are affected by at least one SpotLight3D."
-msgstr "குறைந்தது ஒரு ச்பாட்லைட் 3 டி ஆல் பாதிக்கப்படும் பிக்சல்களின் ஓடுகளை சிறப்பம்சங்கள்."
+msgstr "SpotLight3D கிளச்டர்"
 
 msgid "Decal Cluster"
 msgstr "டெக்கால் கிளச்டர்"
@@ -11597,13 +11432,6 @@ msgstr ""
 msgid "Group"
 msgstr "குழு"
 
-msgid ""
-"Ungroups the selected node from its children. Child nodes will be individual "
-"items in 2D and 3D view."
-msgstr ""
-"தேர்ந்தெடுக்கப்பட்ட முனையை அதன் குழந்தைகளிடமிருந்து குழுவை உருவாக்குகிறது. குழந்தை "
-"முனைகள் 2 டி மற்றும் 3 டி பார்வையில் தனிப்பட்ட பொருட்களாக இருக்கும்."
-
 msgid "Ungroup"
 msgstr "குழு"
 
@@ -11618,15 +11446,6 @@ msgstr "உள்ளக இடத்தைப் பயன்படுத்த�
 
 msgid "Use Snap"
 msgstr "ச்னாப் பயன்படுத்தவும்"
-
-msgid ""
-"Toggle preview sunlight.\n"
-"If a DirectionalLight3D node is added to the scene, preview sunlight is "
-"disabled."
-msgstr ""
-"முன்னோட்ட சூரிய ஒளியை நிலைநிறுத்துங்கள். \n"
-"காட்சியில் ஒரு திசைஅலைட் 3 டி முனை சேர்க்கப்பட்டால், முன்னோட்டம் சூரிய ஒளி "
-"முடக்கப்பட்டுள்ளது."
 
 msgid ""
 "Toggle preview environment.\n"
@@ -11814,16 +11633,6 @@ msgstr "நிழல் அதிகபட்ச தூரம்"
 msgid "Add Sun to Scene"
 msgstr "காட்சியில் சூரியனைச் சேர்க்கவும்"
 
-msgid ""
-"Adds a DirectionalLight3D node matching the preview sun settings to the "
-"current scene.\n"
-"Hold Shift while clicking to also add the preview environment to the current "
-"scene."
-msgstr ""
-"தற்போதைய காட்சிக்கு முன்னோட்ட சூரிய அமைப்புகளுடன் பொருந்தக்கூடிய ஒரு திசைஅலைட் 3 டி "
-"முனையைச் சேர்க்கிறது. \n"
-"தற்போதைய காட்சியில் முன்னோட்ட சூழலைச் சேர்க்க சொடுக்கு செய்யும் போது சிப்டை வைத்திருங்கள்."
-
 msgid "Preview Environment"
 msgstr "முன்னோட்டம் சூழல்"
 
@@ -11870,16 +11679,6 @@ msgid ""
 msgstr ""
 "மறைமுகத்திற்கான சேமிக்கும் பாதையை தீர்மானிக்க முடியாது. \n"
 "உங்கள் காட்சியைச் சேமித்து மீண்டும் முயற்சிக்கவும்."
-
-msgid ""
-"No meshes to bake.\n"
-"Make sure there is at least one MeshInstance3D node in the scene whose visual "
-"layers are part of the OccluderInstance3D's Bake Mask property."
-msgstr ""
-"சுட மெச்கள் இல்லை. \n"
-"காட்சியில் குறைந்தது ஒரு மெசின்ச்டன்ச் 3 டி முனை இருப்பதை உறுதிப்படுத்திக் கொள்ளுங்கள், அதன் "
-"காட்சி அடுக்குகள் Occluderinstance3d இன் சுட்டுக்கொள்ள முகமூடி சொத்தின் ஒரு பகுதியாக "
-"உள்ளன."
 
 msgid "Could not save the new occluder at the specified path:"
 msgstr "புதிய மறைவாளரை குறிப்பிட்ட பாதையில் சேமிக்க முடியவில்லை:"
@@ -11938,17 +11737,8 @@ msgstr "'துகள் பதவி நீக்கம்' வகையின�
 msgid "Create Emission Points"
 msgstr "உமிழ்வு புள்ளிகளை உருவாக்கவும்"
 
-msgid "GPUParticles3D"
-msgstr "சி.பீ.யூ துகள்கள் 3 டி"
-
-msgid "Convert to CPUParticles3D"
-msgstr "Cpuparticles3d க்கு மாற்றவும்"
-
 msgid "CPUParticles3D"
 msgstr "Cpuparticles3d"
-
-msgid "Convert to GPUParticles3D"
-msgstr "GPU துகள்கள் 3D ஆக மாற்றவும்"
 
 msgid "Curve Point #"
 msgstr "வளைவு புள்ளி #"
@@ -12010,9 +11800,6 @@ msgstr "பிளவு பிரிவு (வளைவில்)"
 msgid "Move Joint"
 msgstr "கூட்டு நகர்த்தவும்"
 
-msgid "Create Polygon3D"
-msgstr "பலகோணம் 3 டி உருவாக்கவும்"
-
 msgid "Edit Poly"
 msgstr "பாலி திருத்து"
 
@@ -12052,15 +11839,8 @@ msgstr "எலும்புக்கு மேனிலை தரவு '%s' �
 msgid "Set Bone Rest"
 msgstr "எலும்பு ஓய்வு அமைக்கவும்"
 
-msgid "Cannot create a physical skeleton for a Skeleton3D node with no bones."
-msgstr ""
-"எலும்புகள் இல்லாத எலும்புக்கூடு 3 டி முனைக்கு உடல் எலும்புக்கூட்டை உருவாக்க முடியாது."
-
 msgid "Create physical bones"
 msgstr "உடல் எலும்புகளை உருவாக்கவும்"
-
-msgid "Cannot export a SkeletonProfile for a Skeleton3D node with no bones."
-msgstr "எலும்புகள் இல்லாத எலும்புக்கூடு 3 டி முனைக்கு எலும்புக்கூடு துளைக்க முடியாது."
 
 msgid "Export Skeleton Profile As..."
 msgstr "எலும்புக்கூடு சுயவிவரத்தை ஏற்றுமதி செய்யுங்கள் ..."
@@ -12073,9 +11853,6 @@ msgstr "எலும்பு மாற்றவும்"
 
 msgid "Revert"
 msgstr "மாற்றியமைக்கவும்"
-
-msgid "Skeleton3D"
-msgstr "எலும்புக்கூடு 3 டி"
 
 msgid "Reset All Bone Poses"
 msgstr "அனைத்து எலும்பு போச்களையும் மீட்டமைக்கவும்"
@@ -12300,9 +12077,6 @@ msgstr "பேச்ட் போச்"
 msgid "Clear Guides"
 msgstr "தெளிவான வழிகாட்டிகள்"
 
-msgid "Create Custom Bone2D(s) from Node(s)"
-msgstr "முனை (கள்) இலிருந்து தனிப்பயன் எலும்பு 2 டி (களை) உருவாக்கவும்"
-
 msgid "Zoom to 3.125%"
 msgstr "3.125% வரை பெரிதாக்கவும்"
 
@@ -12407,9 +12181,6 @@ msgstr "எலும்புக்கூடு விருப்பங்க�
 
 msgid "Show Bones"
 msgstr "எலும்புகளைக் காட்டு"
-
-msgid "Make Bone2D Node(s) from Node(s)"
-msgstr "முனை (கள்) இலிருந்து எலும்பு 2 டி முனை (களை) உருவாக்குங்கள்"
 
 msgid "Show"
 msgstr "காட்டு"
@@ -14087,10 +13858,7 @@ msgid "Toggle SpriteFrames Bottom Panel"
 msgstr "ச்ப்ரைட்ஃப்ரேம்கள் கீழ் பேனலை மாற்றவும்"
 
 msgid "Move GradientTexture2D Fill Point"
-msgstr "சாய்வு அமைப்பு 2 டி நிரப்பு புள்ளியை நகர்த்தவும்"
-
-msgid "Swap GradientTexture2D Fill Points"
-msgstr "சாய்வு அமைப்பு 2 டி நிரப்பு புள்ளிகளை மாற்றவும்"
+msgstr "GradientTexture2D நிரப்பு புள்ளியை நகர்த்தவும்"
 
 msgid "Swap Gradient Fill Points"
 msgstr "சாய்வு நிரப்பு புள்ளிகளை மாற்றவும்"
@@ -14827,9 +14595,6 @@ msgstr "மொபைல் ரெண்டரர்"
 
 msgid "Vulkan"
 msgstr "வல்கன்"
-
-msgid "D3D12"
-msgstr "தாத் 12"
 
 msgid "Metal"
 msgstr "மாழை"
@@ -17219,9 +16984,6 @@ msgstr ""
 msgid "CSG operation returned an empty mesh."
 msgstr "சி.எச்.சி செயல்பாடு ஒரு வெற்று கண்ணி திரும்பியது."
 
-msgid "Create baked CSGShape3D Mesh Instance"
-msgstr "வேகவைத்த csgshape3d மெச் உதாரணத்தை உருவாக்கவும்"
-
 msgid ""
 "Can not add a baked collision shape as sibling for the scene root.\n"
 "Move the CSG root node below a parent node."
@@ -17798,28 +17560,6 @@ msgstr "END_POSITION ஐ அமைக்கவும்"
 msgid "Create Navigation Polygon"
 msgstr "வழிசெலுத்தல் பலகோணத்தை உருவாக்கவும்"
 
-msgid "Bake NavigationPolygon"
-msgstr "நேவிகேசன் பேலிகான் சுட்டுக்கொள்ளுங்கள்"
-
-msgid ""
-"Bakes the NavigationPolygon by first parsing the scene for source geometry "
-"and then creating the navigation polygon vertices and polygons."
-msgstr ""
-"மூல வடிவவியலுக்கான காட்சியை முதலில் பாகுபடுத்தி, பின்னர் வழிசெலுத்தல் பலகோண "
-"செங்குத்துகள் மற்றும் பலகோணங்களை உருவாக்குவதன் மூலம் நேவிகேசன் போலிகானை சுட்டுக்கொள்ளுங்கள்."
-
-msgid "Clear NavigationPolygon"
-msgstr "தெளிவான நேவிகேசன் பாலிகான்"
-
-msgid "Clears the internal NavigationPolygon outlines, vertices and polygons."
-msgstr "உள் நேவிகேசன் பாலிகான் வெளிப்புறங்கள், செங்குத்துகள் மற்றும் பலகோணங்களை அழிக்கிறது."
-
-msgid ""
-"A NavigationPolygon resource must be set or created for this node to work."
-msgstr ""
-"இந்த முனை வேலை செய்ய ஒரு நேவிகேசன் பேலிகான் வளத்தை அமைக்க வேண்டும் அல்லது உருவாக்க "
-"வேண்டும்."
-
 msgid "Start Position"
 msgstr "தொடக்க நிலை"
 
@@ -17871,10 +17611,6 @@ msgstr "புரட்டுதல்"
 msgid "Remove all vertices?"
 msgstr "எல்லா செங்குத்துகளையும் அகற்றவா?"
 
-msgid "A NavigationMesh resource must be set or created for this node to work."
-msgstr ""
-"இந்த முனை வேலை செய்ய ஒரு நேவிகேசன்மேச் வளத்தை அமைக்க வேண்டும் அல்லது உருவாக்க வேண்டும்."
-
 msgid ""
 "Cannot generate navigation mesh because it does not belong to the edited "
 "scene. Make it unique first."
@@ -17896,21 +17632,12 @@ msgstr ""
 "வழிசெலுத்தல் கண்ணி உருவாக்க முடியாது, ஏனெனில் சான்று மற்றொரு வகையிலிருந்து இறக்குமதி "
 "செய்யப்பட்டது."
 
-msgid "Bake NavigationMesh"
-msgstr "பேக் நேவிகேசன்மேச்"
-
 msgid ""
 "Bakes the NavigationMesh by first parsing the scene for source geometry and "
 "then creating the navigation mesh vertices and polygons."
 msgstr ""
 "மூல வடிவவியலுக்கான காட்சியை முதலில் பாகுபடுத்தி, பின்னர் வழிசெலுத்தல் கண்ணி செங்குத்துகள் "
 "மற்றும் பலகோணங்களை உருவாக்குவதன் மூலம் நேவிகேசன்மேசை சுட்டுக்கொள்ளுங்கள்."
-
-msgid "Clear NavigationMesh"
-msgstr "தெளிவான நேவிகேசன்மேச்"
-
-msgid "Clears the internal NavigationMesh vertices and polygons."
-msgstr "உள் நேவிகேசன்மேச் செங்குத்துகள் மற்றும் பலகோணங்களை அழிக்கிறது."
 
 msgid "Toggles whether the noise preview is computed in 3D space."
 msgstr "ஒலி முன்னோட்டம் 3D இடத்தில் கணக்கிடப்பட்டதா என்பதை மாற்றுகிறது."
@@ -18689,13 +18416,6 @@ msgid "The notarization process generally takes less than an hour."
 msgstr "அறிவிப்பு செயல்முறை பொதுவாக ஒரு மணி நேரத்திற்கும் குறைவாகவே ஆகும்."
 
 msgid ""
-"You can check progress manually by opening a Terminal and running the "
-"following command:"
-msgstr ""
-"ஒரு முனையத்தைத் திறந்து பின்வரும் கட்டளையை இயக்குவதன் மூலம் முன்னேற்றத்தை கைமுறையாக "
-"சரிபார்க்கலாம்:"
-
-msgid ""
 "Run the following command to staple the notarization ticket to the exported "
 "application (optional):"
 msgstr ""
@@ -19056,13 +18776,6 @@ msgid "Run exported project on remote Windows system"
 msgstr "தொலைநிலை சாளரங்கள் கணினியில் ஏற்றுமதி திட்டத்தை இயக்கவும்"
 
 msgid ""
-"A SpriteFrames resource must be created or set in the \"Sprite Frames\" "
-"property in order for AnimatedSprite2D to display frames."
-msgstr ""
-"அனிமேசன் செய்யப்பட்டச்பிரைட் 2 டி பிரேம்களைக் காண்பிப்பதற்காக ஒரு ச்பிரிட்ஃப்ரேம்ச் வளத்தை "
-"உருவாக்க வேண்டும் அல்லது \"ச்பிரிட் பிரேம்கள்\" சொத்தில் அமைக்க வேண்டும்."
-
-msgid ""
 "Ancestor \"%s\" clips its children, so this CanvasGroup will not function "
 "properly."
 msgstr ""
@@ -19100,13 +18813,6 @@ msgstr ""
 "பதிக்கப்படவில்லை."
 
 msgid ""
-"Particles2D animation requires the usage of a CanvasItemMaterial with "
-"\"Particles Animation\" enabled."
-msgstr ""
-"துகள்கள் 2 டி அனிமேசனுக்கு \"துகள்கள் அனிமேசன்\" இயக்கப்பட்ட கேன்வாசிடெமேட்டரியலின் "
-"பயன்பாடு தேவைப்படுகிறது."
-
-msgid ""
 "Particle trails are only available when using the Forward+ or Mobile "
 "renderers."
 msgstr ""
@@ -19131,18 +18837,11 @@ msgid "The occluder polygon for this occluder is empty. Please draw a polygon."
 msgstr "இந்த மறைமுகத்திற்கான மறைமுக பலகோணம் காலியாக உள்ளது. பலகோணத்தை வரையவும்."
 
 msgid ""
-"The NavigationAgent2D can be used only under a Node2D inheriting parent node."
-msgstr "வழிசெலுத்தல்"
-
-msgid ""
 "NavigationLink2D start position should be different than the end position to "
 "be useful."
 msgstr ""
 "NavigationLink2d தொடக்க நிலை பயனுள்ளதாக இருக்கும் இறுதி நிலையை விட வித்தியாசமாக "
 "இருக்க வேண்டும்."
-
-msgid "NavigationObstacle2D does not support negative or zero scaling."
-msgstr "AavigationObstacle2d எதிர்மறை அல்லது சுழிய அளவிடலை ஆதரிக்காது."
 
 msgid ""
 "The agent radius can only be scaled uniformly. The largest value along the "
@@ -19157,22 +18856,10 @@ msgid "Skew has no effect on the agent radius."
 msgstr "முகவர் ஆரம் மீது வளைவு எந்த விளைவையும் ஏற்படுத்தாது."
 
 msgid ""
-"A NavigationPolygon resource must be set or created for this node to work. "
-"Please set a property or draw a polygon."
-msgstr ""
-"இந்த முனை வேலை செய்ய ஒரு நேவிகேசன் பேலிகான் வளத்தை அமைக்க வேண்டும் அல்லது உருவாக்க "
-"வேண்டும். தயவுசெய்து ஒரு சொத்தை அமைக்கவும் அல்லது பலகோணத்தை வரையவும்."
-
-msgid ""
 "ParallaxLayer node only works when set as child of a ParallaxBackground node."
 msgstr ""
 "இடமாறு பேக் கிரவுண்ட் முனையின் குழந்தையாக அமைக்கப்பட்டால் மட்டுமே இடமாறு லேயர் முனை வேலை "
 "செய்கிறது."
-
-msgid "PathFollow2D only works when set as a child of a Path2D node."
-msgstr ""
-"PathFollow2D ஒரு பாதை 2 டி முனையின் குழந்தையாக அமைக்கப்படும்போது மட்டுமே "
-"செயல்படுகிறது."
 
 msgid ""
 "This node has no shape, so it can't collide or interact with other objects.\n"
@@ -19193,19 +18880,11 @@ msgstr ""
 "தயவுசெய்து இதை ஒரு வடிவத்தைக் கொடுக்க AREA2D, staticbody2d, rigidbody2d, "
 "raterbody2d, முதலியன குழந்தையாக மட்டுமே இதைப் பயன்படுத்தவும்."
 
-msgid "An empty CollisionPolygon2D has no effect on collision."
-msgstr "வெற்று மோதல் பாலிகோன் 2 டி மோதலில் எந்த விளைவையும் ஏற்படுத்தாது."
-
 msgid "Invalid polygon. At least 3 points are needed in 'Solids' build mode."
 msgstr "தவறான பலகோணம். 'திடப்பொருட்கள்' உருவாக்க பயன்முறையில் குறைந்தது 3 புள்ளிகள் தேவை."
 
 msgid "Invalid polygon. At least 2 points are needed in 'Segments' build mode."
 msgstr "தவறான பலகோணம். 'பிரிவுகள்' உருவாக்க பயன்முறையில் குறைந்தது 2 புள்ளிகள் தேவை."
-
-msgid ""
-"The One Way Collision property will be ignored when the collision object is "
-"an Area2D."
-msgstr "மோதல் பொருள் ஒரு பகுதி 2 டி ஆக இருக்கும்போது மோதல் சொத்து புறக்கணிக்கப்படும்."
 
 msgid ""
 "CollisionShape2D only serves to provide a collision shape to a "
@@ -19232,80 +18911,10 @@ msgstr ""
 "விருப்பங்களைக் கொண்டுள்ளது. அதற்கு பதிலாக CollisionPolygon2D முனையைப் பயன்படுத்துவதைக் "
 "கவனியுங்கள்."
 
-msgid "Node A and Node B must be PhysicsBody2Ds"
-msgstr "முனை A மற்றும் முனை B இயற்பியல் பாடி 2DS ஆக இருக்க வேண்டும்"
-
-msgid "Node A must be a PhysicsBody2D"
-msgstr "முனை A ஒரு இயற்பியல் பாடி 2 டி ஆக இருக்க வேண்டும்"
-
-msgid "Node B must be a PhysicsBody2D"
-msgstr "முனை பி ஒரு இயற்பியல் பாடி 2 டி ஆக இருக்க வேண்டும்"
-
-msgid "Joint is not connected to two PhysicsBody2Ds"
-msgstr "கூட்டு இரண்டு இயற்பியல் பாடி 2 டிசுடன் இணைக்கப்படவில்லை"
-
-msgid "Node A and Node B must be different PhysicsBody2Ds"
-msgstr "முனை A மற்றும் முனை B ஆகியவை வெவ்வேறு இயற்பியல் பாடி 2DS ஆக இருக்க வேண்டும்"
-
-msgid ""
-"A PhysicalBone2D only works with a Skeleton2D or another PhysicalBone2D as a "
-"parent node!"
-msgstr ""
-"ஒரு இயற்பியல் எலும்பு 2 டி ஒரு எலும்புக்கூடு 2 டி அல்லது மற்றொரு இயற்பியல் எலும்பு 2 டி "
-"உடன் பெற்றோர் முனையாக மட்டுமே வேலை செய்கிறது!"
-
-msgid ""
-"A PhysicalBone2D needs to be assigned to a Bone2D node in order to function! "
-"Please set a Bone2D node in the inspector."
-msgstr ""
-"செயல்பட ஒரு phesorybone2d ஒரு BONE2D முனைக்கு ஒதுக்கப்பட வேண்டும்! தயவுசெய்து ஒரு "
-"எலும்பு 2 டி முனையை இன்ச்பெக்டரில் அமைக்கவும்."
-
-msgid ""
-"A PhysicalBone2D node should have a Joint2D-based child node to keep bones "
-"connected! Please add a Joint2D-based node as a child to this node!"
-msgstr ""
-"ஒரு இயற்பியல் எலும்பு 2 டி முனைக்கு எலும்புகளை இணைக்க ஒரு கூட்டு 2 டி அடிப்படையிலான "
-"குழந்தை முனை இருக்க வேண்டும்! இந்த முனைக்கு குழந்தையாக ஒரு கூட்டு 2 டி அடிப்படையிலான "
-"முனையைச் சேர்க்கவும்!"
-
-msgid ""
-"PhysicsBody2D will not work correctly on a non-interpolated branch of the "
-"SceneTree.\n"
-"Check the node's inherited physics_interpolation_mode."
-msgstr ""
-"இயற்பியல் பாடி 2 டி காட்சியின் இடைக்கணிப்பு அல்லாத கிளையில் சரியாக வேலை செய்யாது. \n"
-"முனையின் பரம்பரை இயற்பியல்_இண்டர்போலேசன்_மோட் சரிபார்க்கவும்."
-
-msgid ""
-"Size changes to RigidBody2D will be overridden by the physics engine when "
-"running.\n"
-"Change the size in children collision shapes instead."
-msgstr ""
-"ரிகிட் பாடி 2 டி இன் அளவு மாற்றங்கள் இயங்கும் போது இயற்பியல் இயந்திரத்தால் மீறப்படும். \n"
-"அதற்கு பதிலாக குழந்தைகள் மோதல் வடிவங்களில் அளவை மாற்றவும்."
-
 msgid ""
 "This node cannot interact with other objects unless a Shape2D is assigned."
 msgstr ""
 "ஒரு Shape2D ஒதுக்கப்படாவிட்டால் இந்த முனை மற்ற பொருள்களுடன் தொடர்பு கொள்ள முடியாது."
-
-msgid "Path property must point to a valid Node2D node to work."
-msgstr "பாதை சொத்து வேலை செய்ய சரியான முனை 2 டி முனையை சுட்டிக்காட்ட வேண்டும்."
-
-msgid "This Bone2D chain should end at a Skeleton2D node."
-msgstr "இந்த எலும்பு 2 டி சங்கிலி ஒரு எலும்புக்கூடு 2 டி முனையில் முடிவடைய வேண்டும்."
-
-msgid "A Bone2D only works with a Skeleton2D or another Bone2D as parent node."
-msgstr ""
-"ஒரு எலும்பு 2 டி ஒரு எலும்புக்கூடு 2 டி அல்லது மற்றொரு எலும்பு 2 டி உடன் பெற்றோர் "
-"முனையாக மட்டுமே வேலை செய்கிறது."
-
-msgid ""
-"This bone lacks a proper REST pose. Go to the Skeleton2D node and set one."
-msgstr ""
-"இந்த எலும்புக்கு சரியான ஓய்வு போச் இல்லை. எலும்புக்கூடு 2 டி முனைக்குச் சென்று ஒன்றை "
-"அமைக்கவும்."
 
 msgid ""
 "The TileMap node is deprecated as it is superseded by the use of multiple "
@@ -19359,22 +18968,6 @@ msgstr ""
 msgid ""
 "Forward axis and primary rotation axis must not be parallel in setting %s."
 msgstr "முன்னோக்கி அச்சு மற்றும் முதன்மை சுழற்சி அச்சு %s அமைப்பதில் இணையாக இருக்கக்கூடாது."
-
-msgid ""
-"External Skeleton3D node not set! Please set a path to an external Skeleton3D "
-"node."
-msgstr ""
-"வெளிப்புற எலும்புக்கூடு 3 டி முனை அமைக்கப்படவில்லை! வெளிப்புற எலும்புக்கூடு 3 டி "
-"முனைக்கு ஒரு பாதையை அமைக்கவும்."
-
-msgid ""
-"Parent node is not a Skeleton3D node! Please use an external Skeleton3D if "
-"you intend to use the BoneAttachment3D without it being a child of a "
-"Skeleton3D node."
-msgstr ""
-"பெற்றோர் முனை ஒரு எலும்புக்கூடு 3 டி முனை அல்ல! எலும்புக்கூடு 3 டி முனையின் குழந்தையாக "
-"இல்லாமல் போனெட்டாக்மென்ட் 3 டி பயன்படுத்த விரும்பினால் தயவுசெய்து வெளிப்புற எலும்புக்கூடு 3 "
-"டி பயன்படுத்தவும்."
 
 msgid ""
 "BoneAttachment3D node is not bound to any bones! Please select a bone to "
@@ -19437,13 +19030,6 @@ msgid "Nothing is visible because meshes have not been assigned to draw passes."
 msgstr "பாச்களை வரைய மெச்கள் நியமிக்கப்படாததால் எதுவும் தெரியவில்லை."
 
 msgid ""
-"Particles animation requires the usage of a BaseMaterial3D whose Billboard "
-"Mode is set to \"Particle Billboard\"."
-msgstr ""
-"துகள்கள் அனிமேசனுக்கு ஒரு அடிப்படை 3 டி பயன்பாடு தேவைப்படுகிறது, அதன் விளம்பர பலகை "
-"பயன்முறை \"துகள் விளம்பர பலகை\" ஆக அமைக்கப்பட்டுள்ளது."
-
-msgid ""
 "Using Trail meshes with a skin causes Skin to override Trail poses. Suggest "
 "removing the Skin."
 msgstr ""
@@ -19495,10 +19081,6 @@ msgid ""
 msgstr ""
 "பொருந்தக்கூடிய ரெண்டரரைப் பயன்படுத்தும் போது ப்ரொசெக்டர் கட்டமைப்புகள் ஆதரிக்கப்படவில்லை. "
 "எதிர்கால வெளியீட்டில் உதவி சேர்க்கப்படும்."
-
-msgid "A SpotLight3D with an angle wider than 90 degrees cannot cast shadows."
-msgstr ""
-"90 டிகிரியை விட அகலமான கோணத்தைக் கொண்ட ச்பாட்லைட் 3 டி நிழல்களை செலுத்த முடியாது."
 
 msgid "Finding meshes, lights and probes"
 msgstr "மெச்கள், விளக்குகள் மற்றும் ஆய்வுகள் ஆகியவற்றைக் கண்டறிதல்"
@@ -19564,28 +19146,11 @@ msgid "Forward axis and primary rotation axis must not be parallel."
 msgstr "முன்னோக்கி அச்சு மற்றும் முதன்மை சுழற்சி அச்சு இணையாக இருக்கக்கூடாது."
 
 msgid ""
-"The NavigationAgent3D can be used only under a Node3D inheriting parent node."
-msgstr ""
-"வழிசெலுத்தல் 3 டி ஒரு Node3D மரபுரிமை பெற்றோர் முனையின் கீழ் மட்டுமே பயன்படுத்தப்படலாம்."
-
-msgid ""
 "NavigationLink3D start position should be different than the end position to "
 "be useful."
 msgstr ""
 "NavigationLink3d தொடக்க நிலை பயனுள்ளதாக இருக்கும் இறுதி நிலையை விட வித்தியாசமாக "
 "இருக்க வேண்டும்."
-
-msgid ""
-"NavigationObstacle3D only takes global rotation around the y-axis into "
-"account. Rotations around the x-axis or z-axis might lead to unexpected "
-"results."
-msgstr ""
-"வழிசெலுத்தல் ஆப்ச்டாகல் 3 டி Y- அச்சைச் சுற்றி உலகளாவிய சுழற்சியை மட்டுமே கணக்கில் "
-"எடுத்துக்கொள்கிறது. எக்ச்-அச்சு அல்லது இசட்-அச்சைச் சுற்றியுள்ள சுழற்சிகள் எதிர்பாராத "
-"முடிவுகளுக்கு வழிவகுக்கும்."
-
-msgid "NavigationObstacle3D does not support negative or zero scaling."
-msgstr "வழிசெலுத்தல் ஆப்ச்டக்கிள் 3 டி எதிர்மறை அல்லது சுழிய அளவீடுகளை ஆதரிக்காது."
 
 msgid ""
 "The agent radius can only be scaled uniformly. The largest scale value along "
@@ -19606,28 +19171,6 @@ msgstr ""
 "பயன்படுத்தவும்."
 
 msgid ""
-"The Bake Mask has no bits enabled, which means baking will not produce any "
-"occluder meshes for this OccluderInstance3D.\n"
-"To resolve this, enable at least one bit in the Bake Mask property."
-msgstr ""
-"பேக் முகமூடியில் பிட்கள் எதுவும் இயக்கப்படவில்லை, அதாவது பேக்கிங் இந்த ஆக்லூடெரின்ச்டன்ச் 3 "
-"டி -க்கு எந்த மறைமுக மெச்களையும் உருவாக்காது. \n"
-"இதைத் தீர்க்க, சுட்டுக்கொள்ள முகமூடி சொத்தில் குறைந்தது ஒரு பிட் இயக்கவும்."
-
-msgid ""
-"No occluder mesh is defined in the Occluder property, so no occlusion culling "
-"will be performed using this OccluderInstance3D.\n"
-"To resolve this, set the Occluder property to one of the primitive occluder "
-"types or bake the scene meshes by selecting the OccluderInstance3D and "
-"pressing the Bake Occluders button at the top of the 3D editor viewport."
-msgstr ""
-"மறைமுக சொத்தில் எந்த மறைமுக கண்ணும் வரையறுக்கப்படவில்லை, எனவே இந்த occluderinstance3d "
-"ஐப் பயன்படுத்தி எந்த இடையூறும் செய்யப்படாது. \n"
-"இதைத் தீர்க்க, மறைமுகமான அக்லுடர் வகைகளில் ஒன்றிற்கு ஆக்லூடர் சொத்தை அமைக்கவும் அல்லது "
-"ஆக்லூடெரின்ச்டன்ச் 3 டி ஐத் தேர்ந்தெடுத்து 3 டி எடிட்டர் வியூச்போர்ட்டின் மேற்புறத்தில் உள்ள பேக் "
-"ஆக்லூடர்ச் பொத்தானை அழுத்துவதன் மூலம் காட்சி மெச்களை சுட்டுக்கொள்ளுங்கள்."
-
-msgid ""
 "The occluder mesh has less than 3 vertices, so no occlusion culling will be "
 "performed using this OccluderInstance3D.\n"
 "To generate a proper occluder mesh, select the OccluderInstance3D then use "
@@ -19637,22 +19180,6 @@ msgstr ""
 "occluderinstance3d ஐப் பயன்படுத்தி எந்த மறைமுகமும் செய்யப்படாது. \n"
 "சரியான ஆக்லூடர் கண்ணி உருவாக்க, occluderinstance3d ஐத் தேர்ந்தெடுத்து, 3D எடிட்டர் "
 "வியூச்போர்ட்டின் மேலே உள்ள பேக் ஆக்லூடர்ச் பொத்தானைப் பயன்படுத்தவும்."
-
-msgid ""
-"The polygon occluder has less than 3 vertices, so no occlusion culling will "
-"be performed using this OccluderInstance3D.\n"
-"Vertices can be added in the inspector or using the polygon editing tools at "
-"the top of the 3D editor viewport."
-msgstr ""
-"பலகோண மறைமுகத்தில் 3 க்கும் குறைவான செங்குத்துகள் உள்ளன, எனவே இந்த ஆக்லூடெரின்ச்டன்ச் 3 டி "
-"ஐப் பயன்படுத்தி எந்த இடையூறும் செய்யப்படாது. \n"
-"இன்ச்பெக்டரில் செங்குத்துகள் சேர்க்கப்படலாம் அல்லது 3D எடிட்டர் வியூச்போர்ட்டின் மேற்புறத்தில் உள்ள "
-"பலகோண திருத்துதல் கருவிகளைப் பயன்படுத்தலாம்."
-
-msgid "PathFollow3D only works when set as a child of a Path3D node."
-msgstr ""
-"PathFollow3D ஒரு பாதை 3 டி முனையின் குழந்தையாக அமைக்கப்படும்போது மட்டுமே "
-"செயல்படுகிறது."
 
 msgid ""
 "PathFollow3D's ROTATION_ORIENTED requires \"Up Vector\" to be enabled in its "
@@ -19690,19 +19217,6 @@ msgstr ""
 "தயவுசெய்து இதை ஒரு வடிவத்தை வழங்க AREA3D, StaticBody3D, RigidBody3D, "
 "raterbody3d, முதலியன குழந்தையாக மட்டுமே இதைப் பயன்படுத்தவும்."
 
-msgid "An empty CollisionPolygon3D has no effect on collision."
-msgstr "வெற்று மோதல் பாலிகோன் 3 டி மோதலில் எந்த விளைவையும் ஏற்படுத்தாது."
-
-msgid ""
-"A non-uniformly scaled CollisionPolygon3D node will probably not function as "
-"expected.\n"
-"Please make its scale uniform (i.e. the same on all axes), and change its "
-"polygon's vertices instead."
-msgstr ""
-"ஒரே மாதிரியாக அளவிடப்படாத மோதல் பாலிகோன் 3 டி முனை எதிர்பார்த்தபடி செயல்படாது. \n"
-"தயவுசெய்து அதன் அளவிலான சீருடையை உருவாக்கவும் (அதாவது எல்லா அச்சுகளிலும் ஒரே "
-"மாதிரியாக), அதற்கு பதிலாக அதன் பலகோணத்தின் செங்குத்துகளை மாற்றவும்."
-
 msgid ""
 "CollisionShape3D only serves to provide a collision shape to a "
 "CollisionObject3D derived node.\n"
@@ -19721,70 +19235,9 @@ msgstr ""
 "உருவாக்கவும்."
 
 msgid ""
-"When used for collision, ConcavePolygonShape3D is intended to work with "
-"static CollisionObject3D nodes like StaticBody3D.\n"
-"It will likely not behave well for %ss (except when frozen and freeze_mode "
-"set to FREEZE_MODE_STATIC)."
-msgstr ""
-"மோதலுக்குப் பயன்படுத்தும்போது, கான்கேவ்போலிகோன்சேப் 3 டி என்பது நிலையான மோதல் 3 டி "
-"முனைகளுடன் ச்டாடிக் பாடி 3 டி போன்றவற்றுடன் செயல்பட வேண்டும். \n"
-"இது %sS க்கு சரியாக நடந்து கொள்ளாது (உறைந்த மற்றும் ஃப்ரீச்_மோட் ஃப்ரீச்_மோட்_ச்டாடிக் என "
-"அமைக்கப்பட்டபோது தவிர)."
-
-msgid ""
 "WorldBoundaryShape3D doesn't support RigidBody3D in another mode than static."
 msgstr ""
 "Worldboundaryshape3d rigidbody3d ஐ நிலையானதை விட மற்றொரு பயன்முறையில் ஆதரிக்காது."
-
-msgid ""
-"When used for collision, ConcavePolygonShape3D is intended to work with "
-"static CollisionObject3D nodes like StaticBody3D.\n"
-"It will likely not behave well for CharacterBody3Ds."
-msgstr ""
-"மோதலுக்குப் பயன்படுத்தும்போது, கான்கேவ்போலிகோன்சேப் 3 டி என்பது நிலையான மோதல் 3 டி "
-"முனைகளுடன் ச்டாடிக் பாடி 3 டி போன்றவற்றுடன் செயல்பட வேண்டும். \n"
-"இது எழுத்துக்குறி 3ds க்கு நன்றாக நடந்து கொள்ளாது."
-
-msgid ""
-"A non-uniformly scaled CollisionShape3D node will probably not function as "
-"expected.\n"
-"Please make its scale uniform (i.e. the same on all axes), and change the "
-"size of its shape resource instead."
-msgstr ""
-"ஒரே மாதிரியாக அளவிடப்படாத மோதல்சேப் 3 டி முனை எதிர்பார்த்தபடி செயல்படாது. \n"
-"தயவுசெய்து அதன் அளவிலான சீருடையை உருவாக்கவும் (அதாவது எல்லா அச்சுகளிலும் ஒரே "
-"மாதிரியாக), அதற்கு பதிலாக அதன் வடிவ வளத்தின் அளவை மாற்றவும்."
-
-msgid "Node A and Node B must be PhysicsBody3Ds"
-msgstr "முனை A மற்றும் முனை B இயற்பியல் பாடி 3DS ஆக இருக்க வேண்டும்"
-
-msgid "Node A must be a PhysicsBody3D"
-msgstr "முனை A இயற்பியல் பாடி 3 டி ஆக இருக்க வேண்டும்"
-
-msgid "Node B must be a PhysicsBody3D"
-msgstr "முனை பி ஒரு இயற்பியல் பாடி 3 டி ஆக இருக்க வேண்டும்"
-
-msgid "Joint is not connected to any PhysicsBody3Ds"
-msgstr "கூட்டு எந்த இயற்பியல் பாடி 3 டிசுடனும் இணைக்கப்படவில்லை"
-
-msgid "Node A and Node B must be different PhysicsBody3Ds"
-msgstr "முனை A மற்றும் முனை B ஆகியவை வெவ்வேறு இயற்பியல் பாடி 3DS ஆக இருக்க வேண்டும்"
-
-msgid ""
-"PhysicsBody3D will not work correctly on a non-interpolated branch of the "
-"SceneTree.\n"
-"Check the node's inherited physics_interpolation_mode."
-msgstr ""
-"இயற்பியல் பாடி 3 டி காட்சியின் இடைக்கணிப்பு அல்லாத கிளையில் சரியாக வேலை செய்யாது. \n"
-"முனையின் பரம்பரை இயற்பியல்_இண்டர்போலேசன்_மோட் சரிபார்க்கவும்."
-
-msgid ""
-"Scale changes to RigidBody3D will be overridden by the physics engine when "
-"running.\n"
-"Please change the size in children collision shapes instead."
-msgstr ""
-"ரிகிட் பாடி 3 டி இன் அளவிலான மாற்றங்கள் இயங்கும் போது இயற்பியல் இயந்திரத்தால் மீறப்படும். \n"
-"அதற்கு பதிலாக குழந்தைகள் மோதல் வடிவங்களில் அளவை மாற்றவும்."
 
 msgid ""
 "This node cannot interact with other objects unless a Shape3D is assigned."
@@ -19800,67 +19253,11 @@ msgid "This body will be ignored until you set a mesh."
 msgstr "நீங்கள் ஒரு கண்ணி அமைக்கும் வரை இந்த உடல் புறக்கணிக்கப்படும்."
 
 msgid ""
-"VehicleWheel3D serves to provide a wheel system to a VehicleBody3D. Please "
-"use it as a child of a VehicleBody3D."
-msgstr ""
-"வண்டி டுவீல் 3 டி ஒரு வாகன பாடி 3 டி க்கு சக்கர அமைப்பை வழங்க உதவுகிறது. தயவுசெய்து "
-"இதை ஒரு வாகனப் பாடி 3 டி குழந்தையாகப் பயன்படுத்தவும்."
-
-msgid ""
 "The \"Remote Path\" property must point to a valid Node3D or Node3D-derived "
 "node to work."
 msgstr ""
 "\"தொலைநிலை பாதை\" சொத்து வேலை செய்ய செல்லுபடியாகும் Node3D அல்லது Node3D- பெறப்பட்ட "
 "முனையை சுட்டிக்காட்ட வேண்டும்."
-
-msgid "There is no child Skeleton3D!"
-msgstr "குழந்தை எலும்புக்கூடு 3 டி இல்லை!"
-
-msgid "Skeleton3D node not set! SkeletonModifier3D must be child of Skeleton3D."
-msgstr ""
-"எலும்புக்கூடு 3 டி முனை அமைக்கப்படவில்லை! எலும்புக்கூடு மாற்றி 3 டி எலும்புக்கூடு 3 டி "
-"குழந்தையாக இருக்க வேண்டும்."
-
-msgid "Parent node should be a SpringBoneSimulator3D node."
-msgstr "பெற்றோர் முனை ஒரு ச்பிரிங்போனிமுலேட்டர் 3 டி முனையாக இருக்க வேண்டும்."
-
-msgid ""
-"A SpriteFrames resource must be created or set in the \"Sprite Frames\" "
-"property in order for AnimatedSprite3D to display frames."
-msgstr ""
-"அனிமேசன் செய்யப்பட்ட ச்பிரைட் 3 டி பிரேம்களைக் காண்பிப்பதற்காக ஒரு ச்பிரிட்ஃப்ரேம்ச் வளத்தை "
-"உருவாக்க வேண்டும் அல்லது \"ச்பிரிட் பிரேம்கள்\" சொத்தில் அமைக்க வேண்டும்."
-
-msgid ""
-"The GeometryInstance3D visibility range's End distance is set to a non-zero "
-"value, but is lower than the Begin distance.\n"
-"This means the GeometryInstance3D will never be visible.\n"
-"To resolve this, set the End distance to 0 or to a value greater than the "
-"Begin distance."
-msgstr ""
-"வடிவியல் 3 டி தெரிவுநிலை வரம்பின் இறுதி தூரம் பூச்சியமற்ற மதிப்புக்கு அமைக்கப்பட்டுள்ளது, "
-"ஆனால் தொடக்க தூரத்தை விட குறைவாக உள்ளது. \n"
-"இதன் பொருள் வடிவியல்இன்ச்டன்ச் 3 டி ஒருபோதும் தெரியவில்லை. \n"
-"இதைத் தீர்க்க, இறுதி தூரத்தை 0 க்கு அமைக்கவும் அல்லது தொடக்க தூரத்தை விட அதிகமான "
-"மதிப்புக்கு அமைக்கவும்."
-
-msgid ""
-"The GeometryInstance3D is configured to fade in smoothly over distance, but "
-"the fade transition distance is set to 0.\n"
-"To resolve this, increase Visibility Range Begin Margin above 0."
-msgstr ""
-"வடிவியல்இன்ச்டன்ச் 3 டி தூரத்திற்குள் சுமூகமாக மங்குவதற்கு கட்டமைக்கப்பட்டுள்ளது, ஆனால் "
-"மங்கலான மாற்றம் தூரம் 0 ஆக அமைக்கப்பட்டுள்ளது. \n"
-"இதைத் தீர்க்க, தெரிவுநிலை வரம்பை அதிகரிக்க 0 க்கு மேல் விளிம்பைத் தொடங்குகிறது."
-
-msgid ""
-"The GeometryInstance3D is configured to fade out smoothly over distance, but "
-"the fade transition distance is set to 0.\n"
-"To resolve this, increase Visibility Range End Margin above 0."
-msgstr ""
-"வடிவியல் செய்தி 3 டி தூரத்திற்கு மேல் சீராக மங்கச் செய்ய கட்டமைக்கப்பட்டுள்ளது, ஆனால் மங்கலான "
-"மாற்றம் தூரம் 0 ஆக அமைக்கப்பட்டுள்ளது. \n"
-"இதைத் தீர்க்க, 0 க்கு மேல் தெரிவுநிலை வரம்பு இறுதி விளிம்பை அதிகரிக்கவும்."
 
 msgid ""
 "GeometryInstance3D transparency is only available when using the Forward+ "
@@ -20022,13 +19419,6 @@ msgid "%s grabbed. Select target and use %s to drop, use %s to cancel."
 msgstr ""
 "%s பிடித்தன. இலக்கு என்பதைத் தேர்ந்தெடுத்து, கைவிட %s ஐப் பயன்படுத்தவும், ரத்து செய்ய %s "
 "ஐப் பயன்படுத்தவும்."
-
-msgid "%s can be dropped here. Use %s to drop, use %s to cancel."
-msgstr ""
-"%களை இங்கே கைவிடலாம். கைவிட %s ஐப் பயன்படுத்தவும், ரத்து செய்ய %s ஐப் பயன்படுத்தவும்."
-
-msgid "%s can not be dropped here. Use %s to cancel."
-msgstr "%களை இங்கே கைவிட முடியாது. ரத்து செய்ய %s ஐப் பயன்படுத்தவும்."
 
 msgid ""
 "Please be aware that GraphEdit and GraphNode will undergo extensive "
@@ -20443,15 +19833,6 @@ msgstr ""
 
 msgid "Unknown identifier in expression: '%s'."
 msgstr "வெளிப்பாட்டில் அறியப்படாத அடையாளங்காட்டி: '%s'."
-
-msgid ""
-"%s has been removed in favor of using hint_%s with a uniform.\n"
-"To continue with minimal code changes add 'uniform sampler2D %s : hint_%s, "
-"filter_linear_mipmap;' near the top of your shader."
-msgstr ""
-"ஒரு சீருடையில் HINT_%s ஐப் பயன்படுத்துவதற்கு ஆதரவாக%s அகற்றப்பட்டுள்ளது. \n"
-"குறைந்தபட்ச குறியீடு மாற்றங்களைத் தொடர 'சீரான மாதிரி 2 டி %s: HINT_ %s, "
-"filter_linear_mipmap;' உங்கள் சேடரின் மேற்புறத்தில்."
 
 msgid "Can't use function as identifier: '%s'."
 msgstr "அடையாளங்காட்டியாக செயல்பாட்டைப் பயன்படுத்த முடியாது: '%s'."
@@ -20994,3 +20375,6 @@ msgstr ""
 "4.3 க்கு முன்னர் எழுதப்பட்டிருந்தால், அது தொடர்ந்து செயல்படாது. கிளிப் ச்பேச் இசட்-கூறு "
 "நேரடியாகக் குறிப்பிடுவதைக் கவனியுங்கள், அதாவது `VEC4 (vertex.xy, 1.0, 1.0)` ஐப் "
 "பயன்படுத்தவும்."
+
+msgid "Too many scripts to open in external editor (max 128)."
+msgstr "வெளிப்புற எடிட்டரில் திறக்க பல ஸ்கிரிப்டுகள் (அதிகபட்சம் 128)."

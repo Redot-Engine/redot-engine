@@ -18,32 +18,29 @@ name is available.
 
 ## Project Founders
 
-    Nicholai
     Andevrs (tindrew)
     Red Otter
-    William (JohnnyThunder2)
 
 ## Lead Developer
 
-
+    Arctis Fireblight
 
 ## Project Manager
 
-
+    Arctis Fireblight
 
 ## Developers
 
     Adam Vondersaar (trashguy)
-    Bioblaze Payne (Bioblaze)
-    ChocolateChipAussie (RadenTheFolf)
-    Chris (Norrox)
-    Craptain (Adikhoff)
+    Andevrs (tindrew)
+    Arctis Fireblight
+    ChocolateChipAussie (Logan-ReXDev)
+    DaveTheEggman
+    DAShoe1
     decryptedchaos
+    Francisco Almeida (OldDev78)
+    GeneralProtectionFault
     George L Albany (spartan322)
+    Jon (JoltedJon)
     McDubh (mcdubhghlas)
     Skogi (SkogiB)
-    Starkium
-    Tekisasu-JohnK
-    verypleasentusername
-    zaftnotameni
-    Wesam Almasruri (wesamdev)

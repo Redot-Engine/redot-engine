@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file resource_uid.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "resource_uid.h"
 
 #include "core/config/project_settings.h"
@@ -39,10 +45,13 @@
 #include "core/io/resource_loader.h"
 #include "core/math/random_pcg.h"
 
-// These constants are off by 1, causing the 'z' and '9' characters never to be used.
-// This cannot be fixed without breaking compatibility; see GH-83843.
+/// @name char_count & base
+/// @details These constants are off by 1, causing the 'z' and '9' characters never to be used.
+/// This cannot be fixed without breaking compatibility; @see GH-83843.
+/// @{
 static constexpr uint32_t char_count = ('z' - 'a');
 static constexpr uint32_t base = char_count + ('9' - '0');
+/// @}
 
 String ResourceUID::get_cache_file() {
 	return ProjectSettings::get_singleton()->get_project_data_path().path_join("uid_cache.bin");
@@ -136,7 +145,10 @@ ResourceUID::ID ResourceUID::create_id_for_path(const String &p_path) {
 	RandomPCG rng;
 
 	const String project_name = GLOBAL_GET("application/config/name");
-	rng.seed(project_name.hash64() * p_path.hash64() * FileAccess::get_md5(p_path).hash64());
+	// Use lowercase file name as random seed.
+	// This ensures that case differences don't cause UIDs to shift on case-insensitive filesystems. The downside is that identical files with different case
+	// (but otherwise identical name) will run into a hash collision, but this is a very rare scenario.
+	rng.seed(project_name.hash64() * p_path.to_lower().hash64() * FileAccess::get_md5(p_path).hash64());
 
 	while (true) {
 		int64_t num1 = rng.rand();
@@ -232,7 +244,9 @@ String ResourceUID::ensure_path(const String &p_uid_or_path) {
 Error ResourceUID::save_to_cache() {
 	String cache_file = get_cache_file();
 	if (!FileAccess::exists(cache_file)) {
-		Ref<DirAccess> d = DirAccess::create(DirAccess::ACCESS_RESOURCES);
+		// Foreign projects keep their cache under `user://`, so derive the
+		// directory access type from the path instead of assuming `res://`.
+		Ref<DirAccess> d = DirAccess::create_for_path(cache_file);
 		d->make_dir_recursive(String(cache_file).get_base_dir()); //ensure base dir exists
 	}
 

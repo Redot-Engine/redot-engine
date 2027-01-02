@@ -31,6 +31,7 @@
 /**************************************************************************/
 
 #include "wayland_thread.h"
+#include "core/string/print_string.h"
 
 #ifdef WAYLAND_ENABLED
 
@@ -338,23 +339,23 @@ bool WaylandThread::_load_cursor_theme(int p_cursor_size) {
 	ERR_FAIL_NULL_V_MSG(wl_cursor_theme, false, "Can't load any cursor theme.");
 
 	static const char *cursor_names[] = {
-		"left_ptr",
-		"xterm",
-		"hand2",
-		"cross",
-		"watch",
-		"left_ptr_watch",
-		"fleur",
-		"dnd-move",
-		"crossed_circle",
-		"v_double_arrow",
-		"h_double_arrow",
-		"size_bdiag",
-		"size_fdiag",
-		"move",
-		"row_resize",
-		"col_resize",
-		"question_arrow"
+		"left_ptr", // CURSOR_ARROW
+		"xterm", // CURSOR_IBEAM
+		"hand2", // CURSOR_POINTING_HAND
+		"cross", // CURSOR_CROSS
+		"watch", // CURSOR_WAIT
+		"left_ptr_watch", // CURSOR_BUSY
+		"grab", // CURSOR_DRAG
+		"grabbing", // CURSOR_CAN_DROP
+		"crossed_circle", // CURSOR_FORBIDDEN
+		"v_double_arrow", // CURSOR_VSIZE
+		"h_double_arrow", // CURSOR_HSIZE
+		"size_bdiag", // CURSOR_BDIAGSIZE
+		"size_fdiag", // CURSOR_FDIAGSIZE
+		"fleur", // CURSOR_MOVE
+		"row_resize", // CURSOR_VSPLIT
+		"col_resize", // CURSOR_HSPLIT
+		"question_arrow" // CURSOR_HELP
 	};
 
 	static const char *cursor_names_fallback[] = {
@@ -371,7 +372,7 @@ bool WaylandThread::_load_cursor_theme(int p_cursor_size) {
 		"ew-resize",
 		"fd_double_arrow",
 		"bd_double_arrow",
-		"fleur",
+		"move",
 		"sb_v_double_arrow",
 		"sb_h_double_arrow",
 		"help"
@@ -744,7 +745,7 @@ void WaylandThread::_wl_registry_on_global_remove(void *data, struct wl_registry
 
 	if (name == registry->wp_viewporter_name) {
 		for (KeyValue<DisplayServer::WindowID, WindowState> &pair : registry->wayland_thread->windows) {
-			WindowState ws = pair.value;
+			WindowState &ws = pair.value;
 			if (registry->wp_viewporter) {
 				wp_viewporter_destroy(registry->wp_viewporter);
 				registry->wp_viewporter = nullptr;
@@ -782,7 +783,7 @@ void WaylandThread::_wl_registry_on_global_remove(void *data, struct wl_registry
 
 	if (name == registry->wp_fractional_scale_manager_name) {
 		for (KeyValue<DisplayServer::WindowID, WindowState> &pair : registry->wayland_thread->windows) {
-			WindowState ws = pair.value;
+			WindowState &ws = pair.value;
 
 			if (registry->wp_fractional_scale_manager) {
 				wp_fractional_scale_manager_v1_destroy(registry->wp_fractional_scale_manager);
@@ -1257,6 +1258,8 @@ void WaylandThread::_xdg_toplevel_on_configure(void *data, struct xdg_toplevel *
 		window_state_update_size(ws, width, height);
 	}
 
+	ws->initial_configure_done = true;
+
 	DEBUG_LOG_WAYLAND_THREAD(vformat("XDG toplevel on configure width %d height %d.", width, height));
 }
 
@@ -1437,6 +1440,8 @@ void WaylandThread::libdecor_frame_on_configure(struct libdecor_frame *frame, st
 
 	window_state_update_size(ws, width, height);
 
+	ws->initial_configure_done = true;
+
 	DEBUG_LOG_WAYLAND_THREAD(vformat("libdecor frame on configure rect %s", ws->rect));
 }
 
@@ -1552,6 +1557,16 @@ void WaylandThread::_wl_seat_on_capabilities(void *data, struct wl_seat *wl_seat
 			ss->xkb_context = nullptr;
 		}
 
+		if (ss->xkb_keymap) {
+			xkb_keymap_unref(ss->xkb_keymap);
+			ss->xkb_keymap = nullptr;
+		}
+
+		if (ss->xkb_state) {
+			xkb_state_unref(ss->xkb_state);
+			ss->xkb_state = nullptr;
+		}
+
 		if (ss->wl_keyboard) {
 			wl_keyboard_destroy(ss->wl_keyboard);
 			ss->wl_keyboard = nullptr;
@@ -1597,6 +1612,10 @@ void WaylandThread::_wl_pointer_on_enter(void *data, struct wl_pointer *wl_point
 	seat_state_update_cursor(ss);
 
 	DEBUG_LOG_WAYLAND_THREAD(vformat("Pointer entered window %d.", ws->id));
+
+	if (wl_pointer_get_version(wl_pointer) < WL_POINTER_FRAME_SINCE_VERSION) {
+		_wl_pointer_on_frame(data, wl_pointer);
+	}
 }
 
 void WaylandThread::_wl_pointer_on_leave(void *data, struct wl_pointer *wl_pointer, uint32_t serial, struct wl_surface *surface) {
@@ -1620,6 +1639,10 @@ void WaylandThread::_wl_pointer_on_leave(void *data, struct wl_pointer *wl_point
 	pd.pressed_button_mask.clear();
 
 	DEBUG_LOG_WAYLAND_THREAD(vformat("Pointer left window %d.", id));
+
+	if (wl_pointer_get_version(wl_pointer) < WL_POINTER_FRAME_SINCE_VERSION) {
+		_wl_pointer_on_frame(data, wl_pointer);
+	}
 }
 
 void WaylandThread::_wl_pointer_on_motion(void *data, struct wl_pointer *wl_pointer, uint32_t time, wl_fixed_t surface_x, wl_fixed_t surface_y) {
@@ -1632,6 +1655,10 @@ void WaylandThread::_wl_pointer_on_motion(void *data, struct wl_pointer *wl_poin
 	pd.position.y = wl_fixed_to_double(surface_y);
 
 	pd.motion_time = time;
+
+	if (wl_pointer_get_version(wl_pointer) < WL_POINTER_FRAME_SINCE_VERSION) {
+		_wl_pointer_on_frame(data, wl_pointer);
+	}
 }
 
 void WaylandThread::_wl_pointer_on_button(void *data, struct wl_pointer *wl_pointer, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
@@ -1679,6 +1706,10 @@ void WaylandThread::_wl_pointer_on_button(void *data, struct wl_pointer *wl_poin
 
 	pd.button_time = time;
 	pd.button_serial = serial;
+
+	if (wl_pointer_get_version(wl_pointer) < WL_POINTER_FRAME_SINCE_VERSION) {
+		_wl_pointer_on_frame(data, wl_pointer);
+	}
 }
 
 void WaylandThread::_wl_pointer_on_axis(void *data, struct wl_pointer *wl_pointer, uint32_t time, uint32_t axis, wl_fixed_t value) {
@@ -1698,6 +1729,10 @@ void WaylandThread::_wl_pointer_on_axis(void *data, struct wl_pointer *wl_pointe
 	}
 
 	pd.button_time = time;
+
+	if (wl_pointer_get_version(wl_pointer) < WL_POINTER_FRAME_SINCE_VERSION) {
+		_wl_pointer_on_frame(data, wl_pointer);
+	}
 }
 
 void WaylandThread::_wl_pointer_on_frame(void *data, struct wl_pointer *wl_pointer) {
@@ -2146,7 +2181,7 @@ void WaylandThread::_wl_keyboard_on_repeat_info(void *data, struct wl_keyboard *
 	SeatState *ss = (SeatState *)data;
 	ERR_FAIL_NULL(ss);
 
-	ss->repeat_key_delay_msec = 1000 / rate;
+	ss->repeat_key_delay_msec = rate ? 1000 / rate : 0;
 	ss->repeat_start_delay_msec = delay;
 }
 
@@ -3009,9 +3044,10 @@ void WaylandThread::_poll_events_thread(void *p_data) {
 			// be sure that this and the main thread won't race over stuff, as long as
 			// the main thread locks it too.
 			//
-			// Note that the main thread can still call wl_display_roundtrip as that
-			// method directly handles all events, effectively bypassing this polling
-			// loop and thus the mutex locking, avoiding a deadlock.
+			// The main thread may still call wl_display_roundtrip, which reads and
+			// dispatches events on its own, but it must hold the mutex while doing so.
+			// Otherwise we could dispatch the roundtrip's reply here first, leaving it
+			// waiting forever for a reply that has already been handled.
 			MutexLock mutex_lock(data->mutex);
 
 			if (wl_display_dispatch_pending(data->wl_display) == -1) {
@@ -3032,6 +3068,14 @@ void WaylandThread::_poll_events_thread(void *p_data) {
 			} else {
 				CRASH_NOW_MSG(vformat("Wayland client error code %d.", werror));
 			}
+		}
+
+		// `destroy` may have finished its wake-up roundtrip before we got here, in which
+		// case nothing would wake up the poll below. Since we're now a prepared reader,
+		// any later roundtrip can't read the display without us, so checking here is enough.
+		if (data->thread_done.is_set()) {
+			wl_display_cancel_read(data->wl_display);
+			break;
 		}
 
 		wl_display_flush(data->wl_display);
@@ -3061,6 +3105,12 @@ void WaylandThread::_poll_events_thread(void *p_data) {
 
 struct wl_display *WaylandThread::get_wl_display() const {
 	return wl_display;
+}
+
+void WaylandThread::roundtrip() {
+	// See the note in `_poll_events_thread` on why the mutex is needed.
+	MutexLock mutex_lock(mutex);
+	wl_display_roundtrip(wl_display);
 }
 
 // NOTE: Stuff like libdecor can (and will) register foreign proxies which
@@ -3254,7 +3304,7 @@ void WaylandThread::window_state_update_size(WindowState *p_ws, int p_width, int
 			DEBUG_LOG_WAYLAND_THREAD(vformat("Resizing the window from %s to %s (buffer scale x%d).", p_ws->rect.size, scaled_size, p_ws->buffer_scale));
 		}
 
-		// FIXME: Actually resize the hint instead of centering it.
+		/// @todo FIXME: Actually resize the hint instead of centering it.
 		p_ws->wayland_thread->pointer_set_hint(scaled_size / 2);
 
 		Ref<WindowRectMessage> rect_msg;
@@ -3559,7 +3609,15 @@ void WaylandThread::window_create(DisplayServer::WindowID p_window_id, int p_wid
 	wl_surface_commit(ws.wl_surface);
 
 	// Wait for the surface to be configured before continuing.
-	wl_display_roundtrip(wl_display);
+	// On some compositors (e.g., Hyprland under load), the configure event may
+	// not arrive within a single roundtrip. Loop until it does.
+	const int MAX_CONFIGURE_ROUNDTRIPS = 10;
+	for (int i = 0; i < MAX_CONFIGURE_ROUNDTRIPS && !ws.initial_configure_done; i++) {
+		roundtrip();
+	}
+	if (!ws.initial_configure_done) {
+		WARN_PRINT("WaylandThread: Surface was not configured after multiple roundtrips. Window may not appear.");
+	}
 
 	window_state_update_size(&ws, ws.rect.size.width, ws.rect.size.height);
 }
@@ -3642,7 +3700,7 @@ void WaylandThread::window_create_popup(DisplayServer::WindowID p_window_id, Dis
 	wl_surface_commit(ws.wl_surface);
 
 	// Wait for the surface to be configured before continuing.
-	wl_display_roundtrip(wl_display);
+	roundtrip();
 }
 
 void WaylandThread::window_destroy(DisplayServer::WindowID p_window_id) {
@@ -3689,7 +3747,7 @@ void WaylandThread::window_destroy(DisplayServer::WindowID p_window_id) {
 
 	// Before continuing, let's handle any leftover event that might still refer to
 	// this window.
-	wl_display_roundtrip(wl_display);
+	roundtrip();
 
 	// We can already clean up here, we're done.
 	windows.erase(p_window_id);
@@ -3967,7 +4025,7 @@ void WaylandThread::window_try_set_mode(DisplayServer::WindowID p_window_id, Dis
 	}
 
 	// Wait for a configure event and hope that something changed.
-	wl_display_roundtrip(wl_display);
+	roundtrip();
 
 	if (ws.mode != DisplayServer::WINDOW_MODE_WINDOWED) {
 		// The compositor refused our "normalization" request. It'd be useless or
@@ -4308,8 +4366,6 @@ Error WaylandThread::init() {
 
 	thread_data.wl_display = wl_display;
 
-	events_thread.start(_poll_events_thread, &thread_data);
-
 	wl_registry = wl_display_get_registry(wl_display);
 
 	ERR_FAIL_NULL_V_MSG(wl_registry, ERR_UNAVAILABLE, "Can't obtain the Wayland registry global.");
@@ -4319,7 +4375,7 @@ Error WaylandThread::init() {
 	wl_registry_add_listener(wl_registry, &wl_registry_listener, &registry);
 
 	// Wait for registry to get notified from the compositor.
-	wl_display_roundtrip(wl_display);
+	roundtrip();
 
 	ERR_FAIL_NULL_V_MSG(registry.wl_shm, ERR_UNAVAILABLE, "Can't obtain the Wayland shared memory global.");
 	ERR_FAIL_NULL_V_MSG(registry.wl_compositor, ERR_UNAVAILABLE, "Can't obtain the Wayland compositor global.");
@@ -4348,7 +4404,7 @@ Error WaylandThread::init() {
 	}
 
 	// Wait for seat capabilities.
-	wl_display_roundtrip(wl_display);
+	roundtrip();
 
 #ifdef LIBDECOR_ENABLED
 	bool libdecor_found = true;
@@ -4383,6 +4439,11 @@ Error WaylandThread::init() {
 
 	// Update the cursor.
 	cursor_set_shape(DisplayServer::CURSOR_ARROW);
+
+	// Only start polling once everything above is done, as it runs without the mutex and
+	// dispatches events on this thread (see `_poll_events_thread`). Starting last also means
+	// that a failed init never leaves the thread running.
+	events_thread.start(_poll_events_thread, &thread_data);
 
 	initialized = true;
 	return OK;
@@ -4597,7 +4658,7 @@ void WaylandThread::selection_set_text(const String &p_text) {
 
 	// Wait for the message to get to the server before continuing, otherwise the
 	// clipboard update might come with a delay.
-	wl_display_roundtrip(wl_display);
+	roundtrip();
 }
 
 bool WaylandThread::selection_has_mime(const String &p_mime) const {
@@ -4718,7 +4779,7 @@ void WaylandThread::primary_set_text(const String &p_text) {
 
 	// Wait for the message to get to the server before continuing, otherwise the
 	// clipboard update might come with a delay.
-	wl_display_roundtrip(wl_display);
+	roundtrip();
 }
 
 void WaylandThread::commit_surfaces() {
@@ -4749,7 +4810,7 @@ bool WaylandThread::wait_frame_suspend_ms(int p_timeout) {
 	// solution? Let's make sure the mutex is locked (it should) and unblock the
 	// main thread with a roundtrip!
 	MutexLock mutex_lock(mutex);
-	wl_display_roundtrip(wl_display);
+	roundtrip();
 
 	if (is_suspended()) {
 		// All windows are suspended! The compositor is telling us _explicitly_ that
@@ -4833,7 +4894,8 @@ bool WaylandThread::wait_frame_suspend_ms(int p_timeout) {
 			return true;
 		}
 
-		remaining_ms -= OS::get_singleton()->get_ticks_msec() - begin_ms;
+		// remaining_ms -= OS::get_singleton()->get_ticks_msec() - begin_ms;
+		remaining_ms = p_timeout - (int)(OS::get_singleton()->get_ticks_msec() - begin_ms);
 	}
 
 	DEBUG_LOG_WAYLAND_THREAD("Frame timeout.");
@@ -4873,8 +4935,10 @@ void WaylandThread::destroy() {
 		thread_data.thread_done.set();
 
 		// By sending a roundtrip message we're unblocking the polling thread so that
-		// it can realize that it's done and also handle every event that's left.
-		wl_display_roundtrip(wl_display);
+		// it can realize that it's done. Any events left are dispatched by the
+		// roundtrip itself. `roundtrip` releases the mutex before returning, which
+		// the polling thread needs to be able to finish.
+		roundtrip();
 
 		events_thread.wait_to_finish();
 	}

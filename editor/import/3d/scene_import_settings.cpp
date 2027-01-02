@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file scene_import_settings.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "scene_import_settings.h"
 
 #include "core/config/project_settings.h"
@@ -607,9 +613,9 @@ void SceneImportSettingsDialog::_update_view_gizmos() {
 			// This collider_view doesn't have a mesh so we need to generate a new one.
 			Ref<ImporterMesh> mesh;
 			mesh.instantiate();
-			// ResourceImporterScene::get_collision_shapes() expects ImporterMesh, not Mesh.
-			// TODO: Duplicate code with EditorSceneFormatImporterESCN::import_scene()
-			// Consider making a utility function to convert from Mesh to ImporterMesh.
+			/// ResourceImporterScene::get_collision_shapes() expects ImporterMesh, not Mesh.
+			/// @todo Duplicate code with EditorSceneFormatImporterESCN::import_scene()
+			/// Consider making a utility function to convert from Mesh to ImporterMesh.
 			Ref<Mesh> mesh_3d_mesh = mesh_node->get_mesh();
 			Ref<ArrayMesh> array_mesh_3d_mesh = mesh_3d_mesh;
 			if (array_mesh_3d_mesh.is_valid()) {
@@ -790,7 +796,7 @@ void SceneImportSettingsDialog::open_settings(const String &p_path, const String
 
 		Ref<ConfigFile> config;
 		config.instantiate();
-		Error err = config->load(p_path + ".import");
+		Error err = config->load(p_path + ".import", true);
 		if (err == OK) {
 			Vector<String> keys = config->get_section_keys("params");
 			for (const String &E : keys) {
@@ -806,7 +812,7 @@ void SceneImportSettingsDialog::open_settings(const String &p_path, const String
 
 	scene = ResourceImporterScene::get_scene_singleton()->pre_import(p_path, defaults); // Use the scene singleton here because we want to see the full thing.
 	if (scene == nullptr) {
-		EditorNode::get_singleton()->show_warning(TTR("Error opening scene"));
+		EditorCore::get_singleton()->get_shell()->show_warning(TTR("Error opening scene"));
 		return;
 	}
 
@@ -1660,7 +1666,7 @@ void SceneImportSettingsDialog::_save_dir_confirm() {
 
 				Error err = ResourceSaver::save(md.material, path);
 				if (err != OK) {
-					EditorNode::get_singleton()->add_io_error(TTR("Can't make material external to file, write error:") + "\n\t" + path);
+					EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Can't make material external to file, write error:") + "\n\t" + path);
 					continue;
 				}
 				uid_path = ResourceUID::path_to_uid(path);

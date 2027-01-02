@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file editor_build_profile.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor_build_profile.h"
 
 #include "core/config/project_settings.h"
@@ -55,7 +61,7 @@ const char *EditorBuildProfile::build_option_identifiers[BUILD_OPTION_MAX] = {
 	"module_openxr_enabled",
 	"wayland",
 	"x11",
-	"rendering_device", // FIXME: There's no scons option to disable rendering device.
+	"rendering_device", /// @todo FIXME: There's no scons option to disable rendering device.
 	"forward_plus_renderer",
 	"forward_mobile_renderer",
 	"vulkan",
@@ -133,7 +139,7 @@ const bool EditorBuildProfile::build_option_disable_values[BUILD_OPTION_MAX] = {
 	false, // MSDFGEN
 };
 
-// Options that require some resource explicitly asking for them when detecting from the project.
+/// Options that require some resource explicitly asking for them when detecting from the project.
 const bool EditorBuildProfile::build_option_explicit_use[BUILD_OPTION_MAX] = {
 	false, // 3D
 	false, // NAVIGATION_2D
@@ -190,7 +196,7 @@ const EditorBuildProfile::BuildOptionCategory EditorBuildProfile::build_option_c
 	BUILD_OPTION_CATEGORY_TEXT_SERVER, // MSDFGEN
 };
 
-// Can't assign HashMaps to a HashMap at declaration, so do it in the class' constructor.
+/// Can't assign HashMaps to a HashMap at declaration, so do it in the class' constructor.
 HashMap<EditorBuildProfile::BuildOption, HashMap<String, LocalVector<Variant>>> EditorBuildProfile::build_option_settings = {};
 
 /* clang-format off */
@@ -303,8 +309,6 @@ const HashMap<EditorBuildProfile::BuildOption, LocalVector<String>> EditorBuildP
 			"RayCast3D",
 			"SoftBody3D",
 			"SpringArm3D",
-			"SpringBoneCollision3D",
-			"SpringBoneSimulator3D",
 			"VehicleWheel3D",
 	} },
 	{ BUILD_OPTION_TEXT_SERVER_ADVANCED, {
@@ -725,7 +729,7 @@ void EditorBuildProfileManager::_profile_action(int p_action) {
 			if (!profile_path->get_text().is_empty()) {
 				Error err = edited->save_to_file(profile_path->get_text());
 				if (err != OK) {
-					EditorNode::get_singleton()->show_warning(TTR("File saving failed."));
+					EditorCore::get_singleton()->get_shell()->show_warning(TTR("File saving failed."));
 				}
 				break;
 			}
@@ -760,7 +764,7 @@ void EditorBuildProfileManager::_find_files(EditorFileSystemDirectory *p_dir, co
 	for (int i = 0; i < p_dir->get_file_count(); i++) {
 		String p = p_dir->get_file_path(i);
 
-		if (EditorNode::get_singleton()->progress_task_step("detect_classes_from_project", p, 1)) {
+		if (EditorProgressTracker::progress_task_step("detect_classes_from_project", p, 1)) {
 			project_scan_canceled = true;
 			return;
 		}
@@ -826,7 +830,7 @@ void EditorBuildProfileManager::_find_files(EditorFileSystemDirectory *p_dir, co
 }
 
 void EditorBuildProfileManager::_detect_from_project() {
-	EditorNode::get_singleton()->progress_add_task("detect_classes_from_project", TTRC("Scanning Project for Used Classes"), 3, true);
+	EditorProgressTracker::progress_add_task("detect_classes_from_project", TTRC("Scanning Project for Used Classes"), 3, true);
 
 	HashMap<String, DetectedFile> previous_file_cache;
 
@@ -854,12 +858,12 @@ void EditorBuildProfileManager::_detect_from_project() {
 
 	if (project_scan_canceled) {
 		project_scan_canceled = false;
-		EditorNode::get_singleton()->progress_end_task("detect_classes_from_project");
+		EditorProgressTracker::progress_end_task("detect_classes_from_project");
 
 		return;
 	}
 
-	EditorNode::get_singleton()->progress_task_step("detect_classes_from_project", TTRC("Processing Classes Found"), 2);
+	EditorProgressTracker::progress_task_step("detect_classes_from_project", TTRC("Processing Classes Found"), 2);
 
 	HashSet<StringName> used_classes;
 	LocalVector<String> used_build_deps;
@@ -946,20 +950,20 @@ void EditorBuildProfileManager::_detect_from_project() {
 
 	edited->clear_disabled_classes();
 
-	List<StringName> all_classes;
-	ClassDB::get_class_list(&all_classes);
+	LocalVector<StringName> all_classes;
+	ClassDB::get_class_list(all_classes);
 
-	for (const StringName &E : all_classes) {
-		if (String(E).begins_with("Editor") || ClassDB::get_api_type(E) != ClassDB::API_CORE || all_used_classes.has(E)) {
+	for (const StringName &class_name : all_classes) {
+		if (String(class_name).begins_with("Editor") || ClassDB::get_api_type(class_name) != ClassDB::API_CORE || all_used_classes.has(class_name)) {
 			// This class is valid or editor-only, do nothing.
 			continue;
 		}
 
-		StringName p = ClassDB::get_parent_class(E);
+		StringName p = ClassDB::get_parent_class(class_name);
 		if (!p || all_used_classes.has(p)) {
 			// If no parent, or if the parent is enabled, then add to disabled classes.
 			// This way we avoid disabling redundant classes.
-			edited->set_disable_class(E, true);
+			edited->set_disable_class(class_name, true);
 		}
 	}
 
@@ -1043,7 +1047,7 @@ void EditorBuildProfileManager::_detect_from_project() {
 		edited->set_disable_build_option(EditorBuildProfile::BUILD_OPTION_TEXT_SERVER_FALLBACK, false);
 	}
 
-	EditorNode::get_singleton()->progress_end_task("detect_classes_from_project");
+	EditorProgressTracker::progress_end_task("detect_classes_from_project");
 }
 
 void EditorBuildProfileManager::_action_confirm() {
@@ -1079,7 +1083,7 @@ void EditorBuildProfileManager::_hide_requested() {
 void EditorBuildProfileManager::_fill_classes_from(TreeItem *p_parent, const String &p_class, const String &p_selected) {
 	TreeItem *class_item = class_list->create_item(p_parent);
 	class_item->set_cell_mode(0, TreeItem::CELL_MODE_CHECK);
-	class_item->set_icon(0, EditorNode::get_singleton()->get_class_icon(p_class));
+	class_item->set_icon(0, EditorCore::get_singleton()->get_class_icon(p_class));
 	const String &text = p_class;
 
 	bool disabled = edited->is_class_disabled(p_class);
@@ -1251,7 +1255,7 @@ void EditorBuildProfileManager::_import_profile(const String &p_path) {
 	Error err = profile->load_from_file(p_path);
 	String basefile = p_path.get_file();
 	if (err != OK) {
-		EditorNode::get_singleton()->show_warning(vformat(TTR("File '%s' format is invalid, import aborted."), basefile));
+		EditorCore::get_singleton()->get_shell()->show_warning(vformat(TTR("File '%s' format is invalid, import aborted."), basefile));
 		return;
 	}
 
@@ -1266,7 +1270,7 @@ void EditorBuildProfileManager::_export_profile(const String &p_path) {
 	ERR_FAIL_COND(edited.is_null());
 	Error err = edited->save_to_file(p_path);
 	if (err != OK) {
-		EditorNode::get_singleton()->show_warning(vformat(TTR("Error saving profile to path: '%s'."), p_path));
+		EditorCore::get_singleton()->get_shell()->show_warning(vformat(TTR("Error saving profile to path: '%s'."), p_path));
 	} else {
 		profile_path->set_text(p_path);
 		EditorSettings::get_singleton()->set_project_metadata("build_profile", "last_file_path", p_path);

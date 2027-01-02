@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file filesystem_dock.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "filesystem_dock.h"
 
 #include "core/config/project_settings.h"
@@ -39,10 +45,12 @@
 #include "core/os/keyboard.h"
 #include "core/os/os.h"
 #include "core/templates/list.h"
+#include "core/variant/variant.h"
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/docks/import_dock.h"
 #include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_node.h"
+#include "editor/editor_scene_manager.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/gui/create_dialog.h"
@@ -55,17 +63,19 @@
 #include "editor/plugins/editor_resource_conversion_plugin.h"
 #include "editor/scene/editor_scene_tabs.h"
 #include "editor/scene/scene_create_dialog.h"
+#include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_feature_profile.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/shader/shader_create_dialog.h"
 #include "editor/themes/editor_scale.h"
 #include "editor/themes/editor_theme_manager.h"
+#include "scene/gui/box_container.h"
 #include "scene/gui/item_list.h"
 #include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
 #include "scene/gui/progress_bar.h"
 #include "scene/resources/packed_scene.h"
-#include "servers/display_server.h"
+#include "servers/display/display_server.h"
 
 Control *FileSystemTree::make_custom_tooltip(const String &p_text) const {
 	TreeItem *item = get_item_at_position(get_local_mouse_position());
@@ -232,7 +242,11 @@ void FileSystemDock::_create_tree(TreeItem *p_parent, EditorFileSystemDirectory 
 
 	// Set custom folder color (if applicable).
 	bool has_custom_color = assigned_folder_colors.has(lpath);
-	Color custom_color = has_custom_color ? folder_colors[assigned_folder_colors[lpath]] : Color();
+	Color custom_color = Color();
+	if (has_custom_color) {
+		Variant color = assigned_folder_colors[lpath];
+		custom_color = color.is_string() ? folder_colors[color] : Color(color);
+	}
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_RESOURCES);
 
 	if (has_custom_color) {
@@ -822,7 +836,9 @@ bool FileSystemDock::_update_filtered_items(TreeItem *p_tree_item) {
 void FileSystemDock::navigate_to_path(const String &p_path) {
 	file_list_search_box->clear();
 	// Try to set the FileSystem dock visible.
-	EditorDockManager::get_singleton()->focus_dock(this);
+	if (EditorDockManager::get_singleton()) {
+		EditorDockManager::get_singleton()->focus_dock(this);
+	}
 	_navigate_to_path(p_path, false, is_visible_in_tree());
 
 	import_dock_needs_update = true;
@@ -929,7 +945,7 @@ void FileSystemDock::_search(EditorFileSystemDirectory *p_path, List<FileInfo> *
 }
 
 void FileSystemDock::_update_file_list(bool p_keep_selection) {
-	// Register the previously current and selected items.
+	// Register the previous, current and selected items.
 	HashSet<String> previous_selection;
 	HashSet<int> valid_selection;
 	if (p_keep_selection) {
@@ -961,6 +977,7 @@ void FileSystemDock::_update_file_list(bool p_keep_selection) {
 		files->set_fixed_column_width(thumbnail_size * 3 / 2);
 		files->set_max_text_lines(2);
 		files->set_fixed_icon_size(Size2(thumbnail_size, thumbnail_size));
+		files->add_theme_constant_override("h_separation", 10 * EDSCALE);
 
 		const int icon_size = get_theme_constant(SNAME("class_icon_size"), EditorStringName(Editor));
 		files->set_fixed_tag_icon_size(Size2(icon_size, icon_size));
@@ -993,6 +1010,9 @@ void FileSystemDock::_update_file_list(bool p_keep_selection) {
 		// Display the favorites.
 		Vector<String> favorites_list = EditorSettings::get_singleton()->get_favorites();
 		for (const String &favorite : favorites_list) {
+			if (!favorite.begins_with("res://")) {
+				continue;
+			}
 			String text;
 			Ref<Texture2D> icon;
 			if (favorite == "res://") {
@@ -1065,7 +1085,8 @@ void FileSystemDock::_update_file_list(bool p_keep_selection) {
 					}
 
 					if (assigned_folder_colors.has(color_scan_dir)) {
-						inherited_folder_color = folder_colors[assigned_folder_colors[color_scan_dir]];
+						Variant assigned_color = assigned_folder_colors[color_scan_dir];
+						inherited_folder_color = assigned_color.is_string() ? folder_colors[assigned_folder_colors[color_scan_dir]] : Color(assigned_color);
 					}
 
 					color_scan_dir = color_scan_dir.rstrip("/").get_base_dir();
@@ -1095,7 +1116,11 @@ void FileSystemDock::_update_file_list(bool p_keep_selection) {
 
 					files->add_item(dname, folder_icon, true);
 					files->set_item_metadata(-1, dpath);
-					Color this_folder_color = has_custom_color ? folder_colors[assigned_folder_colors[dpath]] : inherited_folder_color;
+					Color this_folder_color = inherited_folder_color;
+					if (has_custom_color) {
+						Variant custom_color = assigned_folder_colors[dpath];
+						this_folder_color = custom_color.is_string() ? folder_colors[custom_color] : Color(custom_color);
+					}
 					files->set_item_icon_modulate(-1, editor_is_dark_theme ? this_folder_color : this_folder_color * ITEM_COLOR_SCALE);
 
 					if (previous_selection.has(dname)) {
@@ -1204,7 +1229,7 @@ HashSet<String> FileSystemDock::_get_valid_conversions_for_file_paths(const Vect
 			return HashSet<String>();
 		}
 
-		Vector<Ref<EditorResourceConversionPlugin>> conversions = EditorNode::get_singleton()->find_resource_conversion_plugin_for_type_name(EditorFileSystem::get_singleton()->get_file_type(fpath));
+		Vector<Ref<EditorResourceConversionPlugin>> conversions = EditorPluginManager::get_singleton()->find_resource_conversion_plugin_for_type_name(EditorFileSystem::get_singleton()->get_file_type(fpath));
 
 		if (conversions.is_empty()) {
 			// This resource can't convert to anything, so return an empty list.
@@ -1246,12 +1271,12 @@ void FileSystemDock::_select_file(const String &p_path, bool p_select_in_favorit
 		if (FileAccess::exists(fpath + ".import")) {
 			Ref<ConfigFile> config;
 			config.instantiate();
-			Error err = config->load(fpath + ".import");
+			Error err = config->load(fpath + ".import", true);
 			if (err == OK) {
 				if (config->has_section_key("remap", "importer")) {
 					String importer = config->get_value("remap", "importer");
 					if (importer == "keep" || importer == "skip") {
-						EditorNode::get_singleton()->show_warning(TTRC("Importing has been disabled for this file, so it can't be opened for editing."));
+						EditorCore::get_singleton()->get_shell()->show_warning(TTRC("Importing has been disabled for this file, so it can't be opened for editing."));
 						return;
 					}
 				}
@@ -1276,7 +1301,7 @@ void FileSystemDock::_select_file(const String &p_path, bool p_select_in_favorit
 			if (is_imported) {
 				SceneImportSettingsDialog::get_singleton()->open_settings(p_path, resource_type);
 			} else {
-				EditorNode::get_singleton()->load_scene_or_resource(fpath);
+				EditorCore::get_singleton()->load_scene_or_resource(fpath);
 			}
 		} else if (ResourceLoader::is_imported(fpath)) {
 			// If the importer has advanced settings, show them.
@@ -1294,10 +1319,10 @@ void FileSystemDock::_select_file(const String &p_path, bool p_select_in_favorit
 			}
 
 			if (!used_advanced_settings) {
-				EditorNode::get_singleton()->load_resource(fpath);
+				EditorCore::get_singleton()->load_resource(fpath);
 			}
 		} else {
-			EditorNode::get_singleton()->load_resource(fpath);
+			EditorCore::get_singleton()->load_resource(fpath);
 		}
 	}
 	if (p_navigate) {
@@ -1464,11 +1489,11 @@ void FileSystemDock::_try_move_item(const FileOrFolder &p_item, const String &p_
 	if (new_path == old_path) {
 		return;
 	} else if (old_path == "res://") {
-		EditorNode::get_singleton()->add_io_error(TTR("Cannot move/rename resources root."));
+		EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Cannot move/rename resources root."));
 		return;
 	} else if (!p_item.is_file && new_path.begins_with(old_path)) {
 		// This check doesn't erroneously catch renaming to a longer name as folder paths always end with "/".
-		EditorNode::get_singleton()->add_io_error(TTR("Cannot move a folder into itself.") + "\n" + old_path + "\n");
+		EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Cannot move a folder into itself.") + "\n" + old_path + "\n");
 		return;
 	}
 
@@ -1490,26 +1515,26 @@ void FileSystemDock::_try_move_item(const FileOrFolder &p_item, const String &p_
 		if (p_item.is_file && FileAccess::exists(old_path + ".import")) {
 			err = da->rename(old_path + ".import", new_path + ".import");
 			if (err != OK) {
-				EditorNode::get_singleton()->add_io_error(TTR("Error moving:") + "\n" + old_path + ".import\n");
+				EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Error moving:") + "\n" + old_path + ".import\n");
 			}
 		}
 
 		if (p_item.is_file && FileAccess::exists(old_path + ".uid")) {
 			err = da->rename(old_path + ".uid", new_path + ".uid");
 			if (err != OK) {
-				EditorNode::get_singleton()->add_io_error(TTR("Error moving:") + "\n" + old_path + ".uid\n");
+				EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Error moving:") + "\n" + old_path + ".uid\n");
 			}
 		}
 
 		// Update scene if it is open.
 		for (int i = 0; i < file_changed_paths.size(); ++i) {
 			String new_item_path = p_item.is_file ? new_path : file_changed_paths[i].replace_first(old_path, new_path);
-			if (ResourceLoader::get_resource_type(new_item_path) == "PackedScene" && EditorNode::get_singleton()->is_scene_open(file_changed_paths[i])) {
-				EditorData *ed = &EditorNode::get_editor_data();
+			if (ResourceLoader::get_resource_type(new_item_path) == "PackedScene" && EditorSceneManager::get_singleton()->is_scene_open(file_changed_paths[i])) {
+				EditorData *ed = &EditorCore::get_singleton()->get_editor_data();
 				for (int j = 0; j < ed->get_edited_scene_count(); j++) {
 					if (ed->get_scene_path(j) == file_changed_paths[i]) {
 						ed->get_edited_scene_root(j)->set_scene_file_path(new_item_path);
-						EditorNode::get_singleton()->save_editor_layout_delayed();
+						EditorCore::get_singleton()->get_shell()->save_editor_layout_delayed();
 						break;
 					}
 				}
@@ -1527,7 +1552,7 @@ void FileSystemDock::_try_move_item(const FileOrFolder &p_item, const String &p_
 			emit_signal(SNAME("folder_moved"), folder_changed_paths[i], p_folder_renames[folder_changed_paths[i]].substr(0, p_folder_renames[folder_changed_paths[i]].length() - 1));
 		}
 	} else {
-		EditorNode::get_singleton()->add_io_error(TTR("Error moving:") + "\n" + old_path + "\n");
+		EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Error moving:") + "\n" + old_path + "\n");
 	}
 }
 
@@ -1539,11 +1564,11 @@ void FileSystemDock::_try_duplicate_item(const FileOrFolder &p_item, const Strin
 	if (new_path == old_path) {
 		return;
 	} else if (old_path == "res://") {
-		EditorNode::get_singleton()->add_io_error(TTR("Cannot move/rename resources root."));
+		EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Cannot move/rename resources root."));
 		return;
 	} else if (!p_item.is_file && new_path.begins_with(old_path)) {
 		// This check doesn't erroneously catch renaming to a longer name as folder paths always end with "/".
-		EditorNode::get_singleton()->add_io_error(TTR("Cannot move a folder into itself.") + "\n" + old_path + "\n");
+		EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Cannot move a folder into itself.") + "\n" + old_path + "\n");
 		return;
 	}
 
@@ -1555,12 +1580,12 @@ void FileSystemDock::_try_duplicate_item(const FileOrFolder &p_item, const Strin
 
 		Error err = EditorFileSystem::get_singleton()->copy_file(old_path, new_path);
 		if (err != OK) {
-			EditorNode::get_singleton()->add_io_error(TTR("Error duplicating:") + "\n" + old_path + ": " + error_names[err] + "\n");
+			EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Error duplicating:") + "\n" + old_path + ": " + error_names[err] + "\n");
 		}
 	} else {
 		Error err = EditorFileSystem::get_singleton()->copy_directory(old_path, new_path);
 		if (err != OK) {
-			EditorNode::get_singleton()->add_io_error(TTR("Error duplicating directory:") + "\n" + old_path + "\n");
+			EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Error duplicating directory:") + "\n" + old_path + "\n");
 		}
 	}
 }
@@ -1597,7 +1622,7 @@ void FileSystemDock::_update_resource_paths_after_move(const HashMap<String, Str
 		}
 	}
 
-	EditorNode::get_editor_data().script_class_save_global_classes();
+	EditorCore::get_singleton()->get_editor_data().script_class_save_global_classes();
 	EditorFileSystem::get_singleton()->emit_signal(SNAME("script_classes_updated"));
 }
 
@@ -1607,7 +1632,7 @@ void FileSystemDock::_update_dependencies_after_move(const HashMap<String, Strin
 	// 2) ResourceLoader can use the new paths without needing to call rescan.
 
 	// The currently edited scene should be reloaded first, so get it's path (GH-82652).
-	const String &edited_scene_path = EditorNode::get_editor_data().get_scene_path(EditorNode::get_editor_data().get_edited_scene());
+	const String &edited_scene_path = EditorCore::get_singleton()->get_editor_data().get_scene_path(EditorCore::get_singleton()->get_editor_data().get_edited_scene());
 	List<String> scenes_to_reload;
 	for (const String &E : p_file_owners) {
 		// Because we haven't called a rescan yet the found remap might still be an old path itself.
@@ -1624,12 +1649,12 @@ void FileSystemDock::_update_dependencies_after_move(const HashMap<String, Strin
 				}
 			}
 		} else {
-			EditorNode::get_singleton()->add_io_error(TTR("Unable to update dependencies for:") + "\n" + E + "\n");
+			EditorCore::get_singleton()->get_shell()->add_io_error(TTR("Unable to update dependencies for:") + "\n" + E + "\n");
 		}
 	}
 
 	for (const String &E : scenes_to_reload) {
-		EditorNode::get_singleton()->reload_scene(E);
+		EditorSceneManager::get_singleton()->reload_scene(E);
 	}
 }
 
@@ -1721,17 +1746,17 @@ void FileSystemDock::_update_favorites_after_move(const HashMap<String, String> 
 void FileSystemDock::_make_scene_confirm() {
 	const String scene_path = make_scene_dialog->get_scene_path();
 
-	int idx = EditorNode::get_singleton()->new_scene();
-	EditorNode::get_editor_data().set_scene_path(idx, scene_path);
-	EditorNode::get_singleton()->set_edited_scene(make_scene_dialog->create_scene_root());
-	EditorNode::get_singleton()->save_scene_if_open(scene_path);
+	int idx = EditorSceneManager::get_singleton()->new_scene();
+	EditorCore::get_singleton()->get_editor_data().set_scene_path(idx, scene_path);
+	EditorSceneManager::get_singleton()->set_edited_scene(make_scene_dialog->create_scene_root());
+	EditorSceneManager::get_singleton()->save_scene_if_open(scene_path);
 }
 
 void FileSystemDock::_resource_removed(const Ref<Resource> &p_resource) {
 	const Ref<Script> &scr = p_resource;
 	if (scr.is_valid()) {
 		ScriptServer::remove_global_class_by_path(scr->get_path());
-		EditorNode::get_editor_data().script_class_save_global_classes();
+		EditorCore::get_singleton()->get_editor_data().script_class_save_global_classes();
 		EditorFileSystem::get_singleton()->emit_signal(SNAME("script_classes_updated"));
 	}
 	emit_signal(SNAME("resource_removed"), p_resource);
@@ -1795,17 +1820,17 @@ void FileSystemDock::_rename_operation_confirm() {
 
 	bool rename_error = false;
 	if (new_name.length() == 0) {
-		EditorNode::get_singleton()->show_warning(TTRC("No name provided."));
+		EditorCore::get_singleton()->get_shell()->show_warning(TTRC("No name provided."));
 		rename_error = true;
 	} else if (new_name.contains_char('/') || new_name.contains_char('\\') || new_name.contains_char(':')) {
-		EditorNode::get_singleton()->show_warning(TTRC("Name contains invalid characters."));
+		EditorCore::get_singleton()->get_shell()->show_warning(TTRC("Name contains invalid characters."));
 		rename_error = true;
 	} else if (new_name[0] == '.') {
-		EditorNode::get_singleton()->show_warning(TTRC("This filename begins with a dot rendering the file invisible to the editor.\nIf you want to rename it anyway, use your operating system's file manager."));
+		EditorCore::get_singleton()->get_shell()->show_warning(TTRC("This filename begins with a dot rendering the file invisible to the editor.\nIf you want to rename it anyway, use your operating system's file manager."));
 		rename_error = true;
 	} else if (to_rename.is_file && to_rename.path.get_extension() != new_name.get_extension()) {
 		if (!EditorFileSystem::get_singleton()->get_valid_extensions().find(new_name.get_extension())) {
-			EditorNode::get_singleton()->show_warning(TTRC("This file extension is not recognized by the editor.\nIf you want to rename it anyway, use your operating system's file manager.\nAfter renaming to an unknown extension, the file won't be shown in the editor anymore."));
+			EditorCore::get_singleton()->get_shell()->show_warning(TTRC("This file extension is not recognized by the editor.\nIf you want to rename it anyway, use your operating system's file manager.\nAfter renaming to an unknown extension, the file won't be shown in the editor anymore."));
 			rename_error = true;
 		}
 	}
@@ -1836,7 +1861,7 @@ void FileSystemDock::_rename_operation_confirm() {
 		new_exist = new_exist && (new_path.to_lower() != old_path.to_lower());
 	}
 	if (new_exist) {
-		EditorNode::get_singleton()->show_warning(TTRC("A file or folder with this name already exists."));
+		EditorCore::get_singleton()->get_shell()->show_warning(TTRC("A file or folder with this name already exists."));
 		if (ti) {
 			ti->set_text(col_index, old_name);
 		}
@@ -1873,7 +1898,7 @@ void FileSystemDock::_duplicate_operation_confirm(const String &p_path) {
 	if (!DirAccess::dir_exists_absolute(base_dir)) {
 		Error err = EditorFileSystem::get_singleton()->make_dir_recursive(base_dir);
 		if (err != OK) {
-			EditorNode::get_singleton()->show_warning(vformat(TTR("Could not create base directory: %s"), error_names[err]));
+			EditorCore::get_singleton()->get_shell()->show_warning(vformat(TTR("Could not create base directory: %s"), error_names[err]));
 			return;
 		}
 	}
@@ -1896,12 +1921,13 @@ void FileSystemDock::_convert_dialog_action() {
 	Vector<Ref<Resource>> converted_resources;
 	HashSet<Ref<Resource>> resources_to_erase_history_for;
 	for (Ref<Resource> res : selected_resources) {
-		Vector<Ref<EditorResourceConversionPlugin>> conversions = EditorNode::get_singleton()->find_resource_conversion_plugin_for_resource(res);
+		Vector<Ref<EditorResourceConversionPlugin>> conversions = EditorPluginManager::get_singleton()->find_resource_conversion_plugin_for_resource(res);
 		for (const Ref<EditorResourceConversionPlugin> &conversion : conversions) {
 			int conversion_id = 0;
 			for (const String &target : cached_valid_conversion_targets) {
 				if (conversion_id == selected_conversion_id && conversion->converts_to() == target) {
 					Ref<Resource> converted_res = conversion->convert(res);
+					ERR_FAIL_COND(converted_res.is_null());
 					ERR_FAIL_COND(res.is_null());
 					converted_resources.push_back(converted_res);
 					resources_to_erase_history_for.insert(res);
@@ -1919,13 +1945,15 @@ void FileSystemDock::_convert_dialog_action() {
 	}
 
 	// Updates all the resources existing as node properties.
-	EditorNode::get_singleton()->replace_resources_in_scenes(selected_resources, converted_resources);
+	EditorCore::get_singleton()->replace_resources_in_scenes(selected_resources, converted_resources);
 
 	// Overwrite the old resources.
 	for (int i = 0; i < converted_resources.size(); i++) {
 		Ref<Resource> original_resource = selected_resources.get(i);
 		Ref<Resource> new_resource = converted_resources.get(i);
 
+		// Notify plugins that the original resource is removed.
+		emit_signal(SNAME("file_removed"), original_resource->get_path());
 		// Overwrite the path.
 		new_resource->set_path(original_resource->get_path(), true);
 
@@ -2034,6 +2062,7 @@ void FileSystemDock::_before_move(HashMap<String, ResourceUID::ID> &r_uids, Hash
 			}
 		} else {
 			EditorFileSystemDirectory *current_folder = EditorFileSystem::get_singleton()->get_filesystem_path(to_move[i].path);
+			ERR_CONTINUE(current_folder == nullptr);
 			List<EditorFileSystemDirectory *> folders;
 			folders.push_back(current_folder);
 			while (folders.front()) {
@@ -2059,7 +2088,7 @@ void FileSystemDock::_before_move(HashMap<String, ResourceUID::ID> &r_uids, Hash
 
 	// Open scenes with dependencies on the ones about to be moved will be reloaded,
 	// so save them first to prevent losing unsaved changes.
-	EditorNode::get_singleton()->save_scene_list(r_file_owners);
+	EditorSceneManager::get_singleton()->save_scene_list(r_file_owners);
 }
 
 Vector<String> FileSystemDock::_tree_get_selected(bool remove_self_inclusion, bool p_include_unselected_cursor) const {
@@ -2156,8 +2185,6 @@ void FileSystemDock::_file_list_rmb_option(int p_option) {
 }
 
 void FileSystemDock::_generic_rmb_option_selected(int p_option) {
-	// Used for submenu commands where we don't know whether we're
-	// calling from the file_list_rmb menu or the _tree_rmb option.
 	if (files->has_focus()) {
 		_file_list_rmb_option(p_option);
 	} else {
@@ -2617,7 +2644,7 @@ void FileSystemDock::_file_option(int p_option, const Vector<String> &p_selected
 				const String &fpath = p_selected[0];
 				Ref<Script> scr = ResourceLoader::load(fpath);
 				ERR_FAIL_COND(scr.is_null());
-				EditorNode::get_singleton()->run_editor_script(scr);
+				EditorCore::get_singleton()->run_editor_script(scr);
 			}
 		} break;
 
@@ -2724,8 +2751,8 @@ void FileSystemDock::_resource_created() {
 		memdelete(node);
 	}
 
-	EditorNode::get_singleton()->push_item(r);
-	EditorNode::get_singleton()->save_resource_as(Ref<Resource>(r), fpath);
+	EditorSceneManager::get_singleton()->push_item(r);
+	EditorCore::get_singleton()->save_resource_as(Ref<Resource>(r), fpath);
 }
 
 void FileSystemDock::_search_changed(const String &p_text, const Control *p_from) {
@@ -2842,7 +2869,7 @@ void FileSystemDock::create_directory(const String &p_path, const String &p_base
 	}
 	Error err = EditorFileSystem::get_singleton()->make_dir_recursive(trimmed_path, p_base_dir);
 	if (err != OK) {
-		EditorNode::get_singleton()->show_warning(vformat(TTR("Could not create folder: %s"), error_names[err]));
+		EditorCore::get_singleton()->get_shell()->show_warning(vformat(TTR("Could not create folder: %s"), error_names[err]));
 	}
 }
 
@@ -2938,7 +2965,7 @@ Variant FileSystemDock::get_drag_data_fw(const Point2 &p_point, Control *p_from)
 		return Variant();
 	}
 
-	Dictionary drag_data = EditorNode::get_singleton()->drag_files_and_dirs(paths, p_from);
+	Dictionary drag_data = EditorCore::get_singleton()->get_shell()->drag_files_and_dirs(paths, p_from);
 	if (!all_not_favorites) {
 		drag_data["favorite"] = all_favorites ? "all" : "mixed";
 	}
@@ -3097,8 +3124,8 @@ void FileSystemDock::drop_data_fw(const Point2 &p_point, const Variant &p_data, 
 		}
 
 		if (res.is_valid() && !to_dir.is_empty()) {
-			EditorNode::get_singleton()->push_item(res.ptr());
-			EditorNode::get_singleton()->save_resource_as(res, to_dir);
+			EditorSceneManager::get_singleton()->push_item(res.ptr());
+			EditorCore::get_singleton()->save_resource_as(res, to_dir);
 		}
 	}
 
@@ -3210,39 +3237,77 @@ void FileSystemDock::_get_drag_target_folder(String &target, bool &target_favori
 }
 
 void FileSystemDock::_update_folder_colors_setting() {
-	if (!ProjectSettings::get_singleton()->has_setting("file_customization/folder_colors")) {
-		ProjectSettings::get_singleton()->set_setting("file_customization/folder_colors", assigned_folder_colors);
-	} else if (assigned_folder_colors.is_empty()) {
+	if (assigned_folder_colors.is_empty()) {
 		ProjectSettings::get_singleton()->set_setting("file_customization/folder_colors", Variant());
+	} else {
+		ProjectSettings::get_singleton()->set_setting("file_customization/folder_colors", assigned_folder_colors);
 	}
 	ProjectSettings::get_singleton()->save();
 }
 
-void FileSystemDock::_folder_color_index_pressed(int p_index, PopupMenu *p_menu) {
-	Variant chosen_color_name = p_menu->get_item_metadata(p_index);
+Vector<String> FileSystemDock::_get_selected_folders() {
 	Vector<String> selected;
 
-	// Get all selected folders based on whether the files panel or tree panel is currently focused.
 	if (files->has_focus()) {
 		Vector<int> files_selected_ids = files->get_selected_items();
+
 		for (int i = 0; i < files_selected_ids.size(); i++) {
-			selected.push_back(files->get_item_metadata(files_selected_ids[i]));
+			selected.push_back(
+					files->get_item_metadata(files_selected_ids[i]));
 		}
 	} else {
 		TreeItem *tree_selected = tree->get_root();
 		tree_selected = tree->get_next_selected(tree_selected);
+
 		while (tree_selected) {
 			selected.push_back(tree_selected->get_metadata(0));
 			tree_selected = tree->get_next_selected(tree_selected);
 		}
 	}
 
-	// Update project settings with new folder colors.
-	for (int i = 0; i < selected.size(); i++) {
-		const String &fpath = selected[i];
+	return selected;
+}
 
-		if (chosen_color_name) {
-			assigned_folder_colors[fpath] = chosen_color_name;
+void FileSystemDock::_folder_color_confirmed() {
+	_set_folder_color(custom_color_selected_folders, folder_color_picker->get_pick_color());
+	custom_color_selected_folders.clear();
+}
+
+void FileSystemDock::_folder_color_index_pressed(int p_index, PopupMenu *p_menu) {
+	Variant chosen_color_name = p_menu->get_item_metadata(p_index);
+
+	if (chosen_color_name.get_type() == Variant::STRING_NAME && StringName(chosen_color_name) == "_custom") {
+		custom_color_selected_folders = _get_selected_folders();
+
+		if (!folder_color_dialog) {
+			folder_color_dialog = memnew(AcceptDialog);
+			folder_color_dialog->set_title(TTR("Select Folder Color"));
+
+			folder_color_picker = memnew(ColorPicker);
+			folder_color_dialog->add_child(folder_color_picker);
+
+			add_child(folder_color_dialog);
+
+			folder_color_dialog->connect(
+					SceneStringName(confirmed),
+					callable_mp(this, &FileSystemDock::_folder_color_confirmed));
+		}
+
+		folder_color_dialog->popup_centered();
+		return;
+	}
+
+	_set_folder_color(_get_selected_folders(), chosen_color_name);
+}
+
+void FileSystemDock::_set_folder_color(const Vector<String> &p_selected_folders, const Variant &p_color) {
+	// Update project settings with new folder colors.
+	for (int i = 0; i < p_selected_folders.size(); i++) {
+		const String &fpath = p_selected_folders[i];
+		if (p_color.is_string() && !String(p_color).is_empty()) {
+			assigned_folder_colors[fpath] = p_color;
+		} else if (p_color.get_type() == Variant::COLOR) {
+			assigned_folder_colors[fpath] = p_color;
 		} else {
 			assigned_folder_colors.erase(fpath);
 		}
@@ -3380,6 +3445,10 @@ void FileSystemDock::_file_and_folders_fill_popup(PopupMenu *p_popup, const Vect
 				folder_colors_menu->set_item_icon_modulate(-1, editor_is_dark_theme ? E.value : E.value * 2);
 				folder_colors_menu->set_item_metadata(-1, E.key);
 			}
+
+			folder_colors_menu->add_separator();
+			folder_colors_menu->add_icon_item(get_editor_theme_icon(SNAME("FolderQuestion")), TTRC("Custom"));
+			folder_colors_menu->set_item_metadata(-1, SNAME("_custom"));
 		}
 	}
 
@@ -3916,7 +3985,7 @@ void FileSystemDock::_update_import_dock() {
 		const String &fpath = efiles[i];
 		Ref<ConfigFile> cf;
 		cf.instantiate();
-		Error err = cf->load(fpath + ".import");
+		Error err = cf->load(fpath + ".import", true);
 		if (err != OK) {
 			imports.clear();
 			break;
@@ -3970,7 +4039,7 @@ void FileSystemDock::_file_sort_popup(int p_id) {
 	set_file_sort((FileSortOption)p_id);
 }
 
-// TODO: Could use a unit test.
+/// @todo Could use a unit test.
 Color FileSystemDock::get_dir_icon_color(const String &p_dir_path, const Color &p_default) {
 	if (!singleton) { // This method can be called from the project manager.
 		return p_default;
@@ -3984,9 +4053,12 @@ Color FileSystemDock::get_dir_icon_color(const String &p_dir_path, const Color &
 			parent_dir += "/";
 		}
 
-		const String color_name = singleton->assigned_folder_colors.get(parent_dir, String());
-		if (!color_name.is_empty()) {
-			folder_icon_color = singleton->folder_colors[color_name];
+		Variant color = singleton->assigned_folder_colors.get(parent_dir, String());
+		if (color.get_type() == Variant::STRING && !String(color).is_empty()) {
+			folder_icon_color = singleton->folder_colors[String(color)];
+			break;
+		} else if (color.get_type() == Variant::COLOR) {
+			folder_icon_color = color;
 			break;
 		}
 		parent_dir = parent_dir.trim_suffix("/").get_base_dir();
@@ -4021,16 +4093,13 @@ MenuButton *FileSystemDock::_create_file_menu_button() {
 	return button;
 }
 
-bool FileSystemDock::_can_dock_horizontal() const {
-	return true;
-}
-
-void FileSystemDock::_set_dock_horizontal(bool p_enable) {
-	if (button_dock_placement->is_visible() == p_enable) {
+void FileSystemDock::update_layout(EditorDock::DockLayout p_layout) {
+	bool horizontal = p_layout == EditorDock::DOCK_LAYOUT_HORIZONTAL;
+	if (button_dock_placement->is_visible() == horizontal) {
 		return;
 	}
 
-	if (p_enable) {
+	if (horizontal) {
 		set_meta("_dock_display_mode", get_display_mode());
 		set_meta("_dock_file_display_mode", get_file_list_display_mode());
 
@@ -4054,78 +4123,49 @@ void FileSystemDock::_set_dock_horizontal(bool p_enable) {
 		set_file_list_display_mode(new_file_display_mode);
 		set_custom_minimum_size(Size2(0, 0));
 	}
-
-	button_dock_placement->set_visible(p_enable);
+	button_dock_placement->set_visible(horizontal);
 }
 
-void FileSystemDock::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("_file_list_thumbnail_done"), &FileSystemDock::_file_list_thumbnail_done);
-	ClassDB::bind_method(D_METHOD("_tree_thumbnail_done"), &FileSystemDock::_tree_thumbnail_done);
-
-	ClassDB::bind_method(D_METHOD("navigate_to_path", "path"), &FileSystemDock::navigate_to_path);
-
-	ClassDB::bind_method(D_METHOD("add_resource_tooltip_plugin", "plugin"), &FileSystemDock::add_resource_tooltip_plugin);
-	ClassDB::bind_method(D_METHOD("remove_resource_tooltip_plugin", "plugin"), &FileSystemDock::remove_resource_tooltip_plugin);
-
-	ClassDB::bind_method(D_METHOD("_set_dock_horizontal", "enable"), &FileSystemDock::_set_dock_horizontal);
-	ClassDB::bind_method(D_METHOD("_can_dock_horizontal"), &FileSystemDock::_can_dock_horizontal);
-
-	ClassDB::bind_method(D_METHOD("_save_layout_to_config"), &FileSystemDock::_save_layout_to_config);
-	ClassDB::bind_method(D_METHOD("_load_layout_from_config"), &FileSystemDock::_load_layout_from_config);
-
-	ADD_SIGNAL(MethodInfo("inherit", PropertyInfo(Variant::STRING, "file")));
-	ADD_SIGNAL(MethodInfo("instantiate", PropertyInfo(Variant::PACKED_STRING_ARRAY, "files")));
-
-	ADD_SIGNAL(MethodInfo("resource_removed", PropertyInfo(Variant::OBJECT, "resource", PROPERTY_HINT_RESOURCE_TYPE, "Resource")));
-	ADD_SIGNAL(MethodInfo("file_removed", PropertyInfo(Variant::STRING, "file")));
-	ADD_SIGNAL(MethodInfo("folder_removed", PropertyInfo(Variant::STRING, "folder")));
-	ADD_SIGNAL(MethodInfo("files_moved", PropertyInfo(Variant::STRING, "old_file"), PropertyInfo(Variant::STRING, "new_file")));
-	ADD_SIGNAL(MethodInfo("folder_moved", PropertyInfo(Variant::STRING, "old_folder"), PropertyInfo(Variant::STRING, "new_folder")));
-	ADD_SIGNAL(MethodInfo("folder_color_changed"));
-
-	ADD_SIGNAL(MethodInfo("display_mode_changed"));
-}
-
-void FileSystemDock::_save_layout_to_config(Ref<ConfigFile> p_layout, const String &p_section) const {
-	p_layout->set_value(p_section, "dock_filesystem_h_split_offset", get_h_split_offset());
-	p_layout->set_value(p_section, "dock_filesystem_v_split_offset", get_v_split_offset());
-	p_layout->set_value(p_section, "dock_filesystem_display_mode", get_display_mode());
-	p_layout->set_value(p_section, "dock_filesystem_file_sort", (int)get_file_sort());
-	p_layout->set_value(p_section, "dock_filesystem_file_list_display_mode", get_file_list_display_mode());
+void FileSystemDock::save_layout_to_config(Ref<ConfigFile> &p_layout, const String &p_section) const {
+	p_layout->set_value(p_section, "h_split_offset", get_h_split_offset());
+	p_layout->set_value(p_section, "v_split_offset", get_v_split_offset());
+	p_layout->set_value(p_section, "display_mode", get_display_mode());
+	p_layout->set_value(p_section, "file_sort", (int)get_file_sort());
+	p_layout->set_value(p_section, "file_list_display_mode", get_file_list_display_mode());
 	PackedStringArray selected_files = get_selected_paths();
-	p_layout->set_value(p_section, "dock_filesystem_selected_paths", selected_files);
+	p_layout->set_value(p_section, "selected_paths", selected_files);
 	Vector<String> uncollapsed_paths = get_uncollapsed_paths();
-	p_layout->set_value(p_section, "dock_filesystem_uncollapsed_paths", searched_tokens.is_empty() ? uncollapsed_paths : uncollapsed_paths_before_search);
+	p_layout->set_value(p_section, "uncollapsed_paths", searched_tokens.is_empty() ? uncollapsed_paths : uncollapsed_paths_before_search);
 }
 
-void FileSystemDock::_load_layout_from_config(Ref<ConfigFile> p_layout, const String &p_section) {
-	if (p_layout->has_section_key(p_section, "dock_filesystem_h_split_offset")) {
-		int fs_h_split_ofs = p_layout->get_value(p_section, "dock_filesystem_h_split_offset");
+void FileSystemDock::load_layout_from_config(const Ref<ConfigFile> &p_layout, const String &p_section) {
+	if (p_layout->has_section_key(p_section, "h_split_offset")) {
+		int fs_h_split_ofs = p_layout->get_value(p_section, "h_split_offset");
 		set_h_split_offset(fs_h_split_ofs);
 	}
 
-	if (p_layout->has_section_key(p_section, "dock_filesystem_v_split_offset")) {
-		int fs_v_split_ofs = p_layout->get_value(p_section, "dock_filesystem_v_split_offset");
+	if (p_layout->has_section_key(p_section, "v_split_offset")) {
+		int fs_v_split_ofs = p_layout->get_value(p_section, "v_split_offset");
 		set_v_split_offset(fs_v_split_ofs);
 	}
 
-	if (p_layout->has_section_key(p_section, "dock_filesystem_display_mode")) {
-		DisplayMode dock_filesystem_display_mode = DisplayMode(int(p_layout->get_value(p_section, "dock_filesystem_display_mode")));
+	if (p_layout->has_section_key(p_section, "display_mode")) {
+		DisplayMode dock_filesystem_display_mode = DisplayMode(int(p_layout->get_value(p_section, "display_mode")));
 		set_display_mode(dock_filesystem_display_mode);
 	}
 
-	if (p_layout->has_section_key(p_section, "dock_filesystem_file_sort")) {
-		FileSortOption dock_filesystem_file_sort = FileSortOption(int(p_layout->get_value(p_section, "dock_filesystem_file_sort")));
+	if (p_layout->has_section_key(p_section, "file_sort")) {
+		FileSortOption dock_filesystem_file_sort = FileSortOption(int(p_layout->get_value(p_section, "file_sort")));
 		set_file_sort(dock_filesystem_file_sort);
 	}
 
-	if (p_layout->has_section_key(p_section, "dock_filesystem_file_list_display_mode")) {
-		FileListDisplayMode dock_filesystem_file_list_display_mode = FileListDisplayMode(int(p_layout->get_value(p_section, "dock_filesystem_file_list_display_mode")));
+	if (p_layout->has_section_key(p_section, "file_list_display_mode")) {
+		FileListDisplayMode dock_filesystem_file_list_display_mode = FileListDisplayMode(int(p_layout->get_value(p_section, "file_list_display_mode")));
 		set_file_list_display_mode(dock_filesystem_file_list_display_mode);
 	}
 
-	if (p_layout->has_section_key(p_section, "dock_filesystem_selected_paths")) {
-		PackedStringArray dock_filesystem_selected_paths = p_layout->get_value(p_section, "dock_filesystem_selected_paths");
+	if (p_layout->has_section_key(p_section, "selected_paths")) {
+		PackedStringArray dock_filesystem_selected_paths = p_layout->get_value(p_section, "selected_paths");
 		for (int i = 0; i < dock_filesystem_selected_paths.size(); i++) {
 			select_file(dock_filesystem_selected_paths[i]);
 		}
@@ -4133,8 +4173,8 @@ void FileSystemDock::_load_layout_from_config(Ref<ConfigFile> p_layout, const St
 
 	// Restore collapsed state.
 	PackedStringArray uncollapsed_tis;
-	if (p_layout->has_section_key(p_section, "dock_filesystem_uncollapsed_paths")) {
-		uncollapsed_tis = p_layout->get_value(p_section, "dock_filesystem_uncollapsed_paths");
+	if (p_layout->has_section_key(p_section, "uncollapsed_paths")) {
+		uncollapsed_tis = p_layout->get_value(p_section, "uncollapsed_paths");
 	} else {
 		uncollapsed_tis = { "res://" };
 	}
@@ -4150,10 +4190,35 @@ void FileSystemDock::_load_layout_from_config(Ref<ConfigFile> p_layout, const St
 	}
 }
 
+void FileSystemDock::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("navigate_to_path", "path"), &FileSystemDock::navigate_to_path);
+
+	ClassDB::bind_method(D_METHOD("_file_list_thumbnail_done"), &FileSystemDock::_file_list_thumbnail_done);
+	ClassDB::bind_method(D_METHOD("_tree_thumbnail_done"), &FileSystemDock::_tree_thumbnail_done);
+
+	ClassDB::bind_method(D_METHOD("add_resource_tooltip_plugin", "plugin"), &FileSystemDock::add_resource_tooltip_plugin);
+	ClassDB::bind_method(D_METHOD("remove_resource_tooltip_plugin", "plugin"), &FileSystemDock::remove_resource_tooltip_plugin);
+
+	ADD_SIGNAL(MethodInfo("inherit", PropertyInfo(Variant::STRING, "file")));
+	ADD_SIGNAL(MethodInfo("instantiate", PropertyInfo(Variant::PACKED_STRING_ARRAY, "files")));
+
+	ADD_SIGNAL(MethodInfo("resource_removed", PropertyInfo(Variant::OBJECT, "resource", PROPERTY_HINT_RESOURCE_TYPE, "Resource")));
+	ADD_SIGNAL(MethodInfo("file_removed", PropertyInfo(Variant::STRING, "file")));
+	ADD_SIGNAL(MethodInfo("folder_removed", PropertyInfo(Variant::STRING, "folder")));
+	ADD_SIGNAL(MethodInfo("files_moved", PropertyInfo(Variant::STRING, "old_file"), PropertyInfo(Variant::STRING, "new_file")));
+	ADD_SIGNAL(MethodInfo("folder_moved", PropertyInfo(Variant::STRING, "old_folder"), PropertyInfo(Variant::STRING, "new_folder")));
+	ADD_SIGNAL(MethodInfo("folder_color_changed"));
+
+	ADD_SIGNAL(MethodInfo("display_mode_changed"));
+}
+
 FileSystemDock::FileSystemDock() {
 	singleton = this;
-	set_name("FileSystem");
-	current_path = "res://";
+	set_name(TTRC("FileSystem"));
+	set_icon_name("Folder");
+	set_dock_shortcut(ED_SHORTCUT_AND_COMMAND("docks/open_filesystem", TTRC("Open FileSystem Dock"), KeyModifierMask::ALT | Key::F));
+	set_default_slot(EditorDockManager::DOCK_SLOT_LEFT_BR);
+	set_available_layouts(DOCK_LAYOUT_VERTICAL | DOCK_LAYOUT_HORIZONTAL);
 
 	ProjectSettings::get_singleton()->add_hidden_prefix("file_customization/");
 
@@ -4187,8 +4252,11 @@ FileSystemDock::FileSystemDock() {
 
 	editor_is_dark_theme = EditorThemeManager::is_dark_theme();
 
+	VBoxContainer *main_vb = memnew(VBoxContainer);
+	add_child(main_vb);
+
 	VBoxContainer *top_vbc = memnew(VBoxContainer);
-	add_child(top_vbc);
+	main_vb->add_child(top_vbc);
 
 	HBoxContainer *toolbar_hbc = memnew(HBoxContainer);
 	top_vbc->add_child(toolbar_hbc);
@@ -4257,7 +4325,7 @@ FileSystemDock::FileSystemDock() {
 	split_box->set_v_size_flags(SIZE_EXPAND_FILL);
 	split_box->connect("dragged", callable_mp(this, &FileSystemDock::_split_dragged));
 	split_box_offset_h = 240 * EDSCALE;
-	add_child(split_box);
+	main_vb->add_child(split_box);
 
 	tree = memnew(FileSystemTree);
 	tree->set_accessibility_name(TTRC("Directories"));
@@ -4321,7 +4389,7 @@ FileSystemDock::FileSystemDock() {
 
 	scanning_vb = memnew(VBoxContainer);
 	scanning_vb->hide();
-	add_child(scanning_vb);
+	main_vb->add_child(scanning_vb);
 
 	Label *slabel = memnew(Label);
 	slabel->set_text(TTRC("Scanning Files,\nPlease Wait..."));

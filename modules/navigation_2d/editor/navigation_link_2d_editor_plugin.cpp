@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file navigation_link_2d_editor_plugin.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "navigation_link_2d_editor_plugin.h"
 
 #include "editor/editor_node.h"
@@ -196,5 +202,5 @@ void NavigationLink2DEditorPlugin::make_visible(bool p_visible) {
 
 NavigationLink2DEditorPlugin::NavigationLink2DEditorPlugin() {
 	editor = memnew(NavigationLink2DEditor);
-	EditorNode::get_singleton()->get_gui_base()->add_child(editor);
+	EditorCore::get_singleton()->get_shell()->get_gui_base()->add_child(editor);
 }

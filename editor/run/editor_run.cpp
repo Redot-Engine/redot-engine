@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file editor_run.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor_run.h"
 
 #include "core/config/project_settings.h"
@@ -38,7 +44,7 @@
 #include "editor/run/run_instances_dialog.h"
 #include "editor/settings/editor_settings.h"
 #include "main/main.h"
-#include "servers/display_server.h"
+#include "servers/display/display_server.h"
 
 EditorRun::Status EditorRun::get_status() const {
 	return status;
@@ -124,7 +130,7 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 	}
 
 	List<String> breakpoints;
-	EditorNode::get_editor_data().get_editor_breakpoints(&breakpoints);
+	EditorCore::get_singleton()->get_editor_data().get_editor_breakpoints(&breakpoints);
 
 	if (!breakpoints.is_empty()) {
 		args.push_back("--breakpoints");
@@ -157,6 +163,10 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 			args.push_back(run_arg);
 		}
 	}
+	// Pass the debugger stop shortcut to the running instance(s).
+	String shortcut;
+	VariantWriter::write_to_string(ED_GET_SHORTCUT("editor/stop_running_project"), shortcut, nullptr, nullptr, true, true);
+	OS::get_singleton()->set_environment("__GODOT_EDITOR_STOP_SHORTCUT__", shortcut);
 
 	String exec = OS::get_singleton()->get_executable_path();
 	int instance_count = RunInstancesDialog::get_singleton()->get_instance_count();
@@ -169,10 +179,12 @@ Error EditorRun::run(const String &p_scene, const String &p_write_movie, const V
 		}
 
 		if (OS::get_singleton()->is_stdout_verbose()) {
-			print_line(vformat("Running: %s", exec));
+			PackedStringArray output;
+			output.append(vformat("Running: %s", exec));
 			for (const String &E : instance_args) {
-				print_line(" %s", E);
+				output.append(E);
 			}
+			print_line(String(" ").join(output));
 		}
 
 		OS::ProcessID pid = 0;

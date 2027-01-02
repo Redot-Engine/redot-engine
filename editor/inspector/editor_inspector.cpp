@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file editor_inspector.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor_inspector.h"
 #include "editor_inspector.compat.inc"
 
@@ -39,6 +45,7 @@
 #include "editor/docks/inspector_dock.h"
 #include "editor/editor_main_screen.h"
 #include "editor/editor_node.h"
+#include "editor/editor_scene_manager.h"
 #include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/gui/editor_toaster.h"
@@ -444,8 +451,8 @@ void EditorProperty::_notification(int p_what) {
 				color = get_theme_color(is_read_only() ? SNAME("readonly_color") : SNAME("property_color"));
 			}
 			if (label.contains_char('.')) {
-				// FIXME: Move this to the project settings editor, as this is only used
-				// for project settings feature tag overrides.
+				/// @todo FIXME: Move this to the project settings editor, as this is only used
+				/// for project settings feature tag overrides.
 				color.a = 0.5;
 			}
 
@@ -748,8 +755,6 @@ StringName EditorProperty::_get_revert_property() const {
 }
 
 void EditorProperty::_update_property_bg() {
-	// This function is to be called on EditorPropertyResource, EditorPropertyArray, and EditorPropertyDictionary.
-	// Behavior is undetermined on any other EditorProperty.
 	if (!is_inside_tree()) {
 		return;
 	}
@@ -1251,11 +1256,11 @@ void EditorProperty::set_object_and_property(Object *p_object, const StringName 
 	_update_flags();
 }
 
+/// Consider a value is potentially overriding another if either of the following is true:
+/// a) The node is foreign (inheriting or an instance), so the original value may come from another scene.
+/// b) The node belongs to the scene, but the original value comes from somewhere but the builtin class (i.e., a script).
 static bool _is_value_potential_override(Node *p_node, const String &p_property) {
-	// Consider a value is potentially overriding another if either of the following is true:
-	// a) The node is foreign (inheriting or an instance), so the original value may come from another scene.
-	// b) The node belongs to the scene, but the original value comes from somewhere but the builtin class (i.e., a script).
-	Node *edited_scene = EditorNode::get_singleton()->get_edited_scene();
+	Node *edited_scene = EditorSceneManager::get_singleton()->get_edited_scene();
 	Vector<SceneState::PackState> states_stack = PropertyUtils::get_node_states_stack(p_node, edited_scene);
 	if (states_stack.size()) {
 		return true;
@@ -1279,8 +1284,8 @@ void EditorProperty::_update_flags() {
 		// Avoid errors down the road by ignoring nodes which are not part of a scene
 		if (!node->get_owner()) {
 			bool is_scene_root = false;
-			for (int i = 0; i < EditorNode::get_editor_data().get_edited_scene_count(); ++i) {
-				if (EditorNode::get_editor_data().get_edited_scene_root(i) == node) {
+			for (int i = 0; i < EditorCore::get_singleton()->get_editor_data().get_edited_scene_count(); ++i) {
+				if (EditorCore::get_singleton()->get_editor_data().get_edited_scene_root(i) == node) {
 					is_scene_root = true;
 					break;
 				}
@@ -1330,7 +1335,7 @@ Control *EditorProperty::make_custom_tooltip(const String &p_text) const {
 	}
 
 	if (!symbol.is_empty() || !prologue.is_empty()) {
-		return EditorHelpBitTooltip::show_tooltip(const_cast<EditorProperty *>(this), symbol, prologue);
+		return EditorHelpBitTooltip::make_tooltip(const_cast<EditorProperty *>(this), symbol, prologue);
 	}
 
 	return nullptr;
@@ -1373,7 +1378,7 @@ void EditorProperty::menu_option(int p_option) {
 		} break;
 		case MENU_OPEN_DOCUMENTATION: {
 			ScriptEditor::get_singleton()->goto_help(doc_path);
-			EditorNode::get_singleton()->get_editor_main_screen()->select(EditorMainScreen::EDITOR_SCRIPT);
+			EditorCore::get_singleton()->get_shell()->get_editor_main_screen()->select(EditorMainScreen::EDITOR_SCRIPT);
 		} break;
 	}
 }
@@ -1606,7 +1611,7 @@ void EditorInspectorPlugin::_bind_methods() {
 ////////////////////////////////////////////////
 
 static Ref<Script> _get_category_script(const PropertyInfo &p_info) {
-	if (!p_info.hint_string.is_empty() && !EditorNode::get_editor_data().is_type_recognized(p_info.name) && ResourceLoader::exists(p_info.hint_string, "Script")) {
+	if (!p_info.hint_string.is_empty() && !EditorCore::get_singleton()->get_editor_data().is_type_recognized(p_info.name) && ResourceLoader::exists(p_info.hint_string, "Script")) {
 		return ResourceLoader::load(p_info.hint_string, "Script");
 	}
 	return Ref<Script>();
@@ -1697,7 +1702,7 @@ Control *EditorInspectorCategory::make_custom_tooltip(const String &p_text) cons
 		return nullptr;
 	}
 
-	return EditorHelpBitTooltip::show_tooltip(const_cast<EditorInspectorCategory *>(this), p_text);
+	return EditorHelpBitTooltip::make_tooltip(const_cast<EditorInspectorCategory *>(this), p_text);
 }
 
 void EditorInspectorCategory::set_as_favorite() {
@@ -1710,7 +1715,7 @@ void EditorInspectorCategory::set_property_info(const PropertyInfo &p_info) {
 
 	Ref<Script> scr = _get_category_script(info);
 	if (scr.is_valid()) {
-		StringName script_name = EditorNode::get_editor_data().script_class_get_name(scr->get_path());
+		StringName script_name = EditorCore::get_singleton()->get_editor_data().script_class_get_name(scr->get_path());
 		if (script_name != StringName()) {
 			label = script_name;
 		}
@@ -1746,7 +1751,7 @@ void EditorInspectorCategory::_handle_menu_option(int p_option) {
 	switch (p_option) {
 		case MENU_OPEN_DOCS: {
 			ScriptEditor::get_singleton()->goto_help("class:" + doc_class_name);
-			EditorNode::get_singleton()->get_editor_main_screen()->select(EditorMainScreen::EDITOR_SCRIPT);
+			EditorCore::get_singleton()->get_shell()->get_editor_main_screen()->select(EditorMainScreen::EDITOR_SCRIPT);
 		} break;
 
 		case MENU_UNFAVORITE_ALL: {
@@ -1798,15 +1803,15 @@ void EditorInspectorCategory::_update_icon() {
 
 	Ref<Script> scr = _get_category_script(info);
 	if (scr.is_valid()) {
-		StringName script_name = EditorNode::get_editor_data().script_class_get_name(scr->get_path());
+		StringName script_name = EditorCore::get_singleton()->get_editor_data().script_class_get_name(scr->get_path());
 		if (script_name == StringName()) {
-			icon = EditorNode::get_singleton()->get_object_icon(scr.ptr(), "Object");
+			icon = EditorCore::get_singleton()->get_object_icon(scr.ptr(), "Object");
 		} else {
-			icon = EditorNode::get_singleton()->get_class_icon(script_name);
+			icon = EditorCore::get_singleton()->get_class_icon(script_name);
 		}
 	}
 	if (icon.is_null() && !info.name.is_empty()) {
-		icon = EditorNode::get_singleton()->get_class_icon(info.name);
+		icon = EditorCore::get_singleton()->get_class_icon(info.name);
 	}
 }
 
@@ -2194,7 +2199,7 @@ Control *EditorInspectorSection::make_custom_tooltip(const String &p_text) const
 	}
 
 	if (!symbol.is_empty() || !prologue.is_empty()) {
-		return EditorHelpBitTooltip::show_tooltip(const_cast<EditorInspectorSection *>(this), symbol, prologue);
+		return EditorHelpBitTooltip::make_tooltip(const_cast<EditorInspectorSection *>(this), symbol, prologue);
 	}
 
 	return nullptr;
@@ -2631,7 +2636,7 @@ void EditorInspectorArray::_move_element(int p_element_index, int p_to_pos) {
 	undo_redo->create_action(action_name);
 	if (mode == MODE_USE_MOVE_ARRAY_ELEMENT_FUNCTION) {
 		// Call the function.
-		Callable move_function = EditorNode::get_editor_data().get_move_array_element_function(object->get_class_name());
+		Callable move_function = EditorCore::get_singleton()->get_editor_data().get_move_array_element_function(object->get_class_name());
 		if (move_function.is_valid()) {
 			move_function.call(undo_redo, object, array_element_prefix, p_element_index, p_to_pos);
 		} else {
@@ -2772,7 +2777,7 @@ void EditorInspectorArray::_clear_array() {
 	if (mode == MODE_USE_MOVE_ARRAY_ELEMENT_FUNCTION) {
 		for (int i = count - 1; i >= 0; i--) {
 			// Call the function.
-			Callable move_function = EditorNode::get_editor_data().get_move_array_element_function(object->get_class_name());
+			Callable move_function = EditorCore::get_singleton()->get_editor_data().get_move_array_element_function(object->get_class_name());
 			if (move_function.is_valid()) {
 				move_function.call(undo_redo, object, array_element_prefix, i, -1);
 			} else {
@@ -2820,7 +2825,7 @@ void EditorInspectorArray::_resize_array(int p_size) {
 		if (mode == MODE_USE_MOVE_ARRAY_ELEMENT_FUNCTION) {
 			for (int i = count; i < p_size; i++) {
 				// Call the function.
-				Callable move_function = EditorNode::get_editor_data().get_move_array_element_function(object->get_class_name());
+				Callable move_function = EditorCore::get_singleton()->get_editor_data().get_move_array_element_function(object->get_class_name());
 				if (move_function.is_valid()) {
 					move_function.call(undo_redo, object, array_element_prefix, -1, -1);
 				} else {
@@ -2835,7 +2840,7 @@ void EditorInspectorArray::_resize_array(int p_size) {
 		if (mode == MODE_USE_MOVE_ARRAY_ELEMENT_FUNCTION) {
 			for (int i = count - 1; i > p_size - 1; i--) {
 				// Call the function.
-				Callable move_function = EditorNode::get_editor_data().get_move_array_element_function(object->get_class_name());
+				Callable move_function = EditorCore::get_singleton()->get_editor_data().get_move_array_element_function(object->get_class_name());
 				if (move_function.is_valid()) {
 					move_function.call(undo_redo, object, array_element_prefix, i, -1);
 				} else {
@@ -3662,8 +3667,8 @@ void EditorInspector::update_tree() {
 		get_root_inspector()->set_follow_focus(false);
 	}
 
-	// Store currently selected and focused elements to restore after the update.
-	// TODO: Can be useful to store more context for the focusable, such as the caret position in LineEdit.
+	/// Store currently selected and focused elements to restore after the update.
+	/// @todo Can be useful to store more context for the focusable, such as the caret position in LineEdit.
 	StringName current_selected = property_selected;
 	int current_focusable = -1;
 
@@ -3711,7 +3716,7 @@ void EditorInspector::update_tree() {
 		}
 
 		Node *nod = Object::cast_to<Node>(object);
-		Node *es = EditorNode::get_singleton()->get_edited_scene();
+		Node *es = EditorSceneManager::get_singleton()->get_edited_scene();
 		if (nod && es != nod && nod->get_owner() != es) {
 			// Draw in warning color edited nodes that are not in the currently edited scene,
 			// as changes may be lost in the future.
@@ -3720,7 +3725,7 @@ void EditorInspector::update_tree() {
 			if (!all_read_only) {
 				Resource *res = Object::cast_to<Resource>(object);
 				if (res) {
-					all_read_only = EditorNode::get_singleton()->is_resource_read_only(res);
+					all_read_only = EditorCore::get_singleton()->is_resource_read_only(res);
 				}
 			}
 		}
@@ -3845,7 +3850,7 @@ void EditorInspector::update_tree() {
 				doc_name = p.name;
 
 				// Use category's owner script to update some of its information.
-				if (!EditorNode::get_editor_data().is_type_recognized(p.name) && ResourceLoader::exists(p.hint_string, "Script")) {
+				if (!EditorCore::get_singleton()->get_editor_data().is_type_recognized(p.name) && ResourceLoader::exists(p.hint_string, "Script")) {
 					Ref<Script> scr = ResourceLoader::load(p.hint_string, "Script");
 					if (scr.is_valid()) {
 						doc_name = scr->get_doc_class_name();
@@ -4230,8 +4235,8 @@ void EditorInspector::update_tree() {
 					if (scr.is_valid()) {
 						Vector<DocData::ClassDoc> docs = scr->get_documentation();
 						if (!docs.is_empty()) {
-							// The documentation of a GDScript's main class is at the end of the array.
-							// Hacky because this isn't necessarily always guaranteed.
+							/// The documentation of a GDScript's main class is at the end of the array.
+							/// @todo Hacky because this isn't necessarily always guaranteed.
 							classname = docs[docs.size() - 1].name;
 						}
 					}
@@ -4241,7 +4246,7 @@ void EditorInspector::update_tree() {
 			StringName propname = property_prefix + p.name;
 			bool found = false;
 
-			// Small hack for theme_overrides. They are listed under Control, but come from another class.
+			/// @todo Small hack for theme_overrides. They are listed under Control, but come from another class.
 			if (classname == "Control" && p.name.begins_with("theme_override_")) {
 				classname = get_edited_object()->get_class();
 			}
@@ -4372,7 +4377,7 @@ void EditorInspector::update_tree() {
 
 		Vector<SceneState::PackState> sstack;
 		if (node != nullptr) {
-			const Node *es = EditorNode::get_singleton()->get_edited_scene();
+			const Node *es = EditorSceneManager::get_singleton()->get_edited_scene();
 			sstack = PropertyUtils::get_node_states_stack(node, es);
 		}
 
@@ -4656,7 +4661,7 @@ void EditorInspector::update_tree() {
 
 	if (is_main_editor_inspector()) {
 		// Updating inspector might invalidate some editing owners.
-		EditorNode::get_singleton()->hide_unused_editors();
+		EditorSceneManager::get_singleton()->hide_unused_editors();
 	}
 
 	if (root_inspector_was_following_focus) {
@@ -4708,7 +4713,7 @@ void EditorInspector::_clear(bool p_hide_plugins) {
 	restart_request_props.clear();
 
 	if (p_hide_plugins && is_main_editor_inspector()) {
-		EditorNode::get_singleton()->hide_unused_editors(this);
+		EditorSceneManager::get_singleton()->hide_unused_editors(this);
 	}
 }
 
@@ -5032,7 +5037,7 @@ void EditorInspector::_edit_set(const String &p_name, const Variant &p_value, bo
 		Variant v_undo_redo = undo_redo;
 		Variant v_object = object;
 		Variant v_name = p_name;
-		const Vector<Callable> &callbacks = EditorNode::get_editor_data().get_undo_redo_inspector_hook_callback();
+		const Vector<Callable> &callbacks = EditorCore::get_singleton()->get_editor_data().get_undo_redo_inspector_hook_callback();
 		for (int i = 0; i < callbacks.size(); i++) {
 			const Callable &callback = callbacks[i];
 
@@ -5080,8 +5085,6 @@ void EditorInspector::_edit_set(const String &p_name, const Variant &p_value, bo
 }
 
 void EditorInspector::_property_changed(const String &p_path, const Variant &p_value, const String &p_name, bool p_changing, bool p_update_all) {
-	// The "changing" variable must be true for properties that trigger events as typing occurs,
-	// like "text_changed" signal. E.g. text property of Label, Button, RichTextLabel, etc.
 	if (p_changing) {
 		changing++;
 	}
@@ -5273,9 +5276,9 @@ void EditorInspector::_update_current_favorites() {
 	Ref<Script> scr = object->get_script();
 	if (scr.is_valid()) {
 		List<PropertyInfo> plist;
-		// FIXME: Only properties from a saved script will be available, unsaved ones will be ignored.
-		// Can cause a little wonkiness, while nothing serious, would be nice to find a way to get
-		// unsaved ones without needing to get the entire property list of an object.
+		/// @todo FIXME: Only properties from a saved script will be available, unsaved ones will be ignored.
+		/// Can cause a little wonkiness, while nothing serious, would be nice to find a way to get
+		/// unsaved ones without needing to get the entire property list of an object.
 		scr->get_script_property_list(&plist);
 
 		String path;
@@ -5361,7 +5364,7 @@ void EditorInspector::_set_property_favorited(const String &p_path, bool p_favor
 		validate_name = ClassDB::get_parent_class_nocheck(class_name);
 	}
 
-	// "script" isn't a real property, so a hack is necessary.
+	/// @todo "script" isn't a real property, so a hack is necessary.
 	if (validate_name.is_empty() && p_path != "script") {
 		class_name = "";
 	}
@@ -5557,7 +5560,6 @@ void EditorInspector::_notification(int p_what) {
 }
 
 void EditorInspector::_changed_callback() {
-	//this is called when property change is notified via notify_property_list_changed()
 	if (object != nullptr) {
 		_update_current_favorites();
 		_edit_request_change(object, String());

@@ -30,15 +30,24 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file create_dialog.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "create_dialog.h"
 
 #include "core/object/class_db.h"
 #include "editor/editor_node.h"
+#include "editor/editor_scene_manager.h"
 #include "editor/editor_string_names.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/settings/editor_feature_profile.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_scale.h"
+#include "scene/gui/control.h"
+#include "scene/gui/split_container.h"
 
 void CreateDialog::popup_create(bool p_dont_clear, bool p_replace_mode, const String &p_current_type, const String &p_current_name) {
 	_fill_type_list();
@@ -83,11 +92,11 @@ void CreateDialog::for_inherit() {
 }
 
 void CreateDialog::_fill_type_list() {
-	List<StringName> complete_type_list;
-	ClassDB::get_class_list(&complete_type_list);
-	ScriptServer::get_global_class_list(&complete_type_list);
+	LocalVector<StringName> complete_type_list;
+	ClassDB::get_class_list(complete_type_list);
+	ScriptServer::get_global_class_list(complete_type_list);
 
-	EditorData &ed = EditorNode::get_editor_data();
+	EditorData &ed = EditorCore::get_singleton()->get_editor_data();
 	HashMap<String, DocData::ClassDoc> &class_docs_list = EditorHelp::get_doc_data()->class_list;
 
 	for (const StringName &type : complete_type_list) {
@@ -138,7 +147,7 @@ bool CreateDialog::_is_type_preferred(const String &p_type) const {
 		return ClassDB::is_parent_class(p_type, preferred_search_result_type);
 	}
 
-	return EditorNode::get_editor_data().script_class_is_parent(p_type, preferred_search_result_type);
+	return EditorCore::get_singleton()->get_editor_data().script_class_is_parent(p_type, preferred_search_result_type);
 }
 
 void CreateDialog::_script_button_clicked(TreeItem *p_item, int p_column, int p_button_id, MouseButton p_mouse_button_index) {
@@ -153,7 +162,7 @@ void CreateDialog::_script_button_clicked(TreeItem *p_item, int p_column, int p_
 	String scr_path = ScriptServer::get_global_class_path(p_item->get_text(0));
 	Ref<Script> scr = ResourceLoader::load(scr_path, "Script");
 	ERR_FAIL_COND_MSG(scr.is_null(), vformat("Could not load the script from resource path: %s", scr_path));
-	EditorNode::get_singleton()->push_item_no_inspector(scr.ptr());
+	EditorSceneManager::get_singleton()->push_item_no_inspector(scr.ptr());
 
 	hide();
 	_cleanup();
@@ -201,7 +210,7 @@ bool CreateDialog::_should_hide_type(const StringName &p_type) const {
 		if (!ScriptServer::is_global_class(p_type)) {
 			return true;
 		}
-		if (!EditorNode::get_editor_data().script_class_is_parent(p_type, base_type)) {
+		if (!EditorCore::get_singleton()->get_editor_data().script_class_is_parent(p_type, base_type)) {
 			return true; // Wrong inheritance.
 		}
 
@@ -220,7 +229,7 @@ bool CreateDialog::_should_hide_type(const StringName &p_type) const {
 			while (i > -1) {
 				const String plugin_path = script_path.substr(0, i).path_join("plugin.cfg");
 				if (FileAccess::exists(plugin_path)) {
-					return !EditorNode::get_singleton()->is_addon_plugin_enabled(plugin_path);
+					return !EditorPluginManager::get_singleton()->is_addon_plugin_enabled(plugin_path);
 				}
 				i = script_path.find_char('/', i + 1);
 			}
@@ -405,7 +414,7 @@ void CreateDialog::_configure_search_option_item(TreeItem *r_item, const StringN
 
 	r_item->set_meta(SNAME("__instantiable"), instantiable);
 
-	r_item->set_icon(0, EditorNode::get_singleton()->get_class_icon(p_type));
+	r_item->set_icon(0, EditorCore::get_singleton()->get_class_icon(p_type));
 	if (!instantiable) {
 		r_item->set_custom_color(0, search_options->get_theme_color(SNAME("font_disabled_color"), EditorStringName(Editor)));
 	}
@@ -437,7 +446,7 @@ void CreateDialog::_configure_search_option_item(TreeItem *r_item, const StringN
 	r_item->set_tooltip_text(0, description);
 
 	if (p_type_category == TypeCategory::OTHER_TYPE && !script_type) {
-		Ref<Texture2D> icon = EditorNode::get_editor_data().get_custom_types()[custom_type_parents[p_type]][custom_type_indices[p_type]].icon;
+		Ref<Texture2D> icon = EditorCore::get_singleton()->get_editor_data().get_custom_types()[custom_type_parents[p_type]][custom_type_indices[p_type]].icon;
 		if (icon.is_valid()) {
 			r_item->set_icon(0, icon);
 		}
@@ -459,29 +468,27 @@ float CreateDialog::_score_type(const String &p_type, const String &p_search) co
 		return 1.0f;
 	}
 
-	const String &type_name = p_type.get_slicec(' ', 0);
-
-	float inverse_length = 1.f / float(type_name.length());
+	float inverse_length = 1.f / float(p_type.length());
 
 	// Favor types where search term is a substring close to the start of the type.
 	float w = 0.5f;
-	int pos = type_name.findn(p_search);
+	int pos = p_type.findn(p_search);
 	float score = (pos > -1) ? 1.0f - w * MIN(1, 3 * pos * inverse_length) : MAX(0.f, .9f - w);
 
 	// Favor shorter items: they resemble the search term more.
 	w = 0.9f;
 	score *= (1 - w) + w * MIN(1.0f, p_search.length() * inverse_length);
 
-	score *= _is_type_preferred(type_name) ? 1.0f : 0.9f;
+	score *= _is_type_preferred(p_type) ? 1.0f : 0.9f;
 
 	// Add score for being a favorite type.
-	score *= favorite_list.has(type_name) ? 1.0f : 0.8f;
+	score *= favorite_list.has(p_type) ? 1.0f : 0.8f;
 
 	// Look through at most 5 recent items
 	bool in_recent = false;
 	constexpr int RECENT_COMPLETION_SIZE = 5;
 	for (int i = 0; i < MIN(RECENT_COMPLETION_SIZE - 1, recent->get_item_count()); i++) {
-		if (recent->get_item_text(i) == type_name) {
+		if (recent->get_item_text(i) == p_type) {
 			in_recent = true;
 			break;
 		}
@@ -643,18 +650,18 @@ Variant CreateDialog::instantiate_selected() {
 	Variant obj;
 	if (is_custom_type) {
 		if (ScriptServer::is_global_class(type_name)) {
-			obj = EditorNode::get_editor_data().script_class_instance(type_name);
+			obj = EditorCore::get_singleton()->get_editor_data().script_class_instance(type_name);
 			Node *n = Object::cast_to<Node>(obj);
 			if (n) {
 				n->set_name(type_name);
 			}
 		} else {
-			obj = EditorNode::get_editor_data().instantiate_custom_type(selected->get_text(0), type_name);
+			obj = EditorCore::get_singleton()->get_editor_data().instantiate_custom_type(selected->get_text(0), type_name);
 		}
 	} else {
 		obj = ClassDB::instantiate(type_name);
 	}
-	EditorNode::get_editor_data().instantiate_object_properties(obj);
+	EditorCore::get_singleton()->get_editor_data().instantiate_object_properties(obj);
 
 	return obj;
 }
@@ -678,7 +685,7 @@ void CreateDialog::_favorite_toggled() {
 		return;
 	}
 
-	String name = item->get_text(0);
+	String name = item->get_text(0).get_slicec(' ', 0);
 
 	if (favorite_list.has(name)) {
 		favorite_list.erase(name);
@@ -692,7 +699,7 @@ void CreateDialog::_favorite_toggled() {
 }
 
 void CreateDialog::_history_selected(int p_idx) {
-	search_box->set_text(recent->get_item_text(p_idx).get_slicec(' ', 0));
+	search_box->set_text(recent->get_item_text(p_idx));
 	favorites->deselect_all();
 	_update_search();
 }
@@ -703,7 +710,7 @@ void CreateDialog::_favorite_selected() {
 		return;
 	}
 
-	search_box->set_text(item->get_text(0).get_slicec(' ', 0));
+	search_box->set_text(item->get_text(0));
 	recent->deselect_all();
 	_update_search();
 }
@@ -799,21 +806,19 @@ void CreateDialog::_save_and_update_favorite_list() {
 	{
 		Ref<FileAccess> f = FileAccess::open(EditorPaths::get_singleton()->get_project_settings_dir().path_join("favorites." + base_type), FileAccess::WRITE);
 		if (f.is_valid()) {
-			for (int i = 0; i < favorite_list.size(); i++) {
-				String l = favorite_list[i];
-				String name = l.get_slicec(' ', 0);
-				if (!EditorNode::get_editor_data().is_type_recognized(name)) {
+			for (const String &name : favorite_list) {
+				if (!EditorCore::get_singleton()->get_editor_data().is_type_recognized(name)) {
 					continue;
 				}
-				f->store_line(l);
+				f->store_line(name);
 
 				if (_is_class_disabled_by_feature_profile(name)) {
 					continue;
 				}
 
 				TreeItem *ti = favorites->create_item(root);
-				ti->set_text(0, l);
-				ti->set_icon(0, EditorNode::get_singleton()->get_class_icon(name));
+				ti->set_text(0, name);
+				ti->set_icon(0, EditorCore::get_singleton()->get_class_icon(name));
 			}
 		}
 	}
@@ -826,11 +831,10 @@ void CreateDialog::_load_favorites_and_history() {
 	Ref<FileAccess> f = FileAccess::open(dir.path_join("create_recent." + base_type), FileAccess::READ);
 	if (f.is_valid()) {
 		while (!f->eof_reached()) {
-			String l = f->get_line().strip_edges();
-			String name = l.get_slicec(' ', 0);
+			String name = f->get_line().strip_edges();
 
-			if (EditorNode::get_editor_data().is_type_recognized(name) && !_is_class_disabled_by_feature_profile(name)) {
-				recent->add_item(l, EditorNode::get_singleton()->get_class_icon(name));
+			if (EditorCore::get_singleton()->get_editor_data().is_type_recognized(name) && !_is_class_disabled_by_feature_profile(name)) {
+				recent->add_item(name, EditorCore::get_singleton()->get_class_icon(name));
 			}
 		}
 	}
@@ -838,10 +842,10 @@ void CreateDialog::_load_favorites_and_history() {
 	f = FileAccess::open(dir.path_join("favorites." + base_type), FileAccess::READ);
 	if (f.is_valid()) {
 		while (!f->eof_reached()) {
-			String l = f->get_line().strip_edges();
+			String name = f->get_line().strip_edges();
 
-			if (!l.is_empty()) {
-				favorite_list.push_back(l);
+			if (!name.is_empty()) {
+				favorite_list.push_back(name);
 			}
 		}
 	}
@@ -862,13 +866,13 @@ CreateDialog::CreateDialog() {
 	HSplitContainer *hsc = memnew(HSplitContainer);
 	add_child(hsc);
 
-	VSplitContainer *vsc = memnew(VSplitContainer);
-	hsc->add_child(vsc);
+	VSplitContainer *left_vsc = memnew(VSplitContainer);
+	hsc->add_child(left_vsc);
 
 	VBoxContainer *fav_vb = memnew(VBoxContainer);
 	fav_vb->set_custom_minimum_size(Size2(150, 100) * EDSCALE);
 	fav_vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
-	vsc->add_child(fav_vb);
+	left_vsc->add_child(fav_vb);
 
 	favorites = memnew(Tree);
 	favorites->set_accessibility_name(TTRC("Favorites:"));
@@ -884,7 +888,7 @@ CreateDialog::CreateDialog() {
 	fav_vb->add_margin_child(TTR("Favorites:"), favorites, true);
 
 	VBoxContainer *rec_vb = memnew(VBoxContainer);
-	vsc->add_child(rec_vb);
+	left_vsc->add_child(rec_vb);
 	rec_vb->set_custom_minimum_size(Size2(150, 100) * EDSCALE);
 	rec_vb->set_v_size_flags(Control::SIZE_EXPAND_FILL);
 
@@ -898,10 +902,14 @@ CreateDialog::CreateDialog() {
 	recent->add_theme_constant_override("draw_guides", 1);
 	recent->set_theme_type_variation("ItemListSecondary");
 
+	VSplitContainer *right_vsc = memnew(VSplitContainer);
+	hsc->add_child(right_vsc);
+
 	VBoxContainer *vbc = memnew(VBoxContainer);
 	vbc->set_custom_minimum_size(Size2(300, 0) * EDSCALE);
 	vbc->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-	hsc->add_child(vbc);
+	vbc->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+	right_vsc->add_child(vbc);
 
 	search_box = memnew(LineEdit);
 	search_box->set_accessibility_name(TTRC("Search"));
@@ -928,11 +936,16 @@ CreateDialog::CreateDialog() {
 	search_options->connect("button_clicked", callable_mp(this, &CreateDialog::_script_button_clicked));
 	vbc->add_margin_child(TTR("Matches:"), search_options, true);
 
+	VBoxContainer *desc_vb = memnew(VBoxContainer);
+	right_vsc->add_child(desc_vb);
+
 	help_bit = memnew(EditorHelpBit);
 	help_bit->set_accessibility_name(TTRC("Description:"));
 	help_bit->set_content_height_limits(80 * EDSCALE, 80 * EDSCALE);
 	help_bit->connect("request_hide", callable_mp(this, &CreateDialog::_hide_requested));
-	vbc->add_margin_child(TTR("Description:"), help_bit);
+	Control *bit_content = cast_to<Control>(help_bit->get_child(1));
+	bit_content->set_v_size_flags(Control::SizeFlags::SIZE_EXPAND_FILL);
+	desc_vb->add_margin_child(TTR("Description:"), help_bit, true);
 
 	register_text_enter(search_box);
 	set_hide_on_ok(false);

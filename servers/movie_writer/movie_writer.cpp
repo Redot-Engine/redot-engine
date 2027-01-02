@@ -30,17 +30,41 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file movie_writer.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "movie_writer.h"
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/os/time.h"
 #include "scene/main/window.h"
 #include "servers/audio/audio_driver_dummy.h"
-#include "servers/display_server.h"
-#include "servers/rendering_server.h"
+#include "servers/display/display_server.h"
+#include "servers/rendering/rendering_server.h"
 
 MovieWriter *MovieWriter::writers[MovieWriter::MAX_WRITERS];
 uint32_t MovieWriter::writer_count = 0;
+
+Size2i MovieWriter::get_output_size() {
+	Size2i movie_size = Size2i(GLOBAL_GET("display/window/size/viewport_width"), GLOBAL_GET("display/window/size/viewport_height"));
+	const String stretch_mode = GLOBAL_GET("display/window/stretch/mode");
+	if (stretch_mode != "viewport") {
+		// `canvas_items` and `disabled` modes use the window size override instead,
+		// which allows for higher resolution recording with 2D elements designed for a lower resolution.
+		const int window_width_override = GLOBAL_GET("display/window/size/window_width_override");
+		if (window_width_override > 0) {
+			movie_size.width = window_width_override;
+		}
+		const int window_height_override = GLOBAL_GET("display/window/size/window_height_override");
+		if (window_height_override > 0) {
+			movie_size.height = window_height_override;
+		}
+	}
+	return movie_size;
+}
 
 void MovieWriter::add_writer(MovieWriter *p_writer) {
 	ERR_FAIL_COND(writer_count == MAX_WRITERS);
@@ -99,20 +123,9 @@ void MovieWriter::get_supported_extensions(List<String> *r_extensions) const {
 
 void MovieWriter::begin(const Size2i &p_movie_size, uint32_t p_fps, const String &p_base_path) {
 	project_name = GLOBAL_GET("application/config/name");
+	movie_size = p_movie_size;
 
-	print_line(vformat("Movie Maker mode enabled, recording movie at %d FPS...", p_fps));
-
-	// When using Display/Window/Stretch/Mode = Viewport, use the project's
-	// configured viewport size instead of the size of the window in the OS
-	Size2i actual_movie_size = p_movie_size;
-	String stretch_mode = GLOBAL_GET("display/window/stretch/mode");
-	if (stretch_mode == "viewport") {
-		actual_movie_size.width = GLOBAL_GET("display/window/size/viewport_width");
-		actual_movie_size.height = GLOBAL_GET("display/window/size/viewport_height");
-
-		print_line(vformat("Movie Maker mode using project viewport size: %dx%d",
-				actual_movie_size.width, actual_movie_size.height));
-	}
+	print_line(vformat(U"Movie Maker mode enabled, recording movie in %s×%s @ %d FPS...", movie_size.width, movie_size.height, p_fps));
 
 	// Check for available disk space and warn the user if needed.
 	Ref<DirAccess> dir = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
@@ -141,7 +154,7 @@ void MovieWriter::begin(const Size2i &p_movie_size, uint32_t p_fps, const String
 	audio_channels = AudioDriverDummy::get_dummy_singleton()->get_channels();
 	audio_mix_buffer.resize(mix_rate * audio_channels / fps);
 
-	write_begin(actual_movie_size, p_fps, p_base_path);
+	write_begin(movie_size, p_fps, p_base_path);
 }
 
 void MovieWriter::_bind_methods() {
@@ -162,6 +175,11 @@ void MovieWriter::_bind_methods() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "editor/movie_writer/ogv/audio_quality", PROPERTY_HINT_RANGE, "-0.1,1.0,0.01"), 0.5);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "editor/movie_writer/ogv/encoding_speed", PROPERTY_HINT_ENUM, "Fastest (Lowest Efficiency):4,Fast (Low Efficiency):3,Slow (High Efficiency):2,Slowest (Highest Efficiency):1"), 4);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "editor/movie_writer/ogv/keyframe_interval", PROPERTY_HINT_RANGE, "1,1024,1"), 64);
+	// PNG (.png) output bit depth per channel. 16-bit is deep color (avoids banding) and needs
+	// "rendering/viewport/hdr_2d" for the added precision to be meaningful.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "editor/movie_writer/png/bit_depth", PROPERTY_HINT_ENUM, "8-bit:8,16-bit:16"), 8);
+	// EXR (.exr) output channel storage. Needs "rendering/viewport/hdr_2d" for the added precision that avoids banding.
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "editor/movie_writer/exr/bit_depth", PROPERTY_HINT_ENUM, "16-bit (Half Float):0,32-bit (Full Float):1"), 0);
 
 	// Used by the editor.
 	GLOBAL_DEF_BASIC("editor/movie_writer/movie_file", "");
@@ -207,7 +225,40 @@ void MovieWriter::add_frame() {
 	RID main_vp_rid = RenderingServer::get_singleton()->viewport_find_from_screen_attachment(DisplayServer::MAIN_WINDOW_ID);
 	RID main_vp_texture = RenderingServer::get_singleton()->viewport_get_texture(main_vp_rid);
 	Ref<Image> vp_tex = RenderingServer::get_singleton()->texture_2d_get(main_vp_texture);
-	if (RenderingServer::get_singleton()->viewport_is_using_hdr_2d(main_vp_rid)) {
+
+	if (vp_tex->get_size() != movie_size) {
+		// Resize the texture to the output resolution if it differs from the current viewport size.
+		// This ensures all frames have the same resolution, as not all video formats and players
+		// support resolution changes during playback.
+
+		const float src_aspect = vp_tex->get_size().aspect();
+		const float dst_aspect = movie_size.aspect();
+
+		int crop_width = vp_tex->get_size().width;
+		int crop_height = vp_tex->get_size().height;
+		int crop_x = 0;
+		int crop_y = 0;
+
+		// If the aspect ratio differs, crop the image to cover the base resolution's aspect ratio
+		// in a way similar to `TextureRect.STRETCH_KEEP_ASPECT_COVERED`.
+		if (src_aspect > dst_aspect) {
+			// Source is wider, crop horizontally.
+			crop_width = int(vp_tex->get_size().height * dst_aspect);
+			crop_x = (vp_tex->get_size().width - crop_width) / 2;
+			vp_tex->crop_from_point(crop_x, crop_y, crop_width, crop_height);
+		} else if (src_aspect < dst_aspect) {
+			// Source is taller, crop vertically.
+			crop_height = int(vp_tex->get_size().width / dst_aspect);
+			crop_y = (vp_tex->get_size().height - crop_height) / 2;
+			vp_tex->crop_from_point(crop_x, crop_y, crop_width, crop_height);
+		}
+
+		vp_tex->resize(movie_size.width, movie_size.height, Image::INTERPOLATE_BILINEAR);
+	}
+
+	if (RenderingServer::get_singleton()->viewport_is_using_hdr_2d(main_vp_rid) && !wants_float_output()) {
+		// Standard 8-bit writers convert the floating-point viewport frame to 8-bit sRGB.
+		// Float writers (e.g. EXR) keep the linear floating-point frame to avoid banding.
 		vp_tex->convert(Image::FORMAT_RGBA8);
 		vp_tex->linear_to_srgb();
 	}

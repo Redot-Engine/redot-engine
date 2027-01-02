@@ -61,6 +61,7 @@ skip = [
 	"core/string/locales.h",
 	"DONORS.md",
 	"editor/project_converter_3_to_4.cpp",
+	"modules/project_converter/unity/unity_compat.cpp",
 	"platform/android/java/lib/src/com/*",
 	"platform/web/package-lock.json",
 ]

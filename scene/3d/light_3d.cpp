@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file light_3d.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "light_3d.h"
 
 #include "core/config/project_settings.h"
@@ -228,9 +234,9 @@ void Light3D::owner_changed_notify() {
 	_update_visibility();
 }
 
-// Temperature expressed in Kelvins. Valid range 1000 - 15000
-// First converts to CIE 1960 then to sRGB
-// As explained in the Filament documentation: https://google.github.io/filament/Filament.md.html#lighting/directlighting/lightsparameterization
+/// Temperature expressed in Kelvins. Valid range 1000 - 15000
+/// First converts to CIE 1960 then to sRGB
+/// As explained in the Filament documentation: https://google.github.io/filament/Filament.md.html#lighting/directlighting/lightsparameterization
 Color _color_from_temperature(float p_temperature) {
 	float T2 = p_temperature * p_temperature;
 	float u = (0.860117757f + 1.54118254e-4f * p_temperature + 1.28641212e-7f * T2) /
@@ -623,10 +629,6 @@ OmniLight3D::ShadowMode OmniLight3D::get_shadow_mode() const {
 PackedStringArray OmniLight3D::get_configuration_warnings() const {
 	PackedStringArray warnings = Light3D::get_configuration_warnings();
 
-	if (!has_shadow() && get_projector().is_valid()) {
-		warnings.push_back(RTR("Projector texture only works with shadows active."));
-	}
-
 	if (get_projector().is_valid() && (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" || OS::get_singleton()->get_current_rendering_method() == "dummy")) {
 		warnings.push_back(RTR("Projector textures are not supported when using the Compatibility renderer yet. Support will be added in a future release."));
 	}
@@ -657,10 +659,6 @@ PackedStringArray SpotLight3D::get_configuration_warnings() const {
 
 	if (has_shadow() && get_param(PARAM_SPOT_ANGLE) >= 90.0) {
 		warnings.push_back(RTR("A SpotLight3D with an angle wider than 90 degrees cannot cast shadows."));
-	}
-
-	if (!has_shadow() && get_projector().is_valid()) {
-		warnings.push_back(RTR("Projector texture only works with shadows active."));
 	}
 
 	if (get_projector().is_valid() && (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" || OS::get_singleton()->get_current_rendering_method() == "dummy")) {

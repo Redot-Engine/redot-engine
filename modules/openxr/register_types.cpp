@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file register_types.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "register_types.h"
 
 #include "action_map/openxr_action.h"
@@ -113,7 +119,7 @@ static void _editor_init() {
 		}
 
 		OpenXREditorPlugin *openxr_plugin = memnew(OpenXREditorPlugin());
-		EditorNode::get_singleton()->add_editor_plugin(openxr_plugin);
+		EditorPluginManager::get_singleton()->add_editor_plugin(openxr_plugin);
 	}
 }
 #endif
@@ -200,7 +206,7 @@ void initialize_openxr_module(ModuleInitializationLevel p_level) {
 #ifdef WINDOWS_ENABLED
 						"When using Windows Mixed Reality, note that WMR only has DirectX support. Make sure SteamVR is your default OpenXR runtime.\n"
 #endif
-						"Godot will start in normal mode.\n";
+						"Redot will start in normal mode.\n";
 
 				WARN_PRINT(init_error_message);
 
@@ -265,7 +271,7 @@ void initialize_openxr_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(OpenXRInteractionProfileEditor);
 		GDREGISTER_CLASS(OpenXRBindingModifierEditor);
 
-		EditorNode::add_init_callback(_editor_init);
+		EditorPluginManager::add_init_callback(_editor_init);
 	}
 #endif
 }

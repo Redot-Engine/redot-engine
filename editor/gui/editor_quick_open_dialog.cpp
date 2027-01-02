@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file editor_quick_open_dialog.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor_quick_open_dialog.h"
 
 #include "core/config/project_settings.h"
@@ -459,7 +465,7 @@ void QuickOpenResultContainer::_find_filepaths_in_folder(EditorFileSystemDirecto
 		const StringName &actual_type = is_engine_type ? engine_type : script_type;
 
 		for (const StringName &parent_type : base_types) {
-			bool is_valid = ClassDB::is_parent_class(engine_type, parent_type) || (!is_engine_type && EditorNode::get_editor_data().script_class_is_parent(script_type, parent_type));
+			bool is_valid = ClassDB::is_parent_class(engine_type, parent_type) || (!is_engine_type && EditorCore::get_singleton()->get_editor_data().script_class_is_parent(script_type, parent_type));
 
 			if (is_valid) {
 				filepaths.append(file_path);
@@ -523,18 +529,28 @@ void QuickOpenResultContainer::update_results() {
 }
 
 void QuickOpenResultContainer::_use_default_candidates() {
+	HashSet<String> existing_paths;
 	Vector<QuickOpenResultCandidate> *history = _get_history();
 	if (history) {
 		candidates.append_array(*history);
+		for (const QuickOpenResultCandidate &candi : *history) {
+			existing_paths.insert(candi.file_path);
+		}
 	}
+	int i = candidates.size();
+
 	candidates.resize(MIN(max_total_results, filepaths.size()));
+	QuickOpenResultCandidate *candidates_w = candidates.ptrw();
 	int count = candidates.size();
-	int i = 0;
+
 	for (const String &filepath : filepaths) {
 		if (i >= count) {
 			break;
 		}
-		_setup_candidate(candidates.write[i++], filepath);
+		if (existing_paths.has(filepath)) {
+			continue;
+		}
+		_setup_candidate(candidates_w[i++], filepath);
 	}
 }
 

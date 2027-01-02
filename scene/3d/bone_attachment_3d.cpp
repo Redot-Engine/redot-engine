@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file bone_attachment_3d.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "bone_attachment_3d.h"
 #include "bone_attachment_3d.compat.inc"
 
@@ -154,6 +160,31 @@ void BoneAttachment3D::_check_unbind() {
 	}
 }
 
+void BoneAttachment3D::_snap_to_bone() {
+	if (updating) {
+		return;
+	}
+	updating = true;
+	if (bone_idx >= 0) {
+		Skeleton3D *sk = get_skeleton();
+		if (sk) {
+			if (!override_pose) {
+				if (use_external_skeleton) {
+					set_global_transform(sk->get_global_transform() * sk->get_bone_global_pose(bone_idx));
+				} else {
+					set_transform(sk->get_bone_global_pose(bone_idx));
+				}
+			} else {
+				if (!_override_dirty) {
+					_transform_changed();
+					_override_dirty = true;
+				}
+			}
+		}
+	}
+	updating = false;
+}
+
 void BoneAttachment3D::_transform_changed() {
 	if (!is_inside_tree()) {
 		return;
@@ -205,6 +236,8 @@ void BoneAttachment3D::set_bone_idx(const int &p_idx) {
 			bone_name = sk->get_bone_name(bone_idx);
 		}
 	}
+
+	_snap_to_bone();
 
 	if (is_inside_tree()) {
 		_check_bind();
@@ -294,33 +327,7 @@ void BoneAttachment3D::_notification(int p_what) {
 }
 
 void BoneAttachment3D::on_skeleton_update() {
-	if (updating) {
-		return;
-	}
-	updating = true;
-	if (bone_idx >= 0) {
-		Skeleton3D *sk = get_skeleton();
-		if (sk) {
-			if (!override_pose) {
-				if (use_external_skeleton) {
-					if (sk->is_inside_tree()) {
-						set_global_transform(sk->get_global_transform() * sk->get_bone_global_pose(bone_idx));
-						// Else, do nothing, the transform will be set when the skeleton enters the tree:
-						// Skeleton3D::_notification(NOTIFICATION_ENTER_TREE) -> calls Skeleton3D::_notification(NOTIFICATION_UPDATE_SKELETON)
-						// -> emits skeleton_updated signal -> connected to BoneAttachment3D::on_skeleton_update()
-					}
-				} else {
-					set_transform(sk->get_bone_global_pose(bone_idx));
-				}
-			} else {
-				if (!_override_dirty) {
-					_transform_changed();
-					_override_dirty = true;
-				}
-			}
-		}
-	}
-	updating = false;
+	_snap_to_bone();
 }
 
 #ifdef TOOLS_ENABLED
@@ -342,7 +349,6 @@ void BoneAttachment3D::notify_skeleton_bones_renamed(Node *p_base_scene, Skeleto
 }
 
 void BoneAttachment3D::notify_rebind_required() {
-	// Ensures bindings are properly updated after a scene reload.
 	_check_unbind();
 	if (use_external_skeleton) {
 		_update_external_skeleton_cache();

@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file object.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "object.h"
 
 #include "core/extension/gdextension_manager.h"
@@ -928,8 +934,6 @@ Variant Object::call_const(const StringName &p_method, const Variant **p_args, i
 }
 
 void Object::_notification_forward(int p_notification) {
-	// Notify classes starting with Object and ending with most derived subclass.
-	// e.g. Object -> Node -> Node3D
 	_notification_forwardv(p_notification);
 
 	if (_extension) {
@@ -962,8 +966,6 @@ void Object::_notification_backward(int p_notification) {
 		}
 	}
 
-	// Notify classes starting with most derived subclass and ending in Object.
-	// e.g. Node3D -> Node -> Object
 	_notification_backwardv(p_notification);
 }
 
@@ -1006,6 +1008,7 @@ void Object::set_script(const Variant &p_script) {
 	if (!p_script.is_null()) {
 		ERR_FAIL_COND_MSG(s.is_null(), "Cannot set object script. Parameter should be null or a reference to a valid script.");
 		ERR_FAIL_COND_MSG(s->is_abstract(), vformat("Cannot set object script. Script '%s' should not be abstract.", s->get_path()));
+		ERR_FAIL_COND_MSG(s->is_trait(), vformat("Cannot set object script. Script '%s' is a trait: use it from a script with `uses` instead.", s->get_path()));
 	}
 
 	script = p_script;
@@ -1025,7 +1028,7 @@ void Object::set_script(const Variant &p_script) {
 		}
 	}
 
-	notify_property_list_changed(); //scripts may add variables, so refresh is desired
+	notify_property_list_changed();
 	emit_signal(CoreStringName(script_changed));
 }
 
@@ -1282,6 +1285,12 @@ Error Object::emit_signalp(const StringName &p_name, const Variant **p_args, int
 		const Callable &callable = slot_callables[i];
 		const uint32_t &flags = slot_flags[i];
 
+#ifdef TOOLS_ENABLED
+		if (flags & CONNECT_NO_EDITOR && Engine::get_singleton()->is_editor_hint() && is_class(SNAME("Node")) && call(SNAME("is_part_of_edited_scene"))) {
+			continue;
+		}
+#endif
+
 		if (!callable.is_valid()) {
 			// Target might have been deleted during signal callback, this is expected and OK.
 			continue;
@@ -1338,10 +1347,6 @@ Error Object::emit_signalp(const StringName &p_name, const Variant **p_args, int
 }
 
 void Object::_add_user_signal(const String &p_name, const Array &p_args) {
-	// this version of add_user_signal is meant to be used from scripts or external apis
-	// without access to ADD_SIGNAL in bind_methods
-	// added events are per instance, as opposed to the other ones, which are global
-
 	OBJ_SIGNAL_LOCK
 
 	MethodInfo mi;
@@ -1499,9 +1504,9 @@ Error Object::connect(const StringName &p_signal, const Callable &p_callable, ui
 	OBJ_SIGNAL_LOCK
 
 	if (p_callable.is_standard()) {
-		// FIXME: This branch should probably removed in favor of the `is_valid()` branch, but there exist some classes
-		// that call `connect()` before they are fully registered with ClassDB. Until all such classes can be found
-		// and registered soon enough this branch is needed to allow `connect()` to succeed.
+		/// @todo FIXME: This branch should probably removed in favor of the `is_valid()` branch, but there exist some classes
+		/// that call `connect()` before they are fully registered with ClassDB. Until all such classes can be found
+		/// and registered soon enough this branch is needed to allow `connect()` to succeed.
 		ERR_FAIL_NULL_V_MSG(p_callable.get_object(), ERR_INVALID_PARAMETER, vformat("Cannot connect to '%s' to callable '%s': the callable object is null.", p_signal, p_callable));
 	} else {
 		ERR_FAIL_COND_V_MSG(!p_callable.is_valid(), ERR_INVALID_PARAMETER, vformat("Cannot connect to '%s': the provided callable is not valid: '%s'.", p_signal, p_callable));
@@ -2035,7 +2040,7 @@ Variant::Type Object::get_static_property_type_indexed(const Vector<StringName> 
 }
 
 bool Object::is_queued_for_deletion() const {
-	return _is_queued_for_deletion;
+	return _is_queued_for_deletion.load();
 }
 
 #ifdef TOOLS_ENABLED
@@ -2294,7 +2299,7 @@ Object::~Object() {
 #endif
 
 	if (_emitting) {
-		//@todo this may need to actually reach the debugger prioritarily somehow because it may crash before
+		/// @todo This may need to actually reach the debugger prioritarily somehow because it may crash before
 		ERR_PRINT(vformat("Object '%s' was freed or unreferenced while a signal is being emitted from it. Try connecting to the signal using 'CONNECT_DEFERRED' flag, or use queue_free() to free the object (if this object is a Node) to avoid this error and potential crashes.", to_string()));
 	}
 
@@ -2361,15 +2366,16 @@ void postinitialize_handler(Object *p_object) {
 }
 
 void ObjectDB::debug_objects(DebugFunc p_func) {
-	spin_lock.lock();
-
-	for (uint32_t i = 0, count = slot_count; i < slot_max && count != 0; i++) {
-		if (object_slots[i].validator) {
-			p_func(object_slots[i].object);
-			count--;
+	mutex.lock();
+	for (uint32_t i = 1; i < block_count; i++) {
+		for (uint32_t j = 0; j < blocks_max_sizes[i]; j++) {
+			if (blocks[i][j].validator) {
+				Object *obj = blocks[i][j].object;
+				p_func(obj);
+			}
 		}
 	}
-	spin_lock.unlock();
+	mutex.unlock();
 }
 
 #ifdef TOOLS_ENABLED
@@ -2418,48 +2424,96 @@ void Object::get_argument_options(const StringName &p_function, int p_idx, List<
 }
 #endif
 
-SpinLock ObjectDB::spin_lock;
+BinaryMutex ObjectDB::mutex;
 uint32_t ObjectDB::slot_count = 0;
+uint32_t ObjectDB::block_count = 0;
 uint32_t ObjectDB::slot_max = 0;
-ObjectDB::ObjectSlot *ObjectDB::object_slots = nullptr;
+uint32_t ObjectDB::block_max = 0;
 uint64_t ObjectDB::validator_counter = 0;
+
+const uint32_t ObjectDB::blocks_max_sizes[OBJECTDB_MAX_BLOCKS] = {
+	0,
+	128,
+	256,
+	512,
+	1024,
+	1536,
+	2304,
+	3456,
+	5184,
+	7776,
+	11664,
+	17496,
+	26244,
+	39366,
+	59049,
+	88573,
+	132859,
+	199288,
+	298932,
+	448398,
+	672597,
+	1008895,
+	1513342,
+	2270013,
+	3405019,
+	5107528,
+	7661292,
+	11491938,
+	17237907,
+	25856860,
+	38785290,
+	67108864,
+};
+
+ObjectDB::ObjectSlot *ObjectDB::blocks[OBJECTDB_MAX_BLOCKS] = { nullptr };
 
 int ObjectDB::get_object_count() {
 	return slot_count;
 }
 
 ObjectID ObjectDB::add_instance(Object *p_object) {
-	spin_lock.lock();
-	if (unlikely(slot_count == slot_max)) {
+	mutex.lock();
+	if (slot_count == blocks_max_sizes[block_count] && blocks[block_count + 1] != nullptr) {
+		slot_count = 0;
+		block_count++;
+	}
+	if (unlikely(slot_count == blocks_max_sizes[block_max])) {
+		block_max++;
+		CRASH_COND(block_max == OBJECTDB_MAX_BLOCKS);
 		CRASH_COND(slot_count == (1 << OBJECTDB_SLOT_MAX_COUNT_BITS));
 
-		uint32_t new_slot_max = slot_max > 0 ? slot_max * 2 : 1;
-		object_slots = (ObjectSlot *)memrealloc(object_slots, sizeof(ObjectSlot) * new_slot_max);
-		for (uint32_t i = slot_max; i < new_slot_max; i++) {
-			object_slots[i].object = nullptr;
-			object_slots[i].is_ref_counted = false;
-			object_slots[i].next_free = i;
-			object_slots[i].validator = 0;
+		blocks[block_max] = (ObjectSlot *)memalloc(sizeof(ObjectSlot) * blocks_max_sizes[block_max]);
+		uint32_t new_slot_max = blocks_max_sizes[block_max];
+		for (uint32_t i = 0; i < new_slot_max; i++) {
+			blocks[block_max][i].object = nullptr;
+			blocks[block_max][i].is_ref_counted = false;
+			blocks[block_max][i].next_free.block_number = block_max;
+			blocks[block_max][i].next_free.block_position = i;
+			blocks[block_max][i].validator = 0;
 		}
 		slot_max = new_slot_max;
+		block_count = block_max;
+		slot_count = 0;
 	}
 
-	uint32_t slot = object_slots[slot_count].next_free;
-	if (object_slots[slot].object != nullptr) {
-		spin_lock.unlock();
-		ERR_FAIL_COND_V(object_slots[slot].object != nullptr, ObjectID());
+	NextFree slot = blocks[block_count][slot_count].next_free;
+	Object *o = blocks[slot.block_number][slot.block_position].object;
+	if (o != nullptr) {
+		mutex.unlock();
+		ERR_FAIL_COND_V(o != nullptr, ObjectID());
 	}
-	object_slots[slot].object = p_object;
-	object_slots[slot].is_ref_counted = p_object->is_ref_counted();
+	blocks[slot.block_number][slot.block_position].object = p_object;
+	blocks[slot.block_number][slot.block_position].is_ref_counted = p_object->is_ref_counted();
 	validator_counter = (validator_counter + 1) & OBJECTDB_VALIDATOR_MASK;
 	if (unlikely(validator_counter == 0)) {
 		validator_counter = 1;
 	}
-	object_slots[slot].validator = validator_counter;
+	blocks[slot.block_number][slot.block_position].validator = validator_counter;
 
 	uint64_t id = validator_counter;
-	id <<= OBJECTDB_SLOT_MAX_COUNT_BITS;
-	id |= uint64_t(slot);
+	id <<= OBJECTDB_SLOT_MAX_POSITION_BITS;
+	id |= uint64_t(slot.position);
 
 	if (p_object->is_ref_counted()) {
 		id |= OBJECTDB_REFERENCE_BIT;
@@ -2467,42 +2521,47 @@ ObjectID ObjectDB::add_instance(Object *p_object) {
 
 	slot_count++;
 
-	spin_lock.unlock();
+	mutex.unlock();
 
 	return ObjectID(id);
 }
 
 void ObjectDB::remove_instance(Object *p_object) {
 	uint64_t t = p_object->get_instance_id();
-	uint32_t slot = t & OBJECTDB_SLOT_MAX_COUNT_MASK; //slot is always valid on valid object
+	NextFree slot;
+	slot.position = t & OBJECTDB_SLOT_MAX_POSITION_MASK;
 
-	spin_lock.lock();
+	mutex.lock();
 
 #ifdef DEBUG_ENABLED
 
-	if (object_slots[slot].object != p_object) {
-		spin_lock.unlock();
-		ERR_FAIL_COND(object_slots[slot].object != p_object);
+	if (blocks[slot.block_number][slot.block_position].object != p_object) {
+		mutex.unlock();
+		ERR_FAIL_COND(blocks[slot.block_number][slot.block_position].object != p_object);
 	}
 	{
-		uint64_t validator = (t >> OBJECTDB_SLOT_MAX_COUNT_BITS) & OBJECTDB_VALIDATOR_MASK;
-		if (object_slots[slot].validator != validator) {
-			spin_lock.unlock();
-			ERR_FAIL_COND(object_slots[slot].validator != validator);
+		uint64_t validator = (t >> OBJECTDB_SLOT_MAX_POSITION_BITS) & OBJECTDB_VALIDATOR_MASK;
+		if (blocks[slot.block_number][slot.block_position].validator != validator) {
+			mutex.unlock();
+			ERR_FAIL_COND(blocks[slot.block_number][slot.block_position].validator != validator);
 		}
 	}
 
 #endif
 	//decrease slot count
+	if (slot_count == 0) {
+		block_count--;
+		slot_count = blocks_max_sizes[block_count];
+	}
 	slot_count--;
 	//set the free slot properly
-	object_slots[slot_count].next_free = slot;
+	blocks[block_count][slot_count].next_free = slot;
 	//invalidate, so checks against it fail
-	object_slots[slot].validator = 0;
-	object_slots[slot].is_ref_counted = false;
-	object_slots[slot].object = nullptr;
+	blocks[slot.block_number][slot.block_position].validator = 0;
+	blocks[slot.block_number][slot.block_position].is_ref_counted = false;
+	blocks[slot.block_number][slot.block_position].object = nullptr;
 
-	spin_lock.unlock();
+	mutex.unlock();
 }
 
 void ObjectDB::setup() {
@@ -2510,7 +2569,7 @@ void ObjectDB::setup() {
 }
 
 void ObjectDB::cleanup() {
-	spin_lock.lock();
+	mutex.lock();
 
 	if (slot_count > 0) {
 		WARN_PRINT("ObjectDB instances leaked at exit (run with --verbose for details).");
@@ -2522,32 +2581,50 @@ void ObjectDB::cleanup() {
 			MethodBind *resource_get_path = ClassDB::get_method("Resource", "get_path");
 			Callable::CallError call_error;
 
-			for (uint32_t i = 0, count = slot_count; i < slot_max && count != 0; i++) {
-				if (object_slots[i].validator) {
-					Object *obj = object_slots[i].object;
+			for (uint32_t i = 1; i < block_count; i++) {
+				for (uint32_t j = 0; j < blocks_max_sizes[i]; j++) {
+					if (blocks[i][j].validator) {
+						Object *obj = blocks[i][j].object;
 
-					String extra_info;
-					if (obj->is_class("Node")) {
-						extra_info = " - Node path: " + String(node_get_path->call(obj, nullptr, 0, call_error));
+						String extra_info;
+						if (obj->is_class("Node")) {
+							extra_info = " - Node path: " + String(node_get_path->call(obj, nullptr, 0, call_error));
+						}
+						if (obj->is_class("Resource")) {
+							extra_info = " - Resource path: " + String(resource_get_path->call(obj, nullptr, 0, call_error));
+						}
+
+						uint64_t id = uint64_t(i) | (uint64_t(blocks[i][j].validator) << OBJECTDB_SLOT_MAX_COUNT_BITS) | (blocks[i][j].is_ref_counted ? OBJECTDB_REFERENCE_BIT : 0);
+						DEV_ASSERT(id == (uint64_t)obj->get_instance_id()); // We could just use the id from the object, but this check may help catching memory corruption catastrophes.
+						print_line("Leaked instance: " + String(obj->get_class()) + ":" + uitos(id) + extra_info);
 					}
-					if (obj->is_class("Resource")) {
-						extra_info = " - Resource path: " + String(resource_get_path->call(obj, nullptr, 0, call_error));
-					}
-
-					uint64_t id = uint64_t(i) | (uint64_t(object_slots[i].validator) << OBJECTDB_SLOT_MAX_COUNT_BITS) | (object_slots[i].is_ref_counted ? OBJECTDB_REFERENCE_BIT : 0);
-					DEV_ASSERT(id == (uint64_t)obj->get_instance_id()); // We could just use the id from the object, but this check may help catching memory corruption catastrophes.
-					print_line("Leaked instance: " + String(obj->get_class()) + ":" + uitos(id) + extra_info);
-
-					count--;
 				}
 			}
 			print_line("Hint: Leaked instances typically happen when nodes are removed from the scene tree (with `remove_child()`) but not freed (with `free()` or `queue_free()`).");
 		}
 	}
 
-	if (object_slots) {
-		memfree(object_slots);
+	for (uint32_t i = 1; i < block_count; i++) {
+		memfree(blocks[i]);
 	}
+	mutex.unlock();
+}
+Object *ObjectDB::get_instance(ObjectID p_instance_id) {
+	uint64_t id = p_instance_id;
+	NextFree slot;
+	slot.position = id & OBJECTDB_SLOT_MAX_POSITION_MASK;
 
-	spin_lock.unlock();
+	ERR_FAIL_COND_V(slot.block_number > block_max, nullptr); // This should never happen unless RID is corrupted.
+	ERR_FAIL_COND_V(slot.block_position >= slot_max, nullptr); // Same here.
+
+	if (unlikely(slot.block_number == 0)) { // Null Object.
+		return nullptr;
+	}
+	uint64_t validator = (id >> OBJECTDB_SLOT_MAX_POSITION_BITS) & OBJECTDB_VALIDATOR_MASK;
+	if (unlikely(blocks[slot.block_number][slot.block_position].validator != validator)) {
+		return nullptr;
+	}
+	Object *object = blocks[slot.block_number][slot.block_position].object;
+
+	return object;
 }

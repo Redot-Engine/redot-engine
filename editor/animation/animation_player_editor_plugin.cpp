@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file animation_player_editor_plugin.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "animation_player_editor_plugin.h"
 
 #include "core/config/project_settings.h"
@@ -39,6 +45,7 @@
 #include "editor/docks/inspector_dock.h"
 #include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_node.h"
+#include "editor/editor_scene_manager.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/gui/editor_bottom_panel.h"
 #include "editor/gui/editor_file_dialog.h"
@@ -54,7 +61,7 @@
 #include "scene/main/window.h"
 #include "scene/resources/animation.h"
 #include "scene/resources/image_texture.h"
-#include "servers/rendering_server.h"
+#include "servers/rendering/rendering_server.h"
 
 ///////////////////////////////////
 
@@ -132,12 +139,12 @@ void AnimationPlayerEditor::_notification(int p_what) {
 
 			get_tree()->connect(SNAME("node_removed"), callable_mp(this, &AnimationPlayerEditor::_node_removed));
 
-			add_theme_style_override(SceneStringName(panel), EditorNode::get_singleton()->get_editor_theme()->get_stylebox(SceneStringName(panel), SNAME("Panel")));
+			add_theme_style_override(SceneStringName(panel), EditorCore::get_singleton()->get_editor_theme()->get_stylebox(SceneStringName(panel), SNAME("Panel")));
 		} break;
 
 		case EditorSettings::NOTIFICATION_EDITOR_SETTINGS_CHANGED: {
 			if (EditorThemeManager::is_generated_theme_outdated()) {
-				add_theme_style_override(SceneStringName(panel), EditorNode::get_singleton()->get_editor_theme()->get_stylebox(SceneStringName(panel), SNAME("Panel")));
+				add_theme_style_override(SceneStringName(panel), EditorCore::get_singleton()->get_editor_theme()->get_stylebox(SceneStringName(panel), SNAME("Panel")));
 			}
 		} break;
 
@@ -227,7 +234,7 @@ void AnimationPlayerEditor::_autoplay_pressed() {
 	}
 }
 
-void AnimationPlayerEditor::_go_to_nearest_keyframe(bool p_backward) {
+void AnimationPlayerEditor::go_to_nearest_keyframe(bool p_backward) {
 	if (_get_current().is_empty()) {
 		return;
 	}
@@ -244,7 +251,7 @@ void AnimationPlayerEditor::_go_to_nearest_keyframe(bool p_backward) {
 	bool bezier_active = track_editor->is_bezier_editor_active();
 
 	Node *root = get_tree()->get_edited_scene_root();
-	EditorSelection *selection = EditorNode::get_singleton()->get_editor_selection();
+	EditorSelection *selection = EditorCore::get_singleton()->get_editor_selection();
 
 	Vector<int> selected_tracks;
 	for (int i = 0; i < track_count; ++i) {
@@ -424,12 +431,30 @@ void AnimationPlayerEditor::_animation_selected(int p_which) {
 	String current = _get_current();
 
 	if (!current.is_empty()) {
-		player->set_assigned_animation(current);
+		String previous = player->get_assigned_animation();
+		// Only record an undo step for an actual user re-selection.
+		// - Skip when nothing changed.
+		// - Skip when there was no previously assigned animation: set_assigned_animation("")
+		//   is rejected by AnimationPlayer (ERR_FAIL_COND on animation_set.has("")), so there is
+		//   no way to undo back to the "unassigned" state; recording it would create a dead
+		//   undo entry that silently does nothing when triggered (e.g. from _update_player()
+		//   auto-selecting the first animation on a fresh player).
+		if (previous != current && !previous.is_empty()) {
+			EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+			undo_redo->create_action(TTR("Change Animation"), UndoRedo::MERGE_DISABLE);
+			undo_redo->add_do_method(player, "set_assigned_animation", current);
+			undo_redo->add_do_method(player, "stop", false);
+			undo_redo->add_undo_method(player, "set_assigned_animation", previous);
+			undo_redo->add_undo_method(player, "stop", false);
+			undo_redo->commit_action();
+		} else {
+			player->set_assigned_animation(current);
+		}
 
 		Ref<Animation> anim = player->get_animation(current);
 		ERR_FAIL_COND(anim.is_null());
 		{
-			bool animation_is_readonly = EditorNode::get_singleton()->is_resource_read_only(anim);
+			bool animation_is_readonly = EditorCore::get_singleton()->is_resource_read_only(anim);
 
 			track_editor->set_animation(anim, animation_is_readonly);
 			Node *root = player->get_node_or_null(player->get_root_node());
@@ -870,8 +895,8 @@ Dictionary AnimationPlayerEditor::get_state() const {
 
 	if (!is_dummy) {
 		d["visible"] = is_visible_in_tree();
-		if (EditorNode::get_singleton()->get_edited_scene() && is_visible_in_tree() && player) {
-			d["player"] = EditorNode::get_singleton()->get_edited_scene()->get_path_to(player);
+		if (EditorSceneManager::get_singleton()->get_edited_scene() && is_visible_in_tree() && player) {
+			d["player"] = EditorSceneManager::get_singleton()->get_edited_scene()->get_path_to(player);
 			d["animation"] = player->get_assigned_animation();
 			d["track_editor_state"] = track_editor->get_state();
 		}
@@ -884,13 +909,13 @@ void AnimationPlayerEditor::set_state(const Dictionary &p_state) {
 	if (!p_state.has("visible") || !p_state["visible"]) {
 		return;
 	}
-	if (!EditorNode::get_singleton()->get_edited_scene()) {
+	if (!EditorSceneManager::get_singleton()->get_edited_scene()) {
 		return;
 	}
 
 	if (p_state.has("player")) {
-		Node *n = EditorNode::get_singleton()->get_edited_scene()->get_node(p_state["player"]);
-		if (Object::cast_to<AnimationPlayer>(n) && EditorNode::get_singleton()->get_editor_selection()->is_selected(n)) {
+		Node *n = EditorSceneManager::get_singleton()->get_edited_scene()->get_node(p_state["player"]);
+		if (Object::cast_to<AnimationPlayer>(n) && EditorCore::get_singleton()->get_editor_selection()->is_selected(n)) {
 			if (player) {
 				if (player->is_connected(SNAME("animation_list_changed"), callable_mp(this, &AnimationPlayerEditor::_animation_libraries_updated))) {
 					player->disconnect(SNAME("animation_list_changed"), callable_mp(this, &AnimationPlayerEditor::_animation_libraries_updated));
@@ -910,7 +935,7 @@ void AnimationPlayerEditor::set_state(const Dictionary &p_state) {
 			}
 
 			_update_player();
-			EditorNode::get_bottom_panel()->make_item_visible(this);
+			EditorCore::get_singleton()->get_shell()->get_bottom_panel()->make_item_visible(this);
 			set_process(true);
 			ensure_visibility();
 
@@ -937,7 +962,7 @@ void AnimationPlayerEditor::_animation_resource_edit() {
 	String current = _get_current();
 	if (current != String()) {
 		Ref<Animation> anim = player->get_animation(current);
-		EditorNode::get_singleton()->edit_resource(anim);
+		EditorSceneManager::get_singleton()->edit_resource(anim);
 	}
 }
 
@@ -946,7 +971,7 @@ void AnimationPlayerEditor::_animation_edit() {
 	if (current != String()) {
 		Ref<Animation> anim = player->get_animation(current);
 
-		track_editor->set_animation(anim, EditorNode::get_singleton()->is_resource_read_only(anim));
+		track_editor->set_animation(anim, EditorCore::get_singleton()->is_resource_read_only(anim));
 
 		Node *root = player->get_node_or_null(player->get_root_node());
 		if (root) {
@@ -963,9 +988,6 @@ void AnimationPlayerEditor::_scale_changed(const String &p_scale) {
 }
 
 void AnimationPlayerEditor::_update_animation() {
-	// the purpose of _update_animation is to reflect the current state
-	// of the animation player in the current editor..
-
 	updating = true;
 
 	if (player->is_playing()) {
@@ -1016,7 +1038,7 @@ void AnimationPlayerEditor::_update_player() {
 
 		// Check if the global library is read-only since we want to disable options for adding/remove/renaming animations if it is.
 		Ref<AnimationLibrary> anim_library = player->get_animation_library(K);
-		bool is_animation_library_read_only = EditorNode::get_singleton()->is_resource_read_only(anim_library);
+		bool is_animation_library_read_only = EditorCore::get_singleton()->is_resource_read_only(anim_library);
 		if (!is_animation_library_read_only) {
 			all_animation_libraries_are_readonly = false;
 		} else {
@@ -1067,7 +1089,7 @@ void AnimationPlayerEditor::_update_player() {
 		String current = animation->get_item_text(animation->get_selected());
 		Ref<Animation> anim = player->get_animation(current);
 
-		bool animation_library_is_readonly = EditorNode::get_singleton()->is_resource_read_only(anim);
+		bool animation_library_is_readonly = EditorCore::get_singleton()->is_resource_read_only(anim);
 
 		track_editor->set_animation(anim, animation_library_is_readonly);
 		Node *root = player->get_node_or_null(player->get_root_node());
@@ -1144,7 +1166,7 @@ void AnimationPlayerEditor::_update_name_dialog_library_dropdown() {
 
 	int current_lib_id = index_offset; // Don't default to [Global] if it doesn't exist yet.
 	for (const StringName &library_name : libraries) {
-		if (!EditorNode::get_singleton()->is_resource_read_only(player->get_animation_library(library_name))) {
+		if (!EditorCore::get_singleton()->is_resource_read_only(player->get_animation_library(library_name))) {
 			library->add_item((library_name == StringName()) ? String(TTR("[Global]")) : String(library_name));
 			library->set_item_metadata(valid_library_count, String(library_name));
 			// Default to duplicating into same library.
@@ -1161,7 +1183,7 @@ void AnimationPlayerEditor::_update_name_dialog_library_dropdown() {
 	bool auto_assigning_non_global_library = false;
 	if (current_library_name == StringName() && valid_library_count > 0) {
 		for (const StringName &library_name : libraries) {
-			if (!EditorNode::get_singleton()->is_resource_read_only(player->get_animation_library(library_name))) {
+			if (!EditorCore::get_singleton()->is_resource_read_only(player->get_animation_library(library_name))) {
 				current_library_name = library_name;
 				current_lib_id = 0;
 				if (library_name != StringName()) {
@@ -1406,7 +1428,7 @@ void AnimationPlayerEditor::_seek_value_changed(float p_value, bool p_timeline_o
 	if (track_editor->is_snap_timeline_enabled()) {
 		pos = Math::snapped(pos, _get_editor_step());
 	}
-	pos = CLAMP(pos, 0, (double)anim->get_length() - CMP_EPSILON2); // Hack: Avoid fposmod with LOOP_LINEAR.
+	pos = CLAMP(pos, 0, (double)anim->get_length() - CMP_EPSILON2); /// @todo Hack: Avoid fposmod with LOOP_LINEAR.
 
 	if (!p_timeline_only && anim.is_valid() && (!player->is_valid() || !Math::is_equal_approx(pos, player->get_current_animation_position()))) {
 		player->seek_internal(pos, true, true, false);
@@ -1466,7 +1488,7 @@ void AnimationPlayerEditor::_current_animation_changed(const String &p_name) {
 		bool all_animation_libraries_are_readonly = true;
 		for (const StringName &K : libraries) {
 			Ref<AnimationLibrary> anim_library = player->get_animation_library(K);
-			bool animation_library_is_readonly = EditorNode::get_singleton()->is_resource_read_only(anim_library);
+			bool animation_library_is_readonly = EditorCore::get_singleton()->is_resource_read_only(anim_library);
 			if (!animation_library_is_readonly) {
 				all_animation_libraries_are_readonly = false;
 			}
@@ -1492,7 +1514,7 @@ void AnimationPlayerEditor::_current_animation_changed(const String &p_name) {
 
 		StringName library_name = player->find_animation_library(anim);
 
-		bool animation_is_readonly = EditorNode::get_singleton()->is_resource_read_only(anim);
+		bool animation_is_readonly = EditorCore::get_singleton()->is_resource_read_only(anim);
 
 		track_editor->set_animation(anim, animation_is_readonly);
 		_update_animation();
@@ -1569,7 +1591,7 @@ void AnimationPlayerEditor::_animation_tool_menu(int p_option) {
 		} break;
 		case TOOL_EDIT_RESOURCE: {
 			if (anim.is_valid()) {
-				EditorNode::get_singleton()->edit_resource(anim);
+				EditorSceneManager::get_singleton()->edit_resource(anim);
 			}
 		} break;
 	}
@@ -1585,7 +1607,7 @@ void AnimationPlayerEditor::_onion_skinning_menu(int p_option) {
 
 			if (onion.enabled) {
 				if (get_player() && !get_player()->has_animation(SceneStringName(RESET))) {
-					EditorNode::get_singleton()->show_warning(TTR("Onion skinning requires a RESET animation."));
+					EditorCore::get_singleton()->get_shell()->show_warning(TTR("Onion skinning requires a RESET animation."));
 				}
 				_start_onion_skinning(); // It will check for RESET animation anyway.
 			} else {
@@ -1648,10 +1670,10 @@ void AnimationPlayerEditor::shortcut_input(const Ref<InputEvent> &p_ev) {
 			_play_bw_pressed();
 			accept_event();
 		} else if (ED_IS_SHORTCUT("animation_editor/go_to_next_keyframe", p_ev)) {
-			_go_to_nearest_keyframe(false);
+			go_to_nearest_keyframe(false);
 			accept_event();
 		} else if (ED_IS_SHORTCUT("animation_editor/go_to_previous_keyframe", p_ev)) {
-			_go_to_nearest_keyframe(true);
+			go_to_nearest_keyframe(true);
 			accept_event();
 		}
 	}
@@ -1709,7 +1731,6 @@ void AnimationPlayerEditor::_free_onion_layers() {
 }
 
 void AnimationPlayerEditor::_prepare_onion_layers_1() {
-	// This would be called per viewport and we want to act once only.
 	int64_t cur_frame = get_tree()->get_frame();
 	if (cur_frame == onion.last_frame) {
 		return;
@@ -1764,7 +1785,7 @@ void AnimationPlayerEditor::_prepare_onion_layers_2_prolog() {
 			vp[i] = d;
 		}
 		new_state["viewports"] = vp;
-		// TODO: Save/restore only affected entries.
+		/// @todo Save/restore only affected entries.
 		Node3DEditor::get_singleton()->set_state(new_state);
 	} else {
 		// CanvasItemEditor.
@@ -1777,9 +1798,9 @@ void AnimationPlayerEditor::_prepare_onion_layers_2_prolog() {
 		new_state["show_helpers"] = false;
 		new_state["show_zoom_control"] = false;
 		new_state["show_edit_locks"] = false;
-		new_state["grid_visibility"] = 2; // TODO: Expose CanvasItemEditor::GRID_VISIBILITY_HIDE somehow and use it.
+		new_state["grid_visibility"] = 2; /// @todo Expose CanvasItemEditor::GRID_VISIBILITY_HIDE somehow and use it.
 		new_state["show_transformation_gizmos"] = onion.include_gizmos ? new_state["gizmos"] : Variant(false);
-		// TODO: Save/restore only affected entries.
+		/// @todo Save/restore only affected entries.
 		CanvasItemEditor::get_singleton()->set_state(new_state);
 	}
 
@@ -1875,19 +1896,19 @@ void AnimationPlayerEditor::_prepare_onion_layers_2_epilog() {
 	RS::get_singleton()->viewport_attach_to_screen(root_vp, onion.temp.screen_rect, DisplayServer::MAIN_WINDOW_ID);
 	RS::get_singleton()->viewport_set_update_mode(root_vp, RS::VIEWPORT_UPDATE_WHEN_VISIBLE);
 
-	// Restore animation state.
-	// Here we're combine the power of seeking back to the original position and
-	// restoring the values backup. In most cases they will bring the same value back,
-	// but there are cases handled by one that the other can't.
-	// Namely:
-	// - Seeking won't restore any values that may have been modified by the user
-	//   in the node after the last time the AnimationPlayer updated it.
-	// - Restoring the backup won't account for values that are not directly involved
-	//   in the animation but a consequence of them (e.g., SkeletonModification2DLookAt).
-	// FIXME: Since backup of values is based on the reset animation, only values
-	//        backed by a proper reset animation will work correctly with onion
-	//        skinning and the possibility to restore the values mentioned in the
-	//        first point above is gone. Still good enough.
+	/// Restore animation state.
+	/// Here we're combine the power of seeking back to the original position and
+	/// restoring the values backup. In most cases they will bring the same value back,
+	/// but there are cases handled by one that the other can't.
+	/// Namely:
+	/// - Seeking won't restore any values that may have been modified by the user
+	///   in the node after the last time the AnimationPlayer updated it.
+	/// - Restoring the backup won't account for values that are not directly involved
+	///   in the animation but a consequence of them (e.g., SkeletonModification2DLookAt).
+	/// @todo FIXME: Since backup of values is based on the reset animation, only values
+	///        backed by a proper reset animation will work correctly with onion
+	///        skinning and the possibility to restore the values mentioned in the
+	///        first point above is gone. Still good enough.
 	player->seek_internal(onion.temp.anim_player_position, true, true, false);
 	player->restore(onion.temp.anim_values_backup);
 
@@ -2279,8 +2300,6 @@ void fragment() {
 	ED_SHORTCUT("animation_editor/play_animation_backwards", TTRC("Play Animation Backwards"), Key::A);
 	ED_SHORTCUT("animation_editor/play_animation_from_start", TTRC("Play Animation from Start"), KeyModifierMask::SHIFT + Key::D);
 	ED_SHORTCUT("animation_editor/play_animation_from_end", TTRC("Play Animation Backwards from End"), KeyModifierMask::SHIFT + Key::A);
-	ED_SHORTCUT("animation_editor/go_to_next_keyframe", TTRC("Go to Next Keyframe"), KeyModifierMask::SHIFT + KeyModifierMask::ALT + Key::D);
-	ED_SHORTCUT("animation_editor/go_to_previous_keyframe", TTRC("Go to Previous Keyframe"), KeyModifierMask::SHIFT + KeyModifierMask::ALT + Key::A);
 }
 
 AnimationPlayerEditor::~AnimationPlayerEditor() {
@@ -2405,6 +2424,13 @@ void AnimationPlayerEditorPlugin::_update_dummy_player(AnimationMixer *p_mixer) 
 	}
 	memdelete(default_node);
 
+	// Library list is dynamically added to property list, should be copied explicitly.
+	List<StringName> libraries;
+	p_mixer->get_animation_library_list(&libraries);
+	for (const StringName &K : libraries) {
+		dummy_player->add_animation_library(K, p_mixer->get_animation_library(K));
+	}
+
 	if (anim_editor) {
 		anim_editor->_update_player();
 	}
@@ -2420,7 +2446,7 @@ void AnimationPlayerEditorPlugin::make_visible(bool p_visible) {
 		if (AnimationTreeEditor::get_singleton() && AnimationTreeEditor::get_singleton()->is_visible_in_tree()) {
 			return;
 		}
-		EditorNode::get_bottom_panel()->make_item_visible(anim_editor);
+		EditorCore::get_singleton()->get_shell()->get_bottom_panel()->make_item_visible(anim_editor);
 		anim_editor->set_process(true);
 		anim_editor->ensure_visibility();
 	}
@@ -2428,7 +2454,7 @@ void AnimationPlayerEditorPlugin::make_visible(bool p_visible) {
 
 AnimationPlayerEditorPlugin::AnimationPlayerEditorPlugin() {
 	anim_editor = memnew(AnimationPlayerEditor(this));
-	EditorNode::get_bottom_panel()->add_item(TTRC("Animation"), anim_editor, ED_SHORTCUT_AND_COMMAND("bottom_panels/toggle_animation_bottom_panel", TTRC("Toggle Animation Bottom Panel"), KeyModifierMask::ALT | Key::N));
+	EditorCore::get_singleton()->get_shell()->get_bottom_panel()->add_item(TTRC("Animation"), anim_editor, ED_SHORTCUT_AND_COMMAND("bottom_panels/toggle_animation_bottom_panel", TTRC("Toggle Animation Bottom Panel"), KeyModifierMask::ALT | Key::N));
 }
 
 AnimationPlayerEditorPlugin::~AnimationPlayerEditorPlugin() {

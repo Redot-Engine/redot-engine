@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file plugin_config_dialog.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "plugin_config_dialog.h"
 
 #include "core/io/config_file.h"
@@ -73,7 +79,7 @@ void PluginConfigDialog::_on_confirmed() {
 	_create_script_for_plugin(path, cf, lang_index);
 	// Save and inform the editor.
 	cf->save(path.path_join("plugin.cfg"));
-	EditorNode::get_singleton()->get_project_settings()->update_plugins();
+	EditorCore::get_singleton()->get_project_settings_editor()->update_plugins();
 	EditorFileSystem::get_singleton()->scan();
 	_clear_fields();
 }

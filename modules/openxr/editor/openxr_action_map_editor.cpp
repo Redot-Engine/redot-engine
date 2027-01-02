@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file openxr_action_map_editor.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "openxr_action_map_editor.h"
 
 #include "core/config/project_settings.h"
@@ -280,7 +286,7 @@ void OpenXRActionMapEditor::_load_action_map(const String p_path, bool p_create_
 	if (da->file_exists(p_path)) {
 		action_map = ResourceLoader::load(p_path, "", ResourceFormatLoader::CACHE_MODE_REUSE, &err);
 		if (err != OK) {
-			EditorNode::get_singleton()->show_warning(vformat(TTR("Error loading %s: %s."), edited_path, error_names[err]));
+			EditorCore::get_singleton()->get_shell()->show_warning(vformat(TTR("Error loading %s: %s."), edited_path, error_names[err]));
 
 			edited_path = "";
 			header_label->set_text("");
@@ -294,7 +300,7 @@ void OpenXRActionMapEditor::_load_action_map(const String p_path, bool p_create_
 		err = ResourceSaver::save(action_map, p_path);
 		if (err != OK) {
 			// Show warning but continue.
-			EditorNode::get_singleton()->show_warning(vformat(TTR("Error saving file %s: %s"), p_path, error_names[err]));
+			EditorCore::get_singleton()->get_shell()->show_warning(vformat(TTR("Error saving file %s: %s"), p_path, error_names[err]));
 		}
 	}
 
@@ -305,11 +311,11 @@ void OpenXRActionMapEditor::_load_action_map(const String p_path, bool p_create_
 void OpenXRActionMapEditor::_on_save_action_map() {
 	Error err = ResourceSaver::save(action_map, edited_path);
 	if (err != OK) {
-		EditorNode::get_singleton()->show_warning(vformat(TTR("Error saving file %s: %s"), edited_path, error_names[err]));
+		EditorCore::get_singleton()->get_shell()->show_warning(vformat(TTR("Error saving file %s: %s"), edited_path, error_names[err]));
 		return;
 	}
 
-	// TODO should clear undo/redo history
+	/// @todo Should clear undo/redo history
 
 	// out with the old
 	_clear_action_map();
@@ -319,7 +325,7 @@ void OpenXRActionMapEditor::_on_save_action_map() {
 }
 
 void OpenXRActionMapEditor::_on_reset_to_default_layout() {
-	// TODO should clear undo/redo history
+	/// @todo Should clear undo/redo history
 
 	// out with the old
 	_clear_action_map();
@@ -385,7 +391,7 @@ void OpenXRActionMapEditor::_do_remove_interaction_profile_editor(OpenXRInteract
 }
 
 void OpenXRActionMapEditor::open_action_map(String p_path) {
-	EditorNode::get_bottom_panel()->make_item_visible(this);
+	EditorCore::get_singleton()->get_shell()->get_bottom_panel()->make_item_visible(this);
 
 	// out with the old...
 	_clear_action_map();
@@ -493,7 +499,5 @@ OpenXRActionMapEditor::OpenXRActionMapEditor() {
 	select_interaction_profile_dialog->connect("interaction_profile_selected", callable_mp(this, &OpenXRActionMapEditor::_on_interaction_profile_selected));
 	add_child(select_interaction_profile_dialog);
 
-	// Our Action map editor is only shown if openxr is enabled in project settings
-	// So load our action map and if it doesn't exist, create it right away.
 	_load_action_map(ResourceUID::ensure_path(GLOBAL_GET("xr/openxr/default_action_map")), true);
 }

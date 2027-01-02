@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file editor_log.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor_log.h"
 
 #include "core/object/undo_redo.h"
@@ -42,6 +48,10 @@
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/separator.h"
 #include "scene/resources/font.h"
+
+#define MAX_MESSAGES_BEFORE_COLLAPSE 10
+
+static bool s_shutting_down = false;
 
 void EditorLog::_error_handler(void *p_self, const char *p_func, const char *p_file, int p_line, const char *p_error, const char *p_errorexp, bool p_editor_notify, ErrorHandlerType p_type) {
 	EditorLog *self = static_cast<EditorLog *>(p_self);
@@ -225,11 +235,22 @@ void EditorLog::clear() {
 }
 
 void EditorLog::_process_message(const String &p_msg, MessageType p_type, bool p_clear) {
+	if (s_shutting_down) {
+		print_verbose("[EditorLog::_process_message] msg='" + p_msg + "' type=" + itos(p_type));
+	}
 	if (messages.size() > 0 && messages[messages.size() - 1].text == p_msg && messages[messages.size() - 1].type == p_type) {
 		// If previous message is the same as the new one, increase previous count rather than adding another
 		// instance to the messages list.
 		LogMessage &previous = messages.write[messages.size() - 1];
 		previous.count++;
+
+		if (!collapse && previous.count == MAX_MESSAGES_BEFORE_COLLAPSE) {
+			if (!Thread::is_main_thread()) {
+				MessageQueue::get_main_singleton()->push_callable(callable_mp(this, &EditorLog::_set_collapse), true);
+			} else {
+				_set_collapse(true);
+			}
+		}
 
 		_add_log_line(previous, collapse);
 	} else {
@@ -239,10 +260,17 @@ void EditorLog::_process_message(const String &p_msg, MessageType p_type, bool p
 		messages.push_back(message);
 	}
 
+	if (s_shutting_down) {
+		bool has_key = type_filter_map.has(p_type);
+		print_verbose("[EditorLog::_process_message] this=" + itos((uint64_t)this) + " has_key=" + itos(has_key) + " p_type=" + itos(p_type) + " map_size=" + itos(type_filter_map.size()));
+	}
 	type_filter_map[p_type]->set_message_count(type_filter_map[p_type]->get_message_count() + 1);
 }
 
 void EditorLog::add_message(const String &p_msg, MessageType p_type) {
+	if (s_shutting_down) {
+		print_verbose("[EditorLog::add_message] msg='" + p_msg + "' type=" + itos(p_type));
+	}
 	// Make text split by new lines their own message.
 	// See #41321 for reasoning. At time of writing, multiple print()'s in running projects
 	// get grouped together and sent to the editor log as one message. This can mess with the
@@ -323,7 +351,28 @@ void EditorLog::_rebuild_log() {
 bool EditorLog::_check_display_message(LogMessage &p_message) {
 	bool filter_active = type_filter_map[p_message.type]->is_active();
 	String search_text = search_box->get_text();
-	bool search_match = search_text.is_empty() || p_message.text.containsn(search_text);
+
+	if (search_text.is_empty()) {
+		return filter_active;
+	}
+
+	bool search_match = p_message.text.containsn(search_text);
+
+	// If not found and message contains BBCode tags, also check the parsed text
+	if (!search_match && p_message.text.contains_char('[')) {
+		// Lazy initialize the BBCode parser
+		if (!bbcode_parser) {
+			bbcode_parser = memnew(RichTextLabel);
+			bbcode_parser->set_use_bbcode(true);
+		}
+
+		// Ensure clean state for each message
+		bbcode_parser->clear();
+		bbcode_parser->parse_bbcode(p_message.text);
+		String parsed_text = bbcode_parser->get_parsed_text();
+		search_match = parsed_text.containsn(search_text);
+	}
+
 	return filter_active && search_match;
 }
 
@@ -563,10 +612,17 @@ EditorLog::EditorLog() {
 }
 
 void EditorLog::deinit() {
+	s_shutting_down = true;
+	print_verbose("[EditorLog::deinit] this=" + itos((uint64_t)this) + " removing error handler");
 	remove_error_handler(&eh);
 }
 
 EditorLog::~EditorLog() {
+	print_verbose("[EditorLog::~EditorLog] this=" + itos((uint64_t)this) + " map_size=" + itos(type_filter_map.size()));
+	if (bbcode_parser) {
+		memdelete(bbcode_parser);
+	}
+
 	for (const KeyValue<MessageType, LogFilter *> &E : type_filter_map) {
 		// MSG_TYPE_STD_RICH is connected to the std_filter button, so we do this
 		// to avoid it from being deleted twice, causing a crash on closing.

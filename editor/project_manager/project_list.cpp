@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file project_list.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "project_list.h"
 
 #include "core/config/project_settings.h"
@@ -459,7 +465,7 @@ void ProjectList::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_TRANSLATION_CHANGED: {
 			if (is_ready()) {
-				// FIXME: Technically this only needs to update some dynamic texts, not the whole list.
+				/// @todo FIXME: Technically this only needs to update some dynamic texts, not the whole list.
 				update_project_list();
 			}
 		} break;
@@ -576,8 +582,6 @@ void ProjectList::save_config() {
 	_config.save(_config_path);
 }
 
-// Load project data from p_property_key and return it in a ProjectList::Item.
-// p_favorite is passed directly into the Item.
 ProjectList::Item ProjectList::load_project_data(const String &p_path, bool p_favorite) {
 	String conf = p_path.path_join("project.godot");
 	bool grayed = false;
@@ -585,7 +589,10 @@ ProjectList::Item ProjectList::load_project_data(const String &p_path, bool p_fa
 	bool recovery_mode = false;
 
 	Ref<ConfigFile> cf = memnew(ConfigFile);
-	Error cf_err = cf->load(conf);
+	Error cf_err = cf->load(conf, true);
+
+	String foreign_engine;
+	const bool is_foreign = cf_err != OK && ProjectSettings::detect_foreign_project(p_path, &foreign_engine);
 
 	int config_version = 0;
 	String cf_project_name;
@@ -596,6 +603,12 @@ ProjectList::Item ProjectList::load_project_data(const String &p_path, bool p_fa
 			project_name = cf_project_name.xml_unescape();
 		}
 		config_version = (int)cf->get_value("", "config_version", 0);
+	} else if (is_foreign) {
+		// Foreign projects have no project.godot; present them as openable and
+		// already compatible so the project manager doesn't try to convert them.
+		project_name = p_path.get_file();
+		cf_project_name = project_name;
+		config_version = ProjectSettings::CONFIG_VERSION;
 	}
 
 	if (config_version > ProjectSettings::CONFIG_VERSION) {
@@ -626,6 +639,9 @@ ProjectList::Item ProjectList::load_project_data(const String &p_path, bool p_fa
 	PackedStringArray unsupported_features = ProjectSettings::get_unsupported_features(project_features);
 
 	String project_version = "?";
+	if (is_foreign) {
+		project_version = foreign_engine.capitalize();
+	}
 	for (int i = 0; i < project_features.size(); i++) {
 		if (ProjectList::project_feature_looks_like_version(project_features[i])) {
 			project_version = project_features[i];
@@ -633,7 +649,7 @@ ProjectList::Item ProjectList::load_project_data(const String &p_path, bool p_fa
 		}
 	}
 
-	if (config_version < ProjectSettings::CONFIG_VERSION) {
+	if (!is_foreign && config_version < ProjectSettings::CONFIG_VERSION) {
 		// Previous versions may not have unsupported features.
 		if (config_version == 4) {
 			unsupported_features.push_back("3.x");
@@ -657,6 +673,8 @@ ProjectList::Item ProjectList::load_project_data(const String &p_path, bool p_fa
 				last_edited = cache_modified;
 			}
 		}
+	} else if (is_foreign) {
+		last_edited = FileAccess::get_modified_time(p_path.path_join("ProjectSettings/ProjectVersion.txt"));
 	} else {
 		grayed = true;
 		missing = true;
@@ -720,10 +738,6 @@ void ProjectList::_load_project_icon(int p_index) {
 // Project list updates.
 
 void ProjectList::update_project_list() {
-	// This is a full, hard reload of the list. Don't call this unless really required, it's expensive.
-	// If you have 150 projects, it may read through 150 files on your disk at once + load 150 icons.
-	// FIXME: Does it really have to be a full, hard reload? Runtime updates should be made much cheaper.
-
 	if (ProjectManager::get_singleton()->is_initialized()) {
 		// Clear whole list
 		for (int i = 0; i < _projects.size(); ++i) {
@@ -882,6 +896,17 @@ void ProjectList::_scan_folder_recursive(const String &p_path, List<String> *r_p
 	Error error = da->change_dir(p_path);
 	ERR_FAIL_COND_MSG(error != OK, vformat("Failed to open the path \"%s\" for scanning (code %d).", p_path, error));
 
+	// Recognize projects from other engines that Redot can open directly.
+	// Don't recurse into them: their asset folders are large and contain no
+	// Redot projects.
+	if (da->dir_exists("Assets")) {
+		String engine;
+		if (ProjectSettings::detect_foreign_project(da->get_current_dir(), &engine)) {
+			r_projects->push_back(da->get_current_dir());
+			return;
+		}
+	}
+
 	da->list_dir_begin();
 	String n = da->get_next();
 	while (!n.is_empty()) {
@@ -918,11 +943,6 @@ void ProjectList::set_project_version(const String &p_project_path, int p_versio
 }
 
 int ProjectList::refresh_project(const String &dir_path) {
-	// Reloads information about a specific project.
-	// If it wasn't loaded and should be in the list, it is added (i.e new project).
-	// If it isn't in the list anymore, it is removed.
-	// If it is in the list but doesn't exist anymore, it is marked as missing.
-
 	bool should_be_in_list = _config.has_section(dir_path);
 	bool is_favourite = _config.get_value(dir_path, "favorite", false);
 
@@ -1013,8 +1033,6 @@ void ProjectList::_create_project_item_control(int p_index) {
 }
 
 void ProjectList::_toggle_project(int p_index) {
-	// This methods adds to the selection or removes from the
-	// selection.
 	Item &item = _projects.write[p_index];
 
 	if (_selected_project_paths.has(item.path)) {
@@ -1158,7 +1176,6 @@ void ProjectList::_select_project_range(int p_begin, int p_end) {
 }
 
 void ProjectList::select_project(int p_index) {
-	// This method keeps only one project selected.
 	_clear_project_selection();
 	_select_project_nocheck(p_index);
 }
@@ -1360,7 +1377,12 @@ void ProjectList::_global_menu_open_project(const Variant &p_tag) {
 	if (idx >= 0 && idx < _projects.size()) {
 		String conf = _projects[idx].path.path_join("project.godot");
 		List<String> args;
-		args.push_back(conf);
+		if (!FileAccess::exists(conf) && ProjectSettings::detect_foreign_project(_projects[idx].path)) {
+			args.push_back("--path");
+			args.push_back(_projects[idx].path);
+		} else {
+			args.push_back(conf);
+		}
 		OS::get_singleton()->create_instance(args);
 	}
 }

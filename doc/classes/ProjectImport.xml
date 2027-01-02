@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ProjectImport" inherits="Object" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Imports projects and assets from other game engines into Redot.
+	</brief_description>
+	<description>
+		Provides static helpers to inspect projects and convert them, or individual asset files, from other engines such as Unity into Redot projects and resources.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="convert" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="source" type="String" />
+			<param index="1" name="target" type="String" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>
+				Converts the project at [param source] into a Redot project at [param target]. [param options] customizes the conversion. Returns a dictionary describing the result, including [code]ok[/code], conversion counts and diagnostic messages.
+			</description>
+		</method>
+		<method name="convert_file" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="source" type="String" />
+			<param index="1" name="target" type="String" />
+			<description>
+				Converts the asset file at [param source] and saves the resulting Redot resource under [param target]. Returns a dictionary describing the result, including [code]ok[/code] and diagnostic messages.
+			</description>
+		</method>
+		<method name="get_project_info" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="source" type="String" />
+			<description>
+				Returns a dictionary describing the project at [param source], including the detected engine and project name.
+			</description>
+		</method>
+	</methods>
+</class>

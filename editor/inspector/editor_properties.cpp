@@ -30,13 +30,21 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file editor_properties.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "editor_properties.h"
 
 #include "core/config/project_settings.h"
 #include "core/input/input_map.h"
+#include "core/variant/struct.h"
 #include "editor/docks/inspector_dock.h"
 #include "editor/docks/scene_tree_dock.h"
 #include "editor/editor_node.h"
+#include "editor/editor_scene_manager.h"
 #include "editor/editor_string_names.h"
 #include "editor/gui/create_dialog.h"
 #include "editor/gui/editor_file_dialog.h"
@@ -179,7 +187,11 @@ void EditorPropertyText::_text_changed(const String &p_string) {
 
 	// Set tooltip so that the full text is displayed in a tooltip if hovered.
 	// This is useful when using a narrow inspector, as the text can be trimmed otherwise.
-	text->set_tooltip_text(get_tooltip_string(text->get_text()));
+	if (text->is_secret()) {
+		text->set_tooltip_text(get_tooltip_string(text->get_placeholder()));
+	} else {
+		text->set_tooltip_text(get_tooltip_string(text->get_text()));
+	}
 
 	if (string_name) {
 		emit_changed(get_edited_property(), StringName(p_string));
@@ -194,7 +206,11 @@ void EditorPropertyText::update_property() {
 	if (text->get_text() != s) {
 		int caret = text->get_caret_column();
 		text->set_text(s);
-		text->set_tooltip_text(get_tooltip_string(s));
+		if (text->is_secret()) {
+			text->set_tooltip_text(get_tooltip_string(text->get_placeholder()));
+		} else {
+			text->set_tooltip_text(get_tooltip_string(s));
+		}
 		text->set_caret_column(caret);
 	}
 	text->set_editable(!is_read_only());
@@ -955,10 +971,10 @@ void EditorPropertyLayersGrid::_rename_pressed(int p_menu) {
 void EditorPropertyLayersGrid::_rename_operation_confirm() {
 	String new_name = rename_dialog_text->get_text().strip_edges();
 	if (new_name.length() == 0) {
-		EditorNode::get_singleton()->show_warning(TTR("No name provided."));
+		EditorCore::get_singleton()->get_shell()->show_warning(TTR("No name provided."));
 		return;
 	} else if (new_name.contains_char('/') || new_name.contains_char('\\') || new_name.contains_char(':')) {
-		EditorNode::get_singleton()->show_warning(TTR("Name contains invalid characters."));
+		EditorCore::get_singleton()->get_shell()->show_warning(TTR("Name contains invalid characters."));
 		return;
 	}
 	names.set(renamed_layer_index, new_name);
@@ -1113,7 +1129,7 @@ void EditorPropertyLayersGrid::_notification(int p_what) {
 			RID ae = get_accessibility_element();
 			ERR_FAIL_COND(ae.is_null());
 
-			//TODO
+			/// @todo
 			DisplayServer::get_singleton()->accessibility_update_set_role(ae, DisplayServer::AccessibilityRole::ROLE_STATIC_TEXT);
 			DisplayServer::get_singleton()->accessibility_update_set_value(ae, TTR(vformat("The %s is not accessible at this time.", "Layers grid property editor")));
 		} break;
@@ -1501,7 +1517,7 @@ void EditorPropertyObjectID::update_property() {
 		edit->set_text(type + " ID: " + uitos(id));
 		edit->set_tooltip_text(type + " ID: " + uitos(id));
 		edit->set_disabled(false);
-		edit->set_button_icon(EditorNode::get_singleton()->get_class_icon(type));
+		edit->set_button_icon(EditorCore::get_singleton()->get_class_icon(type));
 	} else {
 		edit->set_text(TTR("<empty>"));
 		edit->set_tooltip_text("");
@@ -1677,7 +1693,6 @@ void EditorPropertyEasing::_drag_easing(const Ref<InputEvent> &p_ev) {
 		val = CLAMP(val, -1'000'000, 1'000'000);
 
 		emit_changed(get_edited_property(), val);
-		easing_draw->queue_redraw();
 	}
 }
 
@@ -1729,6 +1744,9 @@ void EditorPropertyEasing::_draw_easing() {
 }
 
 void EditorPropertyEasing::update_property() {
+	float val = get_edited_property_value();
+	spin->set_value_no_signal(val);
+
 	easing_draw->queue_redraw();
 }
 
@@ -1736,7 +1754,6 @@ void EditorPropertyEasing::_set_preset(int p_preset) {
 	static const float preset_value[EASING_MAX] = { 0.0, 1.0, 2.0, 0.5, -2.0, -0.5 };
 
 	emit_changed(get_edited_property(), preset_value[p_preset]);
-	easing_draw->queue_redraw();
 }
 
 void EditorPropertyEasing::_setup_spin() {
@@ -1746,12 +1763,6 @@ void EditorPropertyEasing::_setup_spin() {
 }
 
 void EditorPropertyEasing::_spin_value_changed(double p_value) {
-	// 0 is a singularity, but both positive and negative values
-	// are otherwise allowed. Enforce 0+ as workaround.
-	if (Math::is_zero_approx(p_value)) {
-		p_value = 0.00001;
-	}
-
 	// Limit to a reasonable value to prevent the curve going into infinity,
 	// which can cause crashes and other issues.
 	p_value = CLAMP(p_value, -1'000'000, 1'000'000);
@@ -2742,7 +2753,7 @@ void EditorPropertyColor::_picker_created() {
 }
 
 void EditorPropertyColor::_popup_opening() {
-	EditorNode::get_singleton()->setup_color_picker(picker->get_picker());
+	EditorCore::get_singleton()->setup_color_picker(picker->get_picker());
 	last_color = picker->get_pick_color();
 	was_checked = !is_checkable() || is_checked();
 }
@@ -2980,7 +2991,7 @@ bool EditorPropertyNodePath::is_drop_valid(const Dictionary &p_drag_data) const 
 
 	for (const StringName &E : valid_types) {
 		if (dropped_node->is_class(E) ||
-				EditorNode::get_singleton()->is_object_of_custom_type(dropped_node, E)) {
+				EditorCore::get_singleton()->is_object_of_custom_type(dropped_node, E)) {
 			return true;
 		} else {
 			Ref<Script> dropped_node_script = dropped_node->get_script();
@@ -3025,7 +3036,7 @@ void EditorPropertyNodePath::update_property() {
 	}
 
 	assign->set_text(target_node->get_name());
-	assign->set_button_icon(EditorNode::get_singleton()->get_object_icon(target_node, "Node"));
+	assign->set_button_icon(EditorCore::get_singleton()->get_object_icon(target_node, "Node"));
 }
 
 void EditorPropertyNodePath::setup(const Vector<StringName> &p_valid_types, bool p_use_path_from_scene_root, bool p_editing_node) {
@@ -3068,8 +3079,8 @@ Node *EditorPropertyNodePath::get_base_node() {
 	}
 	if (!base_node) {
 		// Try a base node within history.
-		if (EditorNode::get_singleton()->get_editor_selection_history()->get_path_size() > 0) {
-			Object *base = ObjectDB::get_instance(EditorNode::get_singleton()->get_editor_selection_history()->get_path_object(0));
+		if (EditorCore::get_singleton()->get_editor_selection_history()->get_path_size() > 0) {
+			Object *base = ObjectDB::get_instance(EditorCore::get_singleton()->get_editor_selection_history()->get_path_object(0));
 			if (base) {
 				base_node = Object::cast_to<Node>(base);
 			}
@@ -3152,10 +3163,10 @@ void EditorPropertyResource::_resource_selected(const Ref<Resource> &p_resource,
 		ResourceLoader::get_recognized_extensions_for_type("PackedScene", &extensions);
 
 		if (p_inspect) {
-			if (extensions.find(parent.get_extension()) && (!EditorNode::get_singleton()->get_edited_scene() || EditorNode::get_singleton()->get_edited_scene()->get_scene_file_path() != parent)) {
+			if (extensions.find(parent.get_extension()) && (!EditorSceneManager::get_singleton()->get_edited_scene() || EditorSceneManager::get_singleton()->get_edited_scene()->get_scene_file_path() != parent)) {
 				// If the resource belongs to another (non-imported) scene, edit it in that scene instead.
 				if (!FileAccess::exists(parent + ".import")) {
-					callable_mp(EditorNode::get_singleton(), &EditorNode::edit_foreign_resource).call_deferred(p_resource);
+					callable_mp(EditorCore::get_singleton()->get_shell(), &EditorShell::edit_foreign_resource).call_deferred(p_resource);
 					return;
 				}
 			}
@@ -3177,7 +3188,7 @@ static bool _find_recursive_resources(const Variant &v, HashSet<Resource *> &res
 			Array a = v;
 			for (int i = 0; i < a.size(); i++) {
 				Variant v2 = a[i];
-				if (v2.get_type() != Variant::ARRAY && v2.get_type() != Variant::DICTIONARY && v2.get_type() != Variant::OBJECT) {
+				if (v2.get_type() != Variant::ARRAY && v2.get_type() != Variant::DICTIONARY && v2.get_type() != Variant::OBJECT && v2.get_type() != Variant::STRUCT) {
 					continue;
 				}
 				if (_find_recursive_resources(v2, resources_found)) {
@@ -3190,15 +3201,28 @@ static bool _find_recursive_resources(const Variant &v, HashSet<Resource *> &res
 			for (const KeyValue<Variant, Variant> &kv : d) {
 				const Variant &k = kv.key;
 				const Variant &v2 = kv.value;
-				if (k.get_type() == Variant::ARRAY || k.get_type() == Variant::DICTIONARY || k.get_type() == Variant::OBJECT) {
+				if (k.get_type() == Variant::ARRAY || k.get_type() == Variant::DICTIONARY || k.get_type() == Variant::OBJECT || k.get_type() == Variant::STRUCT) {
 					if (_find_recursive_resources(k, resources_found)) {
 						return true;
 					}
 				}
-				if (v2.get_type() == Variant::ARRAY || v2.get_type() == Variant::DICTIONARY || v2.get_type() == Variant::OBJECT) {
+				if (v2.get_type() == Variant::ARRAY || v2.get_type() == Variant::DICTIONARY || v2.get_type() == Variant::OBJECT || v2.get_type() == Variant::STRUCT) {
 					if (_find_recursive_resources(v2, resources_found)) {
 						return true;
 					}
+				}
+			}
+		} break;
+		case Variant::STRUCT: {
+			const Struct s = v;
+			const int count = s.get_field_count();
+			for (int i = 0; i < count; i++) {
+				Variant v2 = s.get_member(i);
+				if (v2.get_type() != Variant::ARRAY && v2.get_type() != Variant::DICTIONARY && v2.get_type() != Variant::OBJECT && v2.get_type() != Variant::STRUCT) {
+					continue;
+				}
+				if (_find_recursive_resources(v2, resources_found)) {
+					return true;
 				}
 			}
 		} break;
@@ -3238,6 +3262,15 @@ static bool _find_recursive_resources(const Variant &v, HashSet<Resource *> &res
 	return false;
 }
 
+bool editor_property_has_recursive_resource(Resource *p_owner, const Variant &p_value) {
+	if (p_owner == nullptr) {
+		return false;
+	}
+	HashSet<Resource *> resources_found;
+	resources_found.insert(p_owner);
+	return _find_recursive_resources(p_value, resources_found);
+}
+
 void EditorPropertyResource::_resource_changed(const Ref<Resource> &p_resource) {
 	Resource *r = Object::cast_to<Resource>(get_edited_object());
 	if (r) {
@@ -3246,7 +3279,7 @@ void EditorPropertyResource::_resource_changed(const Ref<Resource> &p_resource) 
 		resources_found.insert(r);
 		bool found = _find_recursive_resources(p_resource, resources_found);
 		if (found) {
-			EditorNode::get_singleton()->show_warning(TTR("Recursion detected, unable to assign resource to property."));
+			EditorCore::get_singleton()->get_shell()->show_warning(TTR("Recursion detected, unable to assign resource to property."));
 			emit_changed(get_edited_property(), Ref<Resource>());
 			update_property();
 			return;
@@ -3268,21 +3301,21 @@ void EditorPropertyResource::_resource_changed(const Ref<Resource> &p_resource) 
 	if (vpt.is_valid()) {
 		r = Object::cast_to<Resource>(get_edited_object());
 		if (Object::cast_to<VisualShaderNodeTexture>(r)) {
-			EditorNode::get_singleton()->show_warning(TTR("Can't create a ViewportTexture in a Texture2D node because the texture will not be bound to a scene.\nUse a Texture2DParameter node instead and set the texture in the \"Shader Parameters\" tab."));
+			EditorCore::get_singleton()->get_shell()->show_warning(TTR("Can't create a ViewportTexture in a Texture2D node because the texture will not be bound to a scene.\nUse a Texture2DParameter node instead and set the texture in the \"Shader Parameters\" tab."));
 			emit_changed(get_edited_property(), Ref<Resource>());
 			update_property();
 			return;
 		}
 
 		if (r && r->get_path().is_resource_file()) {
-			EditorNode::get_singleton()->show_warning(TTR("Can't create a ViewportTexture on resources saved as a file.\nResource needs to belong to a scene."));
+			EditorCore::get_singleton()->get_shell()->show_warning(TTR("Can't create a ViewportTexture on resources saved as a file.\nResource needs to belong to a scene."));
 			emit_changed(get_edited_property(), Ref<Resource>());
 			update_property();
 			return;
 		}
 
 		if (r && !r->is_local_to_scene()) {
-			EditorNode::get_singleton()->show_warning(TTR("Can't create a ViewportTexture on this resource because it's not set as local to scene.\nPlease switch on the 'local to scene' property on it (and all resources containing it up to a node)."));
+			EditorCore::get_singleton()->get_shell()->show_warning(TTR("Can't create a ViewportTexture on this resource because it's not set as local to scene.\nPlease switch on the 'local to scene' property on it (and all resources containing it up to a node)."));
 			emit_changed(get_edited_property(), Ref<Resource>());
 			update_property();
 			return;
@@ -3333,7 +3366,7 @@ void EditorPropertyResource::_sub_inspector_object_id_selected(int p_id) {
 void EditorPropertyResource::_open_editor_pressed() {
 	Ref<Resource> res = get_edited_property_value();
 	if (res.is_valid()) {
-		EditorNode::get_singleton()->edit_item(res.ptr(), this);
+		EditorSceneManager::get_singleton()->edit_item(res.ptr(), this);
 	}
 }
 
@@ -3373,7 +3406,7 @@ bool EditorPropertyResource::_should_stop_editing() const {
 void EditorPropertyResource::_viewport_selected(const NodePath &p_path) {
 	Node *to_node = get_node(p_path);
 	if (!Object::cast_to<Viewport>(to_node)) {
-		EditorNode::get_singleton()->show_warning(TTR("Selected node is not a Viewport!"));
+		EditorCore::get_singleton()->get_shell()->show_warning(TTR("Selected node is not a Viewport!"));
 		return;
 	}
 
@@ -3465,8 +3498,8 @@ void EditorPropertyResource::update_property() {
 				resource_picker->set_toggle_pressed(true);
 
 				Array editor_list;
-				for (int i = 0; i < EditorNode::get_editor_data().get_editor_plugin_count(); i++) {
-					EditorPlugin *ep = EditorNode::get_editor_data().get_editor_plugin(i);
+				for (int i = 0; i < EditorCore::get_singleton()->get_editor_data().get_editor_plugin_count(); i++) {
+					EditorPlugin *ep = EditorCore::get_singleton()->get_editor_data().get_editor_plugin(i);
 					if (ep->handles(res.ptr())) {
 						editor_list.push_back(ep);
 					}
@@ -3492,7 +3525,7 @@ void EditorPropertyResource::update_property() {
 			sub_inspector = nullptr;
 
 			if (opened_editor) {
-				EditorNode::get_singleton()->hide_unused_editors();
+				EditorSceneManager::get_singleton()->hide_unused_editors();
 				opened_editor = false;
 			}
 		}
@@ -3664,8 +3697,8 @@ static EditorPropertyRangeHint _parse_range_hint(PropertyHint p_hint, const Stri
 }
 
 static EditorProperty *get_input_action_editor(const String &p_hint_text, bool is_string_name) {
-	// TODO: Should probably use a better editor GUI with a search bar.
-	// Said GUI could also handle showing builtin options, requiring 1 less hint.
+	/// @todo Should probably use a better editor GUI with a search bar.
+	/// Said GUI could also handle showing builtin options, requiring 1 less hint.
 	EditorPropertyTextEnum *editor = memnew(EditorPropertyTextEnum);
 	Vector<String> options;
 	Vector<String> builtin_options;
@@ -4040,6 +4073,10 @@ EditorProperty *EditorInspectorDefaultPlugin::get_editor_for_property(Object *p_
 		case Variant::ARRAY: {
 			EditorPropertyArray *editor = memnew(EditorPropertyArray);
 			editor->setup(Variant::ARRAY, p_hint_text);
+			return editor;
+		} break;
+		case Variant::STRUCT: {
+			EditorPropertyStruct *editor = memnew(EditorPropertyStruct);
 			return editor;
 		} break;
 		case Variant::PACKED_BYTE_ARRAY: {

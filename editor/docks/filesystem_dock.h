@@ -32,12 +32,20 @@
 
 #pragma once
 
+/**
+ * @file filesystem_dock.h
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
+#include "editor/docks/editor_dock.h"
 #include "editor/file_system/dependency_editor.h"
 #include "editor/file_system/editor_file_system.h"
 #include "editor/file_system/file_info.h"
 #include "editor/script/script_create_dialog.h"
 #include "editor/script/script_editor_plugin.h"
 #include "scene/gui/box_container.h"
+#include "scene/gui/color_picker.h"
 #include "scene/gui/control.h"
 #include "scene/gui/dialogs.h"
 #include "scene/gui/menu_button.h"
@@ -46,6 +54,7 @@
 
 class CreateDialog;
 class EditorDirDialog;
+class HBoxContainer;
 class ItemList;
 class LineEdit;
 class ProgressBar;
@@ -53,6 +62,7 @@ class SceneCreateDialog;
 class ShaderCreateDialog;
 class DirectoryCreateDialog;
 class EditorResourceTooltipPlugin;
+class VBoxContainer;
 
 class FileSystemTree : public Tree {
 	virtual Control *make_custom_tooltip(const String &p_text) const;
@@ -80,8 +90,8 @@ public:
 	FileSystemList();
 };
 
-class FileSystemDock : public VBoxContainer {
-	GDCLASS(FileSystemDock, VBoxContainer);
+class FileSystemDock : public EditorDock {
+	GDCLASS(FileSystemDock, EditorDock);
 
 public:
 	enum FileListDisplayMode {
@@ -183,6 +193,9 @@ private:
 
 	PopupMenu *file_list_popup = nullptr;
 	PopupMenu *tree_popup = nullptr;
+	AcceptDialog *folder_color_dialog = nullptr;
+	ColorPicker *folder_color_picker = nullptr;
+	Vector<String> custom_color_selected_folders;
 
 	DependencyEditor *deps_editor = nullptr;
 	DependencyEditorOwners *owners_editor = nullptr;
@@ -232,7 +245,7 @@ private:
 	int history_pos;
 	int history_max_size;
 
-	String current_path;
+	String current_path = "res://";
 	String select_after_scan;
 
 	bool updating_tree = false;
@@ -308,6 +321,8 @@ private:
 
 	void _tree_rmb_option(int p_option);
 	void _file_list_rmb_option(int p_option);
+	/// Used for submenu commands where we don't know whether we're
+	/// calling from the file_list_rmb menu or the _tree_rmb option.
 	void _generic_rmb_option_selected(int p_option);
 	void _file_option(int p_option, const Vector<String> &p_selected);
 	int _get_menu_option_from_key(const Ref<InputEventKey> &p_key);
@@ -330,6 +345,9 @@ private:
 	void _file_sort_popup(int p_id);
 
 	void _folder_color_index_pressed(int p_index, PopupMenu *p_menu);
+	void _set_folder_color(const Vector<String> &p_selected_folders, const Variant &p_color);
+	Vector<String> _get_selected_folders();
+	void _folder_color_confirmed();
 	void _file_and_folders_fill_popup(PopupMenu *p_popup, const Vector<String> &p_paths, bool p_display_path_dependent_options = true);
 	void _tree_rmb_select(const Vector2 &p_pos, MouseButton p_button);
 	void _file_list_item_clicked(int p_item, const Vector2 &p_pos, MouseButton p_mouse_button_index);
@@ -363,12 +381,6 @@ private:
 
 	void _change_bottom_dock_placement();
 
-	bool _can_dock_horizontal() const;
-	void _set_dock_horizontal(bool p_enable);
-
-	void _save_layout_to_config(Ref<ConfigFile> p_layout, const String &p_section) const;
-	void _load_layout_from_config(Ref<ConfigFile> p_layout, const String &p_section);
-
 private:
 	inline static FileSystemDock *singleton = nullptr;
 
@@ -378,6 +390,10 @@ public:
 protected:
 	void _notification(int p_what);
 	static void _bind_methods();
+
+	virtual void update_layout(EditorDock::DockLayout p_layout) override;
+	virtual void save_layout_to_config(Ref<ConfigFile> &p_layout, const String &p_section) const override;
+	virtual void load_layout_from_config(const Ref<ConfigFile> &p_layout, const String &p_section) override;
 
 public:
 	static constexpr double ITEM_COLOR_SCALE = 1.75;

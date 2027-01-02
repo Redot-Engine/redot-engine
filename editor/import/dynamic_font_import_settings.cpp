@@ -30,6 +30,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+/**
+ * @file dynamic_font_import_settings.cpp
+ *
+ * [Add any documentation that applies to the entire file here!]
+ */
+
 #include "dynamic_font_import_settings.h"
 
 #include "unicode_ranges.inc"
@@ -855,7 +861,7 @@ void DynamicFontImportSettingsDialog::open_settings(const String &p_path) {
 	config.instantiate();
 	ERR_FAIL_COND(config.is_null());
 
-	Error err = config->load(p_path + ".import");
+	Error err = config->load(p_path + ".import", true);
 	print_verbose("Loading import settings:");
 	if (err == OK) {
 		Vector<String> keys = config->get_section_keys("params");

@@ -57,48 +57,6 @@ static Error ensure_parent_dir_for_file(const String &p_path) {
 	return d->make_dir_recursive(dir_path);
 }
 
-static bool parse_color_from_line(const String &p_line, Color &r_color) {
-	int brace_open = p_line.find("{");
-	int brace_close = p_line.find("}", brace_open + 1);
-	if (brace_open == -1 || brace_close == -1) {
-		return false;
-	}
-	String inner = p_line.substr(brace_open + 1, brace_close - brace_open - 1);
-	Vector<String> pairs = inner.split(",");
-	float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
-	for (int i = 0; i < pairs.size(); i++) {
-		Vector<String> kv = pairs[i].split(":");
-		if (kv.size() != 2) {
-			continue;
-		}
-		String key = kv[0].strip_edges();
-		float value = kv[1].strip_edges().to_float();
-		if (key == "r") {
-			r = value;
-		} else if (key == "g") {
-			g = value;
-		} else if (key == "b") {
-			b = value;
-		} else if (key == "a") {
-			a = value;
-		}
-	}
-	r_color = Color(r, g, b, a);
-	return true;
-}
-
-static int count_leading_whitespace(const String &p_line) {
-	int count = 0;
-	while (count < p_line.length()) {
-		char32_t c = p_line[count];
-		if (c != ' ' && c != '\t') {
-			break;
-		}
-		count++;
-	}
-	return count;
-}
-
 static String resolve_case_insensitive_path(const String &p_path) {
 	String dir_path = p_path.get_base_dir();
 	String filename = p_path.get_file();
@@ -132,58 +90,6 @@ static String resolve_case_insensitive_path(const String &p_path) {
 	return p_path;
 }
 
-static String extract_albedo_texture_guid(const Vector<String> &p_lines) {
-	static const char *texture_keys[] = { "_MainTex:", "- _MainTex:", "_BaseMap:", "- _BaseMap:" };
-
-	for (int i = 0; i < p_lines.size(); i++) {
-		String line = p_lines[i];
-		String trimmed = line.strip_edges();
-		bool matches = false;
-		for (int j = 0; j < 4; j++) {
-			if (trimmed.begins_with(texture_keys[j])) {
-				matches = true;
-				break;
-			}
-		}
-		if (!matches) {
-			continue;
-		}
-
-		int base_indent = count_leading_whitespace(line);
-		for (int j = i + 1; j < p_lines.size(); j++) {
-			String inner_line = p_lines[j];
-			String inner_trimmed = inner_line.strip_edges();
-			if (inner_trimmed.is_empty()) {
-				continue;
-			}
-
-			int inner_indent = count_leading_whitespace(inner_line);
-			if (inner_trimmed.begins_with("- ") && inner_indent <= base_indent) {
-				break;
-			}
-
-			int guid_pos = inner_trimmed.find("guid:");
-			if (guid_pos == -1) {
-				continue;
-			}
-
-			String guid = inner_trimmed.substr(guid_pos + 5).strip_edges();
-			int comma = guid.find(",");
-			if (comma != -1) {
-				guid = guid.substr(0, comma);
-			}
-			int brace = guid.find("}");
-			if (brace != -1) {
-				guid = guid.substr(0, brace);
-			}
-
-			return guid.strip_edges();
-		}
-	}
-
-	return String();
-}
-
 // Unity package parser implementation (ported from V-Sekai/unidot_importer)
 
 Error UnityPackageParser::parse_unitypackage(const String &p_path, HashMap<String, UnityAsset> &r_assets) {
@@ -211,7 +117,6 @@ Error UnityPackageParser::parse_tar_archive(const PackedByteArray &p_tar_data, H
 	}
 
 	int offset = 0;
-	HashMap<String, UnityAsset *> guid_map;
 	int total_files = 0;
 	int guid_entries = 0;
 
@@ -258,8 +163,9 @@ Error UnityPackageParser::parse_tar_archive(const PackedByteArray &p_tar_data, H
 
 		// Extract file data with boundary checking
 		if (file_size > 0) {
-			if (offset + file_size > p_tar_data.size()) {
-				print_error(vformat("TAR entry '%s' exceeds archive size", entry_name));
+			if (offset + file_size > (int64_t)p_tar_data.size()) {
+				print_error(vformat("TAR entry '%s' exceeds archive size (offset %d + size %d > %d)",
+						entry_name, offset, file_size, p_tar_data.size()));
 				break;
 			}
 
@@ -268,39 +174,49 @@ Error UnityPackageParser::parse_tar_archive(const PackedByteArray &p_tar_data, H
 			memcpy(entry_data.ptrw(), p_tar_data.ptr() + offset, file_size);
 
 			// Parse entry structure: <guid>/asset, <guid>/pathname, <guid>/asset.meta
+			// Skip preview images which are not needed for import.
 			Vector<String> parts = entry_name.split("/");
 			if (parts.size() >= 2) {
 				String guid = parts[0];
 				String entry_type = parts[1];
 
 				// Validate GUID format (should be 32-character hex)
-				if (guid.length() == 32) {
+				if (guid.length() == 32 && entry_type != "preview.png") {
 					guid_entries++;
 
-					if (!guid_map.has(guid)) {
-						UnityAsset asset;
-						asset.guid = guid;
-						r_assets[guid] = asset;
-						guid_map[guid] = &r_assets[guid];
+					// Insert once so that later parts (asset/pathname/asset.meta)
+					// can all update the same record. We never store raw pointers into
+					// the HashMap because insertion can invalidate them; instead we
+					// look up by key each time.
+					if (!r_assets.has(guid)) {
+						UnityAsset new_asset;
+						new_asset.guid = guid;
+						r_assets.insert(guid, new_asset);
 					}
 
-					UnityAsset *asset = guid_map[guid];
-					if (asset != nullptr) {
-						if (entry_type == "asset") {
-							asset->asset_data = entry_data;
-						} else if (entry_type == "pathname") {
-							asset->orig_pathname = String::utf8((const char *)entry_data.ptr(), entry_data.size()).strip_edges();
-							asset->pathname = convert_unity_path_to_godot(asset->orig_pathname);
-						} else if (entry_type == "asset.meta") {
-							asset->meta_bytes = entry_data;
-							asset->meta_data = String::utf8((const char *)entry_data.ptr(), entry_data.size());
+					UnityAsset &asset = r_assets[guid];
+					if (entry_type == "asset") {
+						asset.asset_data = entry_data;
+					} else if (entry_type == "pathname") {
+						asset.orig_pathname = String::utf8((const char *)entry_data.ptr(), entry_data.size()).strip_edges();
+						// Normalize path separators and lower-case the extension so
+						// that material lookups work on case-sensitive filesystems.
+						String pathname = asset.orig_pathname;
+						String ext = pathname.get_extension();
+						if (!ext.is_empty()) {
+							pathname = pathname.left(pathname.length() - ext.length()) + ext.to_lower();
 						}
+						asset.orig_pathname = pathname;
+						asset.pathname = convert_unity_path_to_godot(pathname);
+					} else if (entry_type == "asset.meta") {
+						asset.meta_bytes = entry_data;
+						asset.meta_data = String::utf8((const char *)entry_data.ptr(), entry_data.size());
 					}
 				}
 			}
 
 			// Move to next 512-byte boundary
-			offset += ((file_size + 511) / 512) * 512;
+			offset += (int)((file_size + 511) / 512) * 512;
 		}
 	}
 
